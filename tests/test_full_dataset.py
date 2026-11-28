@@ -239,10 +239,15 @@ def test_tfds_roundtrip_and_loader(tmp_path, monkeypatch):
     batches = []
 
     def collect_batches(world_size, rank, model, loader, *args, **kwargs):
+        assert (tmp_path / "preds_test" / sample).is_dir()
         batches.extend(loader)
 
     monkeypatch.setattr(training, "run_predictions", collect_batches)
-    training.run_test("cpu", 1, config, tmp_path, None, sample, "_test", torch.float32)
+    monkeypatch.setattr(training.dist, "get_world_size", lambda: 2)
+    monkeypatch.setattr(training.dist, "get_rank", lambda: 1)
+    monkeypatch.setattr(training.dist, "barrier", lambda: None)
+    # A nonzero rank can start prediction before rank zero reaches run_test.
+    training.run_test(1, 2, config, tmp_path, None, sample, "_test", torch.bfloat16)
     assert len(batches) == 1
     batch = batches[0]
     expected = materialize_full_example(convert_event(parquet_event()), config.full_elements)

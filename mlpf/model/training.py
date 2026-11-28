@@ -31,7 +31,6 @@ Key Functions:
 """
 
 import os
-import os.path as osp
 import random
 import time
 import logging
@@ -1833,9 +1832,7 @@ def run_test(rank, world_size, config: MLPFConfig, outdir, model, sample, testdi
         **worker_kwargs,
     )
 
-    if not osp.isdir(f"{outdir}/preds{testdir_name}/{sample}"):
-        if (rank == 0) or (rank == "cpu"):
-            os.system(f"mkdir -p {outdir}/preds{testdir_name}/{sample}")
+    Path(outdir, f"preds{testdir_name}", sample).mkdir(parents=True, exist_ok=True)
 
     _logger.info(f"Running predictions on {sample}")
     torch.cuda.empty_cache()
