@@ -1780,6 +1780,7 @@ def run_test(rank, world_size, config: MLPFConfig, outdir, model, sample, testdi
             feature_dim=config.input_dim,
             max_open_readers=config.max_open_readers,
             build_target_set=config.model.output_mode == OutputMode.SET,
+            full_elements=config.full_elements,
         ).ds
         dataset.append(ds)
     ds = torch.utils.data.ConcatDataset(dataset)

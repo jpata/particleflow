@@ -201,9 +201,11 @@ def test_dataset_names():
     assert dataset_for_sample("cld_edm_ttbar_full", Dataset.CLD) == Dataset.CLD_HITS
 
 
-def test_tfds_roundtrip_and_loader(tmp_path):
+def test_tfds_roundtrip_and_loader(tmp_path, monkeypatch):
+    from mlpf.conf import TestDatasetEntry
     from mlpf.heptfds.cld_full.ttbar import CldEdmTtbarFull
     from mlpf.model.PFDataset import TFDSDataSource
+    from mlpf.model import training
 
     manual = tmp_path / "manual"
     for split in ("train", "test"):
@@ -228,6 +230,23 @@ def test_tfds_roundtrip_and_loader(tmp_path):
     assert plain["X"].shape == (8, 15) and plain["ylabel"].shape == (8, len(LABEL_FEATURES))
     mixed = TFDSDataSource(source, sort=False, build_target_set=True, full_elements=["track", "hit_calo"])[0]
     assert mixed["input_type_id"] == INPUT_TYPE_IDS["full"]
+
+    sample = builder.name
+    config = full_model_config(["track", "cluster"])
+    config.data_dir = str(tmp_path / "tfds")
+    config.num_workers = 0
+    config.test_dataset = {sample: TestDatasetEntry(version="1.0.0", splits=["10"])}
+    batches = []
+
+    def collect_batches(world_size, rank, model, loader, *args, **kwargs):
+        batches.extend(loader)
+
+    monkeypatch.setattr(training, "run_predictions", collect_batches)
+    training.run_test("cpu", 1, config, tmp_path, None, sample, "_test", torch.float32)
+    assert len(batches) == 1
+    batch = batches[0]
+    expected = materialize_full_example(convert_event(parquet_event()), config.full_elements)
+    np.testing.assert_allclose(batch.X[batch.mask].numpy(), expected["X"])
 
 
 def grouping_batch():
