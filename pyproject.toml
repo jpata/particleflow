@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "particleflow"
-version = "3.2.0"
+version = "3.3.0"
 authors = [
   { name = "Joosep Pata", email = "joosep.pata@cern.ch" },
   { name = "Farouk Mokhtar" },
@@ -56,8 +56,10 @@ dependencies = [
     #needed to prevent mutex lock error on OSX
     "pyarrow~=22.0.0; sys_platform == 'darwin'",
     "pydantic",
+    "pyyaml",
     "pytest",
     "ray[tune]",
+    "requests",
     "scikit-learn",
     "scikit-optimize",
     "scipy",

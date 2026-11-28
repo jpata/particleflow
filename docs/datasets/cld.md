@@ -1,6 +1,6 @@
 # CLD tracks and clusters
 
-CLD track/cluster datasets use Key4HEP/EDM4hep production at 365 GeV. The schema version is **3.3.0**, and the standard model recipe is `pyg-cld-v1`.
+CLD track/cluster datasets use Key4HEP/EDM4hep production at 365 GeV. The schema version is **3.4.0**, and the standard model recipe is `pyg-cld-v1`.
 
 ## Physics samples
 
@@ -9,9 +9,11 @@ CLD track/cluster datasets use Key4HEP/EDM4hep production at 365 GeV. The schema
 | Top-quark pairs | `cld_edm_ttbar_pf` | Included in default recipe |
 | Fully hadronic WW | `cld_edm_ww_fullhad_pf` | Included in default recipe |
 | Inclusive quark pairs | `cld_edm_qq_pf` | Included in default recipe |
-| ZZ | `cld_edm_zz_pf` | Additional builder; add to a custom recipe |
+| Z→qq (91 GeV) | `cld_edm_z_qq_pf` | `pyg-cld-key4hep-v140` |
+| Z→tautau (91 GeV) | `cld_edm_z_tautau_pf` | `pyg-cld-key4hep-v140` |
+| ZZ | `cld_edm_zz_pf` | Additional builder, not produced by default; add to a custom recipe |
 
-The recipes configure partitions 1--10; the [verified public selection](catalog.md#published-availability) provides configuration 1. Use `--data_config 1` for the download-based training path. The default recipe combines `ttbar`, `WW`, and `qq`; their ordering and relative exposure are described in [Dataset mixing](../training/data-mixing.md).
+The recipes configure partitions 1--10. The Hub provides configuration 1 of all five samples (see the [catalog](catalog.md#published-availability)); the datasets come from the [Key4hep v1.4.0 production](key4hep-50k.md). Use `--data_config 1` for the download-based training path. The default recipe combines `ttbar`, `WW`, and `qq`; their ordering and relative exposure are described in [Dataset mixing](../training/data-mixing.md).
 
 ## Event view
 
@@ -28,4 +30,4 @@ See [event-view conventions](event-displays.md) for particle sources, sampling a
 
 ## Production and related inputs
 
-Use [shared Key4HEP production](key4hep.md) with `PROD=cld` and build this representation with `pixi run tfds`. For tracker and calorimeter measurements, use the separate [CLD hit datasets](cld-hits.md).
+Use [shared Key4HEP production](key4hep.md) with `PROD=cld` and build this representation with `pixi run tfds`. Calorimeter granularity scans (six ECAL and six HCAL cell sizes, `cld_edm_z_tautau_pf` and `cld_edm_ttbar_pf` at 3.3.0) have their own `cld_ecal_pitch_*` and `cld_hcal_pitch_*` productions; see the [scan runbook](https://github.com/jpata/particleflow/blob/main/scripts/cld_ecal_readout/GRANULARITY_SCAN.md). For tracker and calorimeter measurements, use the separate [CLD hit datasets](cld-hits.md).

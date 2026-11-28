@@ -22,6 +22,7 @@ class Dataset(Enum):
     CLIC = "clic"
     CLD = "cld"
     IDEA = "idea"
+    ILD = "ild"
     MAIA = "maia"
     CLIC_HITS = "clic_hits"
     CLD_HITS = "cld_hits"
@@ -75,6 +76,7 @@ SOURCE_IDS = {
     Dataset.IDEA.value: 4,
     Dataset.COLLIDERML.value: 5,
     Dataset.MAIA.value: 6,
+    Dataset.ILD.value: 7,
 }
 SOURCE_LABELS = {source_id: source_name for source_name, source_id in SOURCE_IDS.items()}
 
@@ -303,6 +305,19 @@ class EDM4HEP:
         # collection rather than by subdetector, because subdetector 2 also holds other
         # systems (LumiCal on CLIC).
         muon_collections: Tuple[str, ...] = ()
+        # Collection names; the defaults are those of the Marlin-based CLIC and CLD productions.
+        mc_collection: str = "MCParticles"
+        track_collection: str = "SiTracks_Refitted"
+        # A subset of track_collection holding the tracks to use, the ones Pandora used; "" for all.
+        track_subset: str = ""
+        # Track -> MCParticle links, weighted by the fraction of the track's hits.
+        track_truth_collection: str = "SiTracksMCTruthLink"
+        # Tracker hit collection -> (reco -> sim relation, SimTrackerHit collection); None for KEY4HEP_TRACKER_HITS.
+        tracker_relations: Optional[Dict[str, Tuple[str, str]]] = None
+        # dEdx comes from a <track_collection>_dQdx collection; without one it is 0.
+        track_has_dqdx: bool = True
+        # Collections CalohitMCTruthLink links from -> the index-aligned collections the clusters reference.
+        calohit_link_collections: Dict[str, str] = field(default_factory=dict)
         # Reco -> SimCalorimeterHit relations to follow for hit collections that CalohitMCTruthLink
         # does not cover; the sim hits' CaloHitContributions name the MCParticles and their energies.
         hit_truth_relations: Tuple[str, ...] = ()
@@ -314,18 +329,6 @@ class EDM4HEP:
         cluster_angles_from_position: bool = False
         # Target-to-track/cluster assignment rule of assign_genparticles_to_obj_and_merge.
         target_assignment: str = "greedy"
-        # Collection names; the defaults are those of the Marlin-based CLIC and CLD productions.
-        mc_collection: str = "MCParticles"
-        track_collection: str = "SiTracks_Refitted"
-        # A subset of track_collection holding the tracks to use, the ones Pandora used; "" for all.
-        track_subset: str = ""
-        # Track -> MCParticle links, weighted by the fraction of the track's hits.
-        track_truth_link: str = "SiTracksMCTruthLink"
-        # dEdx comes from a <track_collection>_dQdx collection; without one it is 0.
-        track_dqdx: bool = True
-        tracker_hits: Dict[str, Tuple[str, str]] = field(default_factory=lambda: dict(KEY4HEP_TRACKER_HITS))
-        # Collections CalohitMCTruthLink links from -> the index-aligned collections the clusters reference.
-        calohit_link_collections: Dict[str, str] = field(default_factory=dict)
 
         def track_feature_names(self) -> List[str]:
             extra = list(EDM4HEP.ECAL_ENTRY_TRACK_FEATURES) if self.track_ecal_entry else []
@@ -335,6 +338,56 @@ class EDM4HEP:
     # mlpf/data/key4hep/postprocessing.py and tests/validate_parquet.py pick up
     # the B-field and hit collections from this configuration.
     DETECTORS = {
+        "ild": Detector(
+            name="ild",
+            b_field=2.0,
+            hit_collections=[
+                "EcalBarrelCollectionRec",
+                "EcalBarrelCollectionGapHits",
+                "EcalEndcapsCollectionRec",
+                "EcalEndcapsCollectionGapHits",
+                "EcalEndcapRingCollectionRec",
+                "HcalBarrelCollectionRec",
+                "HcalEndcapsCollectionRec",
+                "HcalEndcapRingCollectionRec",
+                "MUON",
+                "LCAL",
+                "LHCAL",
+                "VertexBarrelTrackerHits",
+                "VertexEndcapTrackerHits",
+                "InnerTrackerBarrelHits",
+                "InnerTrackerEndcapHits",
+                "TPCTrackerHits",
+                "SETSpacePoints",
+            ],
+            muon_collections=("MUON",),
+            track_collection="MarlinTrkTracks",
+            track_has_dqdx=False,
+            # Wrapped Marlin reconstruction loses collection CellIDEncoding
+            # metadata. This qualification exposes PF inputs only.
+            require_cellid_encoding=False,
+            track_truth_collection="MarlinTrkTracksMCTruthLink",
+            tracker_relations={
+                "VertexBarrelTrackerHits": (
+                    "VertexBarrelTrackerHitRelations",
+                    "VertexBarrelCollection",
+                ),
+                "VertexEndcapTrackerHits": (
+                    "VertexEndcapTrackerHitRelations",
+                    "VertexEndcapCollection",
+                ),
+                "InnerTrackerBarrelHits": (
+                    "InnerTrackerBarrelHitRelations",
+                    "InnerTrackerBarrelCollection",
+                ),
+                "InnerTrackerEndcapHits": (
+                    "InnerTrackerEndcapHitRelations",
+                    "InnerTrackerEndcapCollection",
+                ),
+                "TPCTrackerHits": ("TPCTrackerHitRelations", "TPCCollection"),
+                "SETSpacePoints": ("SETSpacePointRelations", "SETCollection"),
+            },
+        ),
         "idea": Detector(
             name="idea",
             b_field=2.0,
@@ -401,9 +454,9 @@ class EDM4HEP:
             # Pandora uses and SiTrackRelations links, is a subset of it. There is no refit and no dQdx.
             track_collection="AllTracks",
             track_subset="SiTracks",
-            track_truth_link="SiTrackRelations",
-            track_dqdx=False,
-            tracker_hits=dict(MAIA_TRACKER_HITS),
+            track_truth_collection="SiTrackRelations",
+            track_has_dqdx=False,
+            tracker_relations=dict(MAIA_TRACKER_HITS),
             calohit_link_collections=dict(MAIA_CALO_LINK_COLLECTIONS),
         ),
         # MuColl v2.9: Marlin reconstruction converted from LCIO, as in the datasets up to
@@ -420,7 +473,7 @@ class EDM4HEP:
             cluster_angles_from_position=True,
             target_assignment="majority_energy",
             mc_collection="MCParticle",
-            tracker_hits=dict(MAIA_V29_TRACKER_HITS),
+            tracker_relations=dict(MAIA_V29_TRACKER_HITS),
             calohit_link_collections=dict(MAIA_CALO_LINK_COLLECTIONS),
         ),
         # OpenDataDetector as released by ColliderML release 1; not EDM4hep geometry, but the
@@ -486,6 +539,7 @@ ELEM_TYPES = {
     Dataset.CLD.value: [0, 1, 2],  # 1 - track, 2 - cluster
     Dataset.IDEA.value: [0, 1, 2],  # 1 - truth-seeded proxy track, 2 - cluster
     Dataset.MAIA.value: [0, 1, 2],  # 1 - track, 2 - cluster
+    Dataset.ILD.value: [0, 1, 2],
     Dataset.CLIC_HITS.value: [0, 1, 2],  # 1 - tracker hit, 2 - calorimeter hit
     Dataset.CLD_HITS.value: [0, 1, 2],  # 1 - tracker hit, 2 - calorimeter hit
     Dataset.COLLIDERML.value: [0, 1, 2],  # 1 - track, 2 - cluster
@@ -499,6 +553,7 @@ ELEM_TYPES_NONZERO = {
     Dataset.CLD.value: [1, 2],
     Dataset.IDEA.value: [1, 2],
     Dataset.MAIA.value: [1, 2],
+    Dataset.ILD.value: [1, 2],
     Dataset.CLIC_HITS.value: [1, 2],
     Dataset.CLD_HITS.value: [1, 2],
     Dataset.COLLIDERML.value: [1, 2],
@@ -520,6 +575,7 @@ CLASS_LABELS = {
     Dataset.CLIC.value: [0, 211, 130, 22, 11, 13],
     Dataset.CLD.value: [0, 211, 130, 22, 11, 13],
     Dataset.IDEA.value: [0, 211, 130, 22, 11, 13],
+    Dataset.ILD.value: [0, 211, 130, 22, 11, 13],
     Dataset.MAIA.value: [0, 211, 130, 22, 11, 13],
     Dataset.CLIC_HITS.value: [0, 211, 130, 22, 11, 13],
     Dataset.CLD_HITS.value: [0, 211, 130, 22, 11, 13],
@@ -579,9 +635,38 @@ CLASS_NAMES_LATEX = {
         r"$e^\pm$",
         r"$\mu^\pm$",
     ],
-    Dataset.MAIA.value: ["none", "Charged Hadron", "Neutral Hadron", r"$\gamma$", r"$e^\pm$", r"$\mu^\pm$"],
-    Dataset.COLLIDERML.value: ["none", "Charged Hadron", "Neutral Hadron", r"$\gamma$", r"$e^\pm$", r"$\mu^\pm$"],
-    Dataset.COLLIDERML_HITS.value: ["none", "Charged Hadron", "Neutral Hadron", r"$\gamma$", r"$e^\pm$", r"$\mu^\pm$"],
+    Dataset.MAIA.value: [
+        "none",
+        "Charged Hadron",
+        "Neutral Hadron",
+        r"$\gamma$",
+        r"$e^\pm$",
+        r"$\mu^\pm$",
+    ],
+    Dataset.ILD.value: [
+        "none",
+        "Charged Hadron",
+        "Neutral Hadron",
+        r"$\gamma$",
+        r"$e^\pm$",
+        r"$\mu^\pm$",
+    ],
+    Dataset.COLLIDERML.value: [
+        "none",
+        "Charged Hadron",
+        "Neutral Hadron",
+        r"$\gamma$",
+        r"$e^\pm$",
+        r"$\mu^\pm$",
+    ],
+    Dataset.COLLIDERML_HITS.value: [
+        "none",
+        "Charged Hadron",
+        "Neutral Hadron",
+        r"$\gamma$",
+        r"$e^\pm$",
+        r"$\mu^\pm$",
+    ],
 }
 CLASS_NAMES = {
     Dataset.CMS.value: [
@@ -599,6 +684,7 @@ CLASS_NAMES = {
     Dataset.CLD.value: ["none", "chhad", "nhad", "gamma", "ele", "mu"],
     Dataset.IDEA.value: ["none", "chhad", "nhad", "gamma", "ele", "mu"],
     Dataset.MAIA.value: ["none", "chhad", "nhad", "gamma", "ele", "mu"],
+    Dataset.ILD.value: ["none", "chhad", "nhad", "gamma", "ele", "mu"],
     Dataset.CLIC_HITS.value: ["none", "chhad", "nhad", "gamma", "ele", "mu"],
     Dataset.CLD_HITS.value: ["none", "chhad", "nhad", "gamma", "ele", "mu"],
     Dataset.COLLIDERML.value: ["none", "chhad", "nhad", "gamma", "ele", "mu"],
@@ -656,9 +742,38 @@ CLASS_NAMES_CAPITALIZED = {
         "Electron",
         "Muon",
     ],
-    Dataset.MAIA.value: ["none", "Charged hadron", "Neutral hadron", "Photon", "Electron", "Muon"],
-    Dataset.COLLIDERML.value: ["none", "Charged hadron", "Neutral hadron", "Photon", "Electron", "Muon"],
-    Dataset.COLLIDERML_HITS.value: ["none", "Charged hadron", "Neutral hadron", "Photon", "Electron", "Muon"],
+    Dataset.MAIA.value: [
+        "none",
+        "Charged hadron",
+        "Neutral hadron",
+        "Photon",
+        "Electron",
+        "Muon",
+    ],
+    Dataset.ILD.value: [
+        "none",
+        "Charged hadron",
+        "Neutral hadron",
+        "Photon",
+        "Electron",
+        "Muon",
+    ],
+    Dataset.COLLIDERML.value: [
+        "none",
+        "Charged hadron",
+        "Neutral hadron",
+        "Photon",
+        "Electron",
+        "Muon",
+    ],
+    Dataset.COLLIDERML_HITS.value: [
+        "none",
+        "Charged hadron",
+        "Neutral hadron",
+        "Photon",
+        "Electron",
+        "Muon",
+    ],
 }
 
 X_FEATURES = {
@@ -723,6 +838,7 @@ X_FEATURES = {
     Dataset.CLD.value: get_edm4hep_x_features(),
     Dataset.IDEA.value: get_edm4hep_x_features(),
     Dataset.MAIA.value: get_edm4hep_x_features(EDM4HEP.DETECTORS["maia"].track_feature_names()),
+    Dataset.ILD.value: get_edm4hep_x_features(),
     Dataset.CLIC_HITS.value: EDM4HEP.HitFeatures.get_names(),
     Dataset.CLD_HITS.value: EDM4HEP.HitFeatures.get_names(),
     Dataset.COLLIDERML.value: [
@@ -764,6 +880,14 @@ class JetConfig:
 
 
 JET_CONFIG = {
+    Dataset.ILD.value: JetConfig(
+        algorithm="ee_genkt_algorithm",
+        radius=0.4,
+        p=-1.0,
+        pt_cut=5.0,
+        match_dr=0.1,
+        match_rel_pt=0.5,
+    ),
     Dataset.MAIA.value: JetConfig(
         algorithm="ee_genkt_algorithm",
         radius=0.4,
@@ -1006,6 +1130,7 @@ class HEPTConfig(BaseModel):
 class HEPTv2Config(BaseModel):
     model_config = ConfigDict(extra="forbid")
     activation_checkpointing: bool = False
+    pack_padding: bool = False
     embedding_dim: int = 128
     width: int = 512
     num_convs: int = 6
@@ -1013,6 +1138,7 @@ class HEPTv2Config(BaseModel):
     dropout_ff: float = 0.1
     activation: Activation = Activation.ELU
     pe_type: str = "learned"
+    share_position_embedding: bool = False
     block_size: int = 100
     n_hashes: int = 3
     num_regions: int = 140
@@ -1265,12 +1391,12 @@ class _PipelineDatasetOverride:
 
 _PIPELINE_DATASETS = {
     "cms": _PipelineDatasetOverride("physical_pu", "cms_pf_ttbar", "3.2.0"),
-    "cld": _PipelineDatasetOverride("physical", "cld_edm_ttbar_pf", "3.3.0", gpu_batch_multiplier=8),
-    "clic": _PipelineDatasetOverride("physical", "clic_edm_ttbar_pf", "3.3.0"),
+    "cld": _PipelineDatasetOverride("physical", "cld_edm_ttbar_pf", "3.4.0", gpu_batch_multiplier=8),
+    "clic": _PipelineDatasetOverride("physical", "clic_edm_ttbar_pf", "3.4.0"),
     "colliderml": _PipelineDatasetOverride("physical", "colliderml_ttbar_nopu_pf", "1.5.0", gpu_batch_multiplier=8),
     "maia": _PipelineDatasetOverride("physical", "maia_edm_ttbar_pf", "1.3.0", gpu_batch_multiplier=1),
     "colliderml_hits": _PipelineDatasetOverride("physical", "colliderml_ttbar_hits", "1.3.0", gpu_batch_multiplier=8),
-    "cld_hits": _PipelineDatasetOverride("physical", "cld_edm_ttbar_hits", "3.2.2"),
+    "cld_hits": _PipelineDatasetOverride("physical", "cld_edm_ttbar_hits", "3.3.0"),
 }
 
 
@@ -1534,6 +1660,7 @@ class MLPFConfig(BaseModel):
 
     # Sample limits
     ntrain: Optional[int] = None  # number of training events
+    train_fraction: float = Field(default=1.0, gt=0.0, le=1.0, description="Fraction of each training configuration to keep after sample limits")
     nvalid: Optional[int] = None  # number of validation events, ran at periodic intervals during training
     ntest: Optional[int] = None  # number of testing events, ran at the end of the training
     data_config: Optional[List[str]] = None  # used to limit the data loading to the specified configurations (e.g. config split 1 only)

@@ -2,7 +2,7 @@ import awkward as ak
 import numpy as np
 import pytest
 
-from mlpf.conf import EDM4HEP
+from mlpf.conf import EDM4HEP, KEY4HEP_TRACKER_HITS
 from mlpf.data.key4hep.postprocessing import (
     CALOHIT_LINK_FIELDS,
     append_relation_truth_links,
@@ -94,12 +94,18 @@ def test_tracker_without_cellid_encoding_raises_by_default():
         hits_to_features(make_hit_data("IBTrackerHits"), 0, "IBTrackerHits", HIT_FEATURES, None)
 
 
-def test_tracker_without_cellid_encoding_falls_back_to_zero_when_not_required():
-    features = hits_to_features(make_hit_data("IBTrackerHits"), 0, "IBTrackerHits", HIT_FEATURES, None, require_cellid_encoding=False)
+@pytest.mark.parametrize("encoding", [None, "", " "])
+def test_tracker_without_cellid_encoding_falls_back_to_zero_when_not_required(encoding):
+    features = hits_to_features(make_hit_data("IBTrackerHits"), 0, "IBTrackerHits", HIT_FEATURES, encoding, require_cellid_encoding=False)
 
     np.testing.assert_array_equal(features["subdetector"], [3, 3])
     for field in ("system", "side", "layer"):
         np.testing.assert_array_equal(features[field], [0, 0])
+
+
+def test_empty_cellid_encoding_remains_invalid_when_required():
+    with pytest.raises(ValueError, match="CellIDEncoding"):
+        hits_to_features(make_hit_data("IBTrackerHits"), 0, "IBTrackerHits", HIT_FEATURES, "")
 
 
 def test_only_lcio_converted_detectors_skip_the_cellid_encoding_requirement():
@@ -117,7 +123,11 @@ def test_tracker_hits_are_classified_by_the_detector_collections():
     np.testing.assert_array_equal(by_name["subdetector"], [2, 2])
     np.testing.assert_array_equal(as_tracker["subdetector"], [3, 3])
     for name, detector in EDM4HEP.DETECTORS.items():
-        assert set(detector.tracker_hits).issubset(detector.hit_collections) or not detector.hit_collections, name
+        if detector.tracker_relations:
+            assert set(detector.tracker_relations).issubset(detector.hit_collections), name
+    for name in ("clic", "cld"):
+        assert EDM4HEP.DETECTORS[name].tracker_relations is None
+        assert set(KEY4HEP_TRACKER_HITS).issubset(EDM4HEP.DETECTORS[name].hit_collections), name
 
 
 def test_tracker_hits_take_the_cellid_encoding_of_their_sim_collection():
@@ -327,23 +337,24 @@ def test_track_subset_selects_and_renumbers_the_tracks():
     prop_data = make_track_event("AllTracks", subset="SiTracks")
     selection, position = track_selection(prop_data, 0, "AllTracks", "SiTracks")
 
-    features = track_to_features(prop_data, 0, 5.0, True, "AllTracks", dqdx=False, selection=selection)
+    features = track_to_features(prop_data, 0, 5.0, "AllTracks", False, ecal_entry=True, selection=selection)
 
     np.testing.assert_array_equal(selection, [1])
     np.testing.assert_array_equal(position, [-1, 0])
     # only track 1 (no calorimeter state), and no dQdx collection
     np.testing.assert_array_equal(features["eta_ecal"], [0.0])
     np.testing.assert_array_equal(features["dEdx"], [0.0])
+    # SiTrackRelations, read under the SiTracksMCTruthLink names
     links = ak.Array(
         [
             {
-                "SiTrackRelations.weight": [1.0, 0.75],
-                "_SiTrackRelations_from/_SiTrackRelations_from.index": [0, 1],
-                "_SiTrackRelations_to/_SiTrackRelations_to.index": [5, 6],
+                "SiTracksMCTruthLink.weight": [1.0, 0.75],
+                "_SiTracksMCTruthLink_from/_SiTracksMCTruthLink_from.index": [0, 1],
+                "_SiTracksMCTruthLink_to/_SiTracksMCTruthLink_to.index": [5, 6],
             }
         ]
     )
-    gp, trk, w = genparticle_track_adj(links, 0, "SiTrackRelations", position)
+    gp, trk, w = genparticle_track_adj(links, 0, position)
     np.testing.assert_array_equal(gp, [6])
     np.testing.assert_array_equal(trk, [0])
     np.testing.assert_allclose(w, [0.75])

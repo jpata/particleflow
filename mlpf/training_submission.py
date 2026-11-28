@@ -16,6 +16,7 @@ from mlpf.training_scenarios import (
     find_scenario_continuation,
     load_platform_profile,
     load_training_scenario,
+    require_scenario_checkpoint,
     resolve_scenario_jobs,
 )
 
@@ -168,7 +169,7 @@ def build_slurm_submissions(
         groups.setdefault(jobs[index].resolved_config.gpus, []).append(index)
     submissions = []
     for gpus, indices in groups.items():
-        slurm = profile.slurm
+        slurm = profile.slurm.for_gpus(gpus, profile.gpus)
         logs_dir = repo_root / "logs_slurm"
         worker = Path(worker) if worker is not None else _worker_for_site(repo_root, "flatiron")
         command = ["sbatch", *slurm_resource_args(slurm, gpus)]
@@ -346,6 +347,10 @@ def main(argv=None, *, site="flatiron"):
         continue_run=args.continue_run,
         variants=args.variants,
     )
+    if not args.dry_run and not args.continue_run:
+        for _, jobs in submissions:
+            for job in jobs:
+                require_scenario_checkpoint(job)
     for command, jobs in submissions:
         print(
             f"Submitting {len(jobs)} jobs for {args.scenario} on {args.accelerator}:\n" + shlex.join(command),

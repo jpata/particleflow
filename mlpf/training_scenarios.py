@@ -46,6 +46,9 @@ class ScenarioVariant(BaseModel):
     # Logical platform data root plus an optional dataset-variation subdirectory.
     data_root: str | None = None
     data_subdir: str | None = None
+    # Replaces training.global_batch_size for this variant, e.g. when one scenario spans detectors
+    # with different event sizes. A --global-batch-size given to the runner still takes precedence.
+    global_batch_size: PositiveInt | dict[str, PositiveInt] | None = None
     overrides: dict[str, Any] = Field(default_factory=dict)
 
     @model_validator(mode="after")
@@ -121,6 +124,9 @@ class SlurmProfile(BaseModel):
     memory: str | None = None
     memory_per_gpu: str | None = None
     no_requeue: bool = False
+    # Settings that replace the ones above for jobs using fewer GPUs than the platform's
+    # count, e.g. a shared-node partition with per-GPU CPUs and memory.
+    partial_node: dict[str, Any] | None = None
 
     @model_validator(mode="after")
     def validate_resources(self):
@@ -128,7 +134,17 @@ class SlurmProfile(BaseModel):
             raise ValueError("gpu_type is only valid with gpu_request='gres'")
         if self.memory is not None and self.memory_per_gpu is not None:
             raise ValueError("Set only one of memory and memory_per_gpu")
+        if self.partial_node is not None:
+            if "partial_node" in self.partial_node:
+                raise ValueError("partial_node cannot be nested")
+            self.for_gpus(1, 2)
         return self
+
+    def for_gpus(self, gpus, node_gpus):
+        """The Slurm settings for a job using gpus of a platform with node_gpus GPUs."""
+        if self.partial_node is None or gpus >= node_gpus:
+            return self
+        return SlurmProfile.model_validate({**self.model_dump(exclude={"partial_node"}), **self.partial_node})
 
 
 class PlatformProfile(BaseModel):
@@ -353,7 +369,12 @@ def resolve_scenario_job(
             extra_args=_settings_as_extra_args(settings),
         )
 
-    target_global_batch = global_batch_size if global_batch_size is not None else scenario.training.global_batch_size
+    if global_batch_size is not None:
+        target_global_batch = global_batch_size
+    elif variant.global_batch_size is not None:
+        target_global_batch = variant.global_batch_size
+    else:
+        target_global_batch = scenario.training.global_batch_size
     group_batch_sizes = _train_group_batch_sizes(config)
     multiplier = _gpu_batch_multiplier(target_global_batch, group_batch_sizes, platform.gpus)
     settings["gpu_batch_multiplier"] = multiplier
@@ -515,7 +536,8 @@ def _checkpoint_step(path):
 def find_scenario_continuation(job, platform):
     """Find the most advanced compatible run for one scenario job."""
     scenario_dir = Path(platform.experiments_dir) / job.scenario_name
-    desired_config = job.resolved_config.model_dump(mode="json")
+    # The sampler resumes from consumed batches, independently of the prefetch queue depth.
+    desired_config = job.resolved_config.model_dump(mode="json", exclude={"prefetch_factor"})
     candidates = []
     for manifest_path in scenario_dir.glob("*/scenario-manifest.json"):
         try:
@@ -526,9 +548,10 @@ def find_scenario_continuation(job, platform):
         saved_job = manifest.get("job", {})
         saved_config = manifest.get("resolved_config")
         if isinstance(saved_config, dict):
-            # Older manifests predate this validation-only setting.
-            field = "validation_particle_metrics_max_events"
-            saved_config.setdefault(field, MLPFConfig.model_fields[field].default)
+            # Older manifests retain the original defaults for these settings.
+            for field in ("validation_particle_metrics_max_events", "train_fraction"):
+                saved_config.setdefault(field, MLPFConfig.model_fields[field].default)
+            saved_config.pop("prefetch_factor", None)
         if (
             saved_job.get("scenario_name") != job.scenario_name
             or saved_job.get("platform_name") != job.platform_name
@@ -553,6 +576,14 @@ def find_scenario_continuation(job, platform):
     return ScenarioContinuation(experiment_dir=experiment_dir, checkpoint=checkpoint, step=step)
 
 
+def require_scenario_checkpoint(job):
+    if job.settings.get("load_weights_only") and not job.settings.get("load"):
+        raise ValueError(
+            f"{job.scenario_name}/{job.variant_name} requires a source checkpoint. "
+            "Set training.parameters.load in the scenario or pass --set load=PATH to the direct runner."
+        )
+
+
 def run_scenario_job(job, scenario, platform, spec_file, *, dry_run=False, continue_run=False):
     continuation = find_scenario_continuation(job, platform) if continue_run else None
     if continue_run and continuation is None:
@@ -568,6 +599,8 @@ def run_scenario_job(job, scenario, platform, spec_file, *, dry_run=False, conti
             job.settings["load_weights_only"] = False
         if job.settings.get("reset_task_loss_weights"):
             job.settings["reset_task_loss_weights"] = False
+    if not dry_run:
+        require_scenario_checkpoint(job)
     command = _pipeline_command(job, scenario, platform, spec_file, experiment_dir)
     print(shlex.join(command), flush=True)
     if dry_run:
