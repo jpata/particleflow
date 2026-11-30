@@ -20,6 +20,10 @@ inputs and output roles of the two MLPF model families.
 | ColliderML | Visible primary-leaf truth proxy | ACTS tracks |
 
 The gallery records sampling, scale, source collections and trajectory conventions.
+The [general datasets](full.md) page shows one event per detector as stored in
+the `*_full` datasets, split into the four element kinds and coloured by target
+particle class.
+
 Use the [dataset catalog](catalog.md) for model-compatible datasets and the
 [raw-data comparison guide](../validation/detector-comparison.md) for source provenance.
 

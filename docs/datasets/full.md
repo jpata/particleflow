@@ -1,15 +1,75 @@
 # General datasets: tracks, clusters and hits
 
-CLD, CLIC, MAIA, IDEA, ILD and ColliderML have two dataset kinds:
+A general (`*_full`) dataset stores every event in four **element kinds**. All
+four describe the same event and share one set of target particles, so training
+can use any combination of them.
 
-| Kind | TFDS name | Inputs | Use |
+| Element kind | Array | One row is | Features |
+|---|---|---|---:|
+| `track` | `X_track` | A reconstructed track: momentum, direction and helix parameters | 16 |
+| `cluster` | `X_cluster` | A reconstructed calorimeter cluster: energy, position and shape | 19 |
+| `hit_tracker` | `X_hit_tracker` | One tracker measurement: position, time and detector location | 15 |
+| `hit_calo` | `X_hit_calo` | One calorimeter cell: energy, position, time and detector location | 15 |
+
+ColliderML tracks and clusters have 17 features each. Every kind has a label
+matrix `ylabel_<kind>` with one row per element, described under
+"Per-element labels" below.
+
+![One CLD ttbar event in the four element kinds, coloured by the class of the owning target particle.](https://huggingface.co/jpata/particleflow/resolve/main/images/full_datasets/cld_ttbar_event.png)
+
+The figure shows one CLD ttbar event in the transverse plane. Each element is
+coloured by the class of the target particle that owns it; grey elements have no
+target. The same view exists for
+[CLICdet](https://huggingface.co/jpata/particleflow/resolve/main/images/full_datasets/clic_ttbar_event.png),
+[ILD@FCC-ee](https://huggingface.co/jpata/particleflow/resolve/main/images/full_datasets/ild_ttbar_event.png),
+[IDEA](https://huggingface.co/jpata/particleflow/resolve/main/images/full_datasets/idea_ttbar_event.png) and
+[ColliderML](https://huggingface.co/jpata/particleflow/resolve/main/images/full_datasets/colliderml_ttbar_event.png).
+
+## Event sizes
+
+![Elements per ttbar event for each element kind and detector.](https://huggingface.co/jpata/particleflow/resolve/main/images/full_datasets/elements_per_event.png)
+
+Median number of elements in a ttbar event:
+
+| Detector | Tracks | Clusters | Tracker hits | Calorimeter hits | Target particles |
+|---|---:|---:|---:|---:|---:|
+| CLD | 52 | 96 | 926 | 8,882 | 103 |
+| CLICdet | 51 | 93 | 856 | 9,120 | 106 |
+| ILD@FCC-ee | 69 | 96 | 10,579 | 7,548 | 104 |
+| IDEA | 22 | 5,382 | 8,208 | 17,080 | 90 |
+| ColliderML (no pileup) | 62 | 692 | 4,316 | 30,010 | 242 |
+
+For CLD, CLICdet and ILD the two hit kinds together have about 100 times more
+elements than tracks and clusters, which sets the memory and time needed for
+training. Regenerate the figures and
+the numbers with:
+
+```bash
+PYTHONPATH=. uv run python3 scripts/plot_full_datasets.py \
+  --dataset cld=/path/to/cld/tfds --dataset colliderml=/path/to/colliderml/tfds \
+  --output-dir local_test_data/full_dataset_figures
+```
+
+## Datasets
+
+| Detector | TFDS names | Events per sample | Configurations |
 |---|---|---|---|
-| Track/cluster (PF) | `<det>_edm_<process>_pf` (ColliderML: `colliderml_<process>_<pileup>_pf`) | Reconstructed tracks and calorimeter clusters | Standard MLPF ([track/cluster](track-cluster.md)) |
-| General (full) | `<det>_edm_<process>_full` (ColliderML: `colliderml_ttbar_full`, `colliderml_ttbar_pu200_full`) | Tracks, clusters, tracker hits and calorimeter hits | Reconstruction from raw hits, or from any combination of element kinds |
+| CLD, CLICdet, ILD@FCC-ee | `<det>_edm_{ttbar,ww_fullhad,qq,z_qq,z_tautau}_full` | 50,000 | 1–10 |
+| IDEA | `idea_edm_{ttbar,ww_fullhad,qq,z_qq,z_tautau}_full` | 10,000 | 1–10 |
+| ColliderML | `colliderml_ttbar_full` (no pileup) | 1,000,000 | 1–10 |
+| ColliderML | `colliderml_ttbar_pu200_full` | Builder only | 1–10 |
+| MAIA | `maia_edm_ttbar_full` | Builder only | 1–10 |
 
-The general dataset replaces the former hit (`*_hits`) and track/calorimeter-hit
-(`*_track_calo_*`) views. Training selects which element kinds to use. The target
-particles are the same for every selection.
+All builders are at version **1.0.0** and write ArrayRecord files, which are read
+with `as_data_source()`. Each configuration holds a tenth of the events, split
+90/10 into `train` and `test`. One `colliderml_ttbar_full` configuration is about
+100 GB. The [catalog](catalog.md#published-availability) lists what is on the Hub;
+all produced configurations are on the Grid ([WebDAV](webdav.md)) under
+`<detector>/v1.4.0_50k_full/` and `colliderml/`.
+
+The track/cluster datasets (`*_pf`, [tracks and clusters](track-cluster.md))
+remain the input of the standard MLPF recipes. The general datasets replace the
+former hit (`*_hits`) and track/calorimeter-hit (`*_track_calo_*`) datasets.
 
 ## Targets
 
@@ -161,6 +221,23 @@ The builder validates:
 - origin codes;
 - that each target labels at least one element;
 - energy accounting.
+
+### ColliderML
+
+ColliderML is converted from the release on the Hugging Face Hub. On Tallinn,
+one command submits a Slurm array that streams each shard's source tables to
+node-local scratch and converts it, followed by ten jobs that build the TFDS
+configurations. No local copy of the release is needed.
+
+```bash
+scripts/tallinn/colliderml_full_submit.sh ttbar_pu0 mlpf/heptfds/colliderml_full/ttbar \
+  /path/to/converted/ttbar_pu0 /path/to/colliderml/tfds
+```
+
+Rerun the same command to retry failed shards; finished shards are skipped. The
+converted Parquet is an intermediate of about 1.5 GB per shard and can be deleted
+once the datasets are built. Each TFDS job needs up to 40 hours and about 300 GB
+of node-local scratch.
 
 ## Scope
 

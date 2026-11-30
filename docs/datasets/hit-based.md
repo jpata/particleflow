@@ -1,6 +1,6 @@
 # Hits
 
-Hit datasets use tracker and calorimeter measurements as input elements and require dedicated model recipes. They are research workflows with substantially larger events than [tracks and clusters](track-cluster.md).
+Hit datasets use tracker and calorimeter measurements as input elements and require dedicated model recipes. The hits are two of the four element kinds of the [general datasets](full.md) (`*_full`), which also store tracks and clusters. They are research workflows with substantially larger events than [tracks and clusters](track-cluster.md); see the [event sizes](full.md#event-sizes).
 
 ![Raw detector hits from CLD ttbar event 0.](https://huggingface.co/jpata/particleflow/resolve/main/images/event_displays/cld/event_0_hits.png)
 
@@ -12,9 +12,10 @@ The detector pages use matching input and particle views; the
 
 | Detector or dataset family | Physics samples | Details |
 |---|---|---|
-| [CLD, 365 GeV](cld-hits.md) | Top pairs, fully hadronic WW, inclusive qq, ZZ | Standard hit and experimental particle-set recipes |
-| [CLICdet, 380 GeV](clic-hits.md) | Top pairs, fully hadronic WW, inclusive qq | Dedicated hit recipe |
+| [CLD, 365 GeV](cld-hits.md) | Top pairs, fully hadronic WW, inclusive qq; Z→qq and Z→tautau at 91 GeV | HEPTv2 set recipes |
+| [CLICdet, 380 GeV](clic-hits.md) | Top pairs, fully hadronic WW, inclusive qq; Z→qq and Z→tautau at 91 GeV | HEPTv2 set recipe |
 | [ColliderML Release 1](colliderml-hits.md) | Top pairs without pileup and with approximately 200 pileup interactions | No-pileup recipes; pileup-200 builder only |
+| [IDEA, ILD@FCC-ee, MAIA](full.md#detector-specifics) | Same samples as their track/cluster datasets (MAIA: top pairs) | Hit recipes; IDEA and ILD produced, MAIA builder only |
 
 Open the detector page for exact dataset names, schema versions, and recipe coverage. Public availability is recorded in the [catalog](catalog.md#published-availability).
 

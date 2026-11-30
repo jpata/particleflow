@@ -9,7 +9,7 @@ ColliderML raw tracker and calorimeter hits are part of the [general datasets](f
 | Top-quark pairs | None | `colliderml_ttbar_full` | `pyg-colliderml-hits-heptv2-set-v1` |
 | Top-quark pairs | Approximately 200 interactions | `colliderml_ttbar_pu200_full` | Builder exists; no named training recipe |
 
-The TFDS mappings configure partitions 1--10. These samples are not included in the [verified public selection](catalog.md#published-availability); check publication availability before downloading. A custom pileup-200 training recipe requires its own validation.
+The TFDS mappings configure partitions 1--10. `colliderml_ttbar_full` has 1,000,000 events, about 100 GB per configuration: configuration 1 is on the Hub and all ten are on the Grid ([WebDAV](webdav.md)); see the [catalog](catalog.md#published-availability). The pileup-200 dataset has not been produced, and a pileup-200 training recipe requires its own validation.
 
 ## Event view
 
@@ -24,8 +24,12 @@ These views show the same simulated no-pileup `ttbar` event (index 0) in the tra
 [vector particle view](https://huggingface.co/jpata/particleflow/resolve/main/images/event_displays/colliderml/event_0_particles.svg) are available for reuse.
 See [event-view conventions](event-displays.md) for particle sources, sampling and scale.
 
+The dataset itself stores four element kinds per event, shown here with each element coloured by the class of its target particle ([description](full.md)):
+
+![ColliderML: one ttbar event of the general dataset in its four element kinds.](https://huggingface.co/jpata/particleflow/resolve/main/images/full_datasets/colliderml_ttbar_event.png)
+
 ## Production and related inputs
 
-`productions.colliderml.tfds_full_mapping` in `particleflow_spec.yaml` selects the builders under `mlpf/heptfds/colliderml_full/`; build them with `scripts/flatiron/colliderml_tfds.sh <sample> <parquet dir> full`. Use the ColliderML converter and source/workspace configuration with [dataset generation](generate.md); the CLD/CLIC Key4HEP commands do not define ColliderML conversion.
+`productions.colliderml.tfds_full_mapping` in `particleflow_spec.yaml` selects the builders under `mlpf/heptfds/colliderml_full/`; build them with `scripts/flatiron/colliderml_tfds.sh <sample> <parquet dir> full`, or on Tallinn with [`scripts/tallinn/colliderml_full_submit.sh`](full.md#colliderml), which converts the release without a local copy. Use the ColliderML converter and source/workspace configuration with [dataset generation](generate.md); the CLD/CLIC Key4HEP commands do not define ColliderML conversion.
 
 Inspect input sizes and measure memory with a short dedicated hit-model run before scaling. For the clustered representation and its weighted two-group recipe, see [ColliderML tracks and clusters](colliderml.md).

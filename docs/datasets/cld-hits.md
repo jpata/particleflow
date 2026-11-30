@@ -13,7 +13,7 @@ CLD hit datasets contain tracker and calorimeter measurements from Key4HEP/EDM4h
 | Z→tautau (91 GeV) | `cld_edm_z_tautau_full` | Produced; outside default recipe |
 | ZZ and the 240/365 GeV tau samples | `cld_edm_<process>_full` | Additional builders; not produced by default |
 
-Recipes configure partitions 1--10. The general datasets are not yet on the Hub (see the [catalog](catalog.md#published-availability)); produce them with the [Key4hep v1.4.0 production](key4hep-50k.md).
+Recipes configure partitions 1--10. All ten configurations are on the Grid ([WebDAV](webdav.md), campaign `v1.4.0_50k_full`), not on the Hub; see the [catalog](catalog.md#published-availability). Produce them with the [Key4hep v1.4.0 production](key4hep-50k.md).
 
 See the [evidence and recommendation](../studies/cld_hit_results.md) for the HEPTv2 set model.
 
@@ -29,6 +29,10 @@ These views show the same simulated `ttbar` event (index 0) at 365 GeV in the tr
 [vector input view](https://huggingface.co/jpata/particleflow/resolve/main/images/event_displays/cld/event_0_hits.svg) and
 [vector particle view](https://huggingface.co/jpata/particleflow/resolve/main/images/event_displays/cld/event_0_particles.svg) are available for reuse.
 See [event-view conventions](event-displays.md) for particle sources, sampling and scale.
+
+The dataset itself stores four element kinds per event, shown here with each element coloured by the class of its target particle ([description](full.md)):
+
+![CLD: one ttbar event of the general dataset in its four element kinds.](https://huggingface.co/jpata/particleflow/resolve/main/images/full_datasets/cld_ttbar_event.png)
 
 ## Production and related inputs
 
