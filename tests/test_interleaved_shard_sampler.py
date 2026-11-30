@@ -229,7 +229,7 @@ def test_tfds_datasource_adds_source_and_input_type_metadata_and_pads_features()
 
     event = ds[0]
 
-    assert event["sample_name"] == "clic_edm_ttbar_hits"
+    assert event["sample_name"] == "clic_edm_ttbar_pf"
     assert event["source_id"] == SOURCE_IDS["clic"]
     assert event["input_type_id"] == INPUT_TYPE_IDS["pf"]
     assert event["X"].shape == (3, 6)

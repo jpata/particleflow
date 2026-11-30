@@ -318,7 +318,7 @@ def test_set_config_rejects_object_formation_for_global_queries(override):
 
 
 def test_set_config_rejects_non_hit_datasets():
-    with pytest.raises(ValueError, match="supported only for the CLD/CLIC/ColliderML hit datasets"):
+    with pytest.raises(ValueError, match="supported only for the hit datasets"):
         MLPFConfig.model_validate(
             {
                 "dataset": "cld",

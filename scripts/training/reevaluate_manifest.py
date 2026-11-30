@@ -27,9 +27,7 @@ def reevaluate_worker(rank, world_size, config, checkpoints, history_dir, output
     if device.type == "cuda":
         torch.cuda.set_device(device)
     if world_size > 1:
-        dist.init_process_group(
-            "nccl", init_method=(scratch_dir / "rendezvous").as_uri(), rank=rank, world_size=world_size, device_id=device
-        )
+        dist.init_process_group("nccl", init_method=(scratch_dir / "rendezvous").as_uri(), rank=rank, world_size=world_size, device_id=device)
     seed_everything(config.seed)
     model = MLPF(config)
     model.task_loss_weighter = make_task_loss_weighter(config.task_loss_weights.model_dump())
