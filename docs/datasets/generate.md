@@ -8,6 +8,10 @@ To reproduce the CLD, CLICdet, IDEA and ILD datasets of the Key4hep v1.4.0
 release, follow the [Key4hep v1.4.0 production](key4hep-50k.md) instead. It
 builds five samples per detector in one Slurm workflow.
 
+To budget a production, see [Estimate production cost](production-cost.md)
+for the compute time and storage per event and how to convert them into a
+funding estimate.
+
 ## Stages and gates
 
 | Stage | Command | Input | Output | Gate before continuing |

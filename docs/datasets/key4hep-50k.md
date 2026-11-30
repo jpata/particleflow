@@ -109,7 +109,9 @@ Each detector writes to `/local/joosep/mlpf/<detector>/v1.4.0/50k/` with
 `gen/`, `post/` and `tfds/` subdirectories. Completion markers are kept under
 `snakemake_jobs/key4hep_v1.4.0_50k/`, separate from earlier productions; keep
 that directory when resuming. Plan storage for the simulation intermediates,
-the ROOT and Parquet files, the TFDS datasets and the per-job scratch space.
+the ROOT and Parquet files, the TFDS datasets and the per-job scratch space;
+[Estimate production cost](production-cost.md) gives the compute time and
+storage per event and shows how to price a larger production.
 
 Generating the Snakefile or running a dry run does not start any simulation
 or batch jobs.
