@@ -5,7 +5,6 @@ import gzip
 from html import escape
 import json
 from math import exp2
-from pathlib import Path
 
 import matplotlib
 

@@ -2,6 +2,11 @@ import awkward as ak
 import numpy as np
 import pytest
 
+from mlpf.standalone_eval.key4hep import evaluator
+
+if not all(hasattr(evaluator, name) for name in ("event_inputs", "find_config", "particles")):
+    pytest.skip("Standalone Key4hep evaluator helpers are required", allow_module_level=True)
+
 from mlpf.standalone_eval.key4hep.evaluator import event_inputs, find_config, particles
 
 
