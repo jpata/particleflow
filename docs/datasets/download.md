@@ -6,7 +6,7 @@ This guide downloads version 3.4.0, configuration 1 of the three CLD track-and-c
 
 Complete the [main environment installation](../getting-started/installation.md). The commands below run from the repository root and use the Hugging Face CLI supplied by that environment. Public files support anonymous downloads.
 
-Choose a destination with enough free space. The three datasets below take about 150 MB; other selections, especially hit inputs, can be much larger. Use the dry run below to inspect file counts and sizes for the revision you download.
+Choose a destination with enough free space. The three datasets below take about 150 MB; other selections, especially the general datasets with hits, can be much larger. Use the dry run below to inspect file counts and sizes for the revision you download.
 
 ## Download the three training datasets
 
@@ -85,7 +85,7 @@ Success prints shapes for `X`, `ytarget`, `ycand`, `genmet`, `genjets`, and `tar
 
 ## Download a different selection
 
-Choose [tracks and clusters](track-cluster.md) or [hits](hit-based.md), then a detector and physics sample. Match all four fields below to that selection. A training recipe may require several dataset names, as the standard CLD recipe does:
+Choose [tracks and clusters](track-cluster.md) or the [general datasets](full.md) with hits, then a detector and physics sample. Match all four fields below to that selection. A training recipe may require several dataset names, as the standard CLD recipe does:
 
 1. Hub detector directory, such as `cld` or `clic`;
 2. dataset name, such as `clic_edm_qq_pf`;

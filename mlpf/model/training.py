@@ -31,7 +31,6 @@ Key Functions:
 """
 
 import os
-import os.path as osp
 import random
 import time
 import logging
@@ -398,6 +397,8 @@ def _set_loss_kwargs(model_module, raw_predictions):
         "hit_grouping_background_weight": config.hit_grouping_background_weight,
         "hit_grouping_detector_balanced": config.hit_grouping_detector_balanced,
         "hit_grouping_tracker_particle_balanced": config.hit_grouping_tracker_particle_balanced,
+        "hit_grouping_origins": config.hit_grouping_origins,
+        "hit_grouping_excluded_as": config.hit_grouping_excluded_as,
         "tracker_overlap_loss_weight": config.tracker_overlap_loss_weight,
         "tracker_geometry_loss_weight": config.tracker_geometry_loss_weight,
         "tracker_curvature_loss_weight": config.tracker_curvature_loss_weight,
@@ -1778,6 +1779,7 @@ def run_test(rank, world_size, config: MLPFConfig, outdir, model, sample, testdi
             feature_dim=config.input_dim,
             max_open_readers=config.max_open_readers,
             build_target_set=config.model.output_mode == OutputMode.SET,
+            full_elements=config.full_elements,
         ).ds
         dataset.append(ds)
     ds = torch.utils.data.ConcatDataset(dataset)
@@ -1830,9 +1832,7 @@ def run_test(rank, world_size, config: MLPFConfig, outdir, model, sample, testdi
         **worker_kwargs,
     )
 
-    if not osp.isdir(f"{outdir}/preds{testdir_name}/{sample}"):
-        if (rank == 0) or (rank == "cpu"):
-            os.system(f"mkdir -p {outdir}/preds{testdir_name}/{sample}")
+    Path(outdir, f"preds{testdir_name}", sample).mkdir(parents=True, exist_ok=True)
 
     _logger.info(f"Running predictions on {sample}")
     torch.cuda.empty_cache()

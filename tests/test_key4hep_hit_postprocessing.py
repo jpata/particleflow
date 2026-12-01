@@ -18,7 +18,6 @@ from mlpf.data.key4hep.postprocessing import (
     track_to_features,
 )
 from mlpf.data.target_building import represented_pid
-from mlpf.heptfds.edm4hep_utils.utils_hits import X_FEATURES
 
 HIT_FEATURES = ["type", "cellID", "energy", "energyError", "time", "position.x", "position.y", "position.z"]
 TRACKER_ENCODING = "system:5,side:-2,layer:6,module:11,sensor:8"
@@ -138,30 +137,39 @@ def test_tracker_hits_take_the_cellid_encoding_of_their_sim_collection():
     tracker_links = ak.Array(
         [
             {
-                "_ITBarrelHitsRelations_from/_ITBarrelHitsRelations_from.index": [],
-                "_ITBarrelHitsRelations_to/_ITBarrelHitsRelations_to.index": [],
-                "_InnerTrackerBarrelCollection_particle/_InnerTrackerBarrelCollection_particle.index": [],
-                "_InnerTrackerBarrelCollection_particle/_InnerTrackerBarrelCollection_particle.collectionID": [],
+                "_ITBarrelHitsRelations_from/_ITBarrelHitsRelations_from.index": [1],
+                "_ITBarrelHitsRelations_to/_ITBarrelHitsRelations_to.index": [0],
+                "_InnerTrackerBarrelCollection_particle/_InnerTrackerBarrelCollection_particle.index": [4],
+                "_InnerTrackerBarrelCollection_particle/_InnerTrackerBarrelCollection_particle.collectionID": [9],
+                "InnerTrackerBarrelCollection/InnerTrackerBarrelCollection.momentum.x": [1.0],
+                "InnerTrackerBarrelCollection/InnerTrackerBarrelCollection.momentum.y": [2.0],
+                "InnerTrackerBarrelCollection/InnerTrackerBarrelCollection.momentum.z": [3.0],
+                "InnerTrackerBarrelCollection/InnerTrackerBarrelCollection.quality": [1 << 30],
             }
         ]
     )
 
-    features, _, _ = get_hit_matrix_and_genadj(
+    sim_info = {}
+    features, (gen_idx, hit_idx, _), _ = get_hit_matrix_and_genadj(
         hit_data,
         ak.Array([{"unused": 0}]),
         tracker_links,
         0,
         {"ITBarrelHits": 7},
-        0,
+        9,
         {"InnerTrackerBarrelCollection": TRACKER_ENCODING},
-        True,
-        tracker_hits,
+        tracker_relations=tracker_hits,
+        sim_info=sim_info,
     )
 
     np.testing.assert_array_equal(features["subdetector"], [3, 3])
     np.testing.assert_array_equal(features["system"], [2, 4])
     np.testing.assert_array_equal(features["side"], [1, 0])
     np.testing.assert_array_equal(features["layer"], [3, 5])
+    np.testing.assert_array_equal(gen_idx, [4])
+    np.testing.assert_array_equal(hit_idx, [1])
+    np.testing.assert_array_equal(sim_info["momentum"], [[0.0, 0.0, 0.0], [1.0, 2.0, 3.0]])
+    np.testing.assert_array_equal(sim_info["unsaved_secondary"], [False, True])
 
 
 def make_calo_hits(collection, energies):
@@ -501,6 +509,8 @@ def test_only_maia_follows_the_muon_hit_relation():
         assert EDM4HEP.DETECTORS[name].hit_truth_relations == ()
 
 
-def test_tfds_hit_schema_retains_detector_surface_fields():
+def test_full_hit_schema_retains_detector_surface_fields():
+    from mlpf.heptfds.full_utils.utils import X_FEATURES
+
     assert EDM4HEP.HitFeatures.get_names()[-3:] == ["system", "side", "layer"]
-    assert X_FEATURES[-3:] == ["system", "side", "layer"]
+    assert X_FEATURES["hit_tracker"][-3:] == ["system", "side", "layer"]

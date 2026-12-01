@@ -1,8 +1,9 @@
 # Key4hep v1.4.0 production
 
 The `key4hep_50k` campaign in `particleflow_spec.yaml` produces the
-track/cluster datasets for CLD, CLICdet, IDEA and ILD@FCC-ee, and the hit
-datasets for CLD and CLICdet, from a single Snakemake graph. It runs
+track/cluster datasets for CLD, CLICdet, IDEA and ILD@FCC-ee, and the
+[general datasets](full.md) with hits for the same detectors, from a single
+Snakemake graph. It runs
 generation, simulation, reconstruction, postprocessing and TFDS building; it
 does not train models.
 
@@ -31,11 +32,12 @@ can still be generated manually but are not part of the campaign.
 | Dataset | TFDS version | Configurations | Train / test events |
 |---|---|---|---|
 | CLD and CLICdet tracks and clusters | 3.4.0 | 1–10 | 4,500 / 500 per configuration |
-| CLD and CLICdet hits | 3.3.0 | 1–10 | 4,500 / 500 per configuration |
+| CLD, CLICdet and ILD general (tracks, clusters, hits) | 1.0.0 | 1–10 | 4,500 / 500 per configuration |
+| IDEA general (tracks, clusters, hits) | 1.0.0 | 1–10 | 900 / 100 per configuration |
 | IDEA tracks and clusters | 0.5.0 | 1 | 8,000 / 2,000 |
 | ILD tracks and clusters | 0.2.0 | 1 | 45,000 / 5,000 |
 
-Configuration 1 of every track/cluster dataset is [published](catalog.md#published-availability) on the Hub; the hit datasets are not yet. All datasets are written in ArrayRecord format. CLD, CLICdet and ILD split
+Configuration 1 of every track/cluster dataset is [published](catalog.md#published-availability) on the Hub. The general datasets are on the Grid ([WebDAV](webdav.md), campaign `v1.4.0_50k_full`); their [event sizes](full.md#event-sizes) are listed with the element kinds. All datasets are written in ArrayRecord format. CLD, CLICdet and ILD split
 train and test by ROOT file; IDEA uses a deterministic per-event split.
 Detector-specific inputs and targets are described on the [IDEA](idea.md) and
 [ILD](ild.md) pages and in [CLD and CLIC production](key4hep.md).
@@ -77,13 +79,15 @@ jobs, but different samples and detectors proceed independently. Jobs have a
 
 | Detector | Generation and reconstruction memory | CPUs | Postprocessing memory |
 |---|---:|---:|---:|
-| CLD | 2,800 MiB | 1 | 1,000 MiB |
-| CLICdet | 2,800 MiB | 1 | 1,000 MiB |
-| IDEA | 28,400 MiB | 1 | 1,000 MiB |
-| ILD | 2,900 MiB | 1 | 1,200 MiB |
+| CLD | 2,800 MiB | 1 | 2,000 MiB |
+| CLICdet | 2,800 MiB | 1 | 2,000 MiB |
+| IDEA | 36,000 MiB | 1 | 2,700 MiB |
+| ILD | 2,900 MiB | 1 | 2,000 MiB |
 
 The generation and reconstruction requests are the highest measured peak plus
-20%, rounded up to the next 100 MiB.
+20%, rounded up to the next 100 MiB. The IDEA request was raised from
+28,400 MiB after ttbar jobs exceeded it. TFDS jobs request 16,000 MiB
+(IDEA: 8,000 MiB).
 
 To resume after a failure, rerun the same command. A failed job blocks the
 datasets that depend on it; datasets are never built from a partial set of
@@ -94,7 +98,7 @@ and reported without failing the file.
 Other entry points:
 
 - `pixi run snakefile_key4hep` only writes the Snakefile.
-- The graph has `gen`, `post`, `tfds` and `tfds_hit` targets in addition to
+- The graph has `gen`, `post`, `tfds` and `tfds_full` targets in addition to
   `all`.
 - For a subset of detectors, run
   `PYTHONPATH=. python3 mlpf/snakemake/produce_key4hep_snakemake.py --productions cld ild`
@@ -104,10 +108,15 @@ Other entry points:
 ## Outputs
 
 Each detector writes to `/local/joosep/mlpf/<detector>/v1.4.0/50k/` with
-`gen/`, `post/` and `tfds/` subdirectories. Completion markers are kept under
+`gen/`, `post/` and `tfds/` subdirectories. The `*_pf` and `*_full` datasets
+share `tfds/`. The published v1.4.0 general datasets are in a second workspace,
+`50k_full/`, because they were [postprocessed later](full.md#produce) from the
+same ROOT files. Completion markers are kept under
 `snakemake_jobs/key4hep_v1.4.0_50k/`, separate from earlier productions; keep
 that directory when resuming. Plan storage for the simulation intermediates,
-the ROOT and Parquet files, the TFDS datasets and the per-job scratch space.
+the ROOT and Parquet files, the TFDS datasets and the per-job scratch space;
+[Estimate production cost](production-cost.md) gives the compute time and
+storage per event and shows how to price a larger production.
 
 Generating the Snakefile or running a dry run does not start any simulation
 or batch jobs.

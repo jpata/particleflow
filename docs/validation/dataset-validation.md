@@ -77,7 +77,7 @@ Treat every failed gate as a production error until its cause is understood. Rel
 | TFDS to training | TFDS metadata resolves, one event decodes, configured names/partitions/versions match |
 | Dataset publication | Repeatable report, provenance, schema version, event counts, and storage manifest are recorded |
 
-The [generation guide](../datasets/generate.md) shows where these gates enter the Pixi/Snakemake workflow. Detector-specific interpretation belongs in the [CMS](../datasets/cms.md), [Key4HEP](../datasets/key4hep.md), and [hit-input](../datasets/hit-based.md) guides.
+The [generation guide](../datasets/generate.md) shows where these gates enter the Pixi/Snakemake workflow. Detector-specific interpretation belongs in the [CMS](../datasets/cms.md), [Key4HEP](../datasets/key4hep.md), and [general dataset](../datasets/full.md) guides.
 
 ## Compare target assignment across detectors
 

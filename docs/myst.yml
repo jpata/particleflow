@@ -35,17 +35,14 @@ project:
             - file: datasets/maia.md
             - file: datasets/idea.md
             - file: datasets/ild.md
-        - file: datasets/hit-based.md
-          children:
-            - file: datasets/cld-hits.md
-            - file: datasets/clic-hits.md
-            - file: datasets/colliderml-hits.md
+        - file: datasets/full.md
         - file: datasets/download.md
         - file: datasets/webdav.md
         - file: datasets/generate.md
           children:
             - file: datasets/key4hep.md
             - file: datasets/key4hep-50k.md
+            - file: datasets/production-cost.md
     - title: Training
       children:
         - file: training/train.md

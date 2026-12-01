@@ -13,7 +13,7 @@
 
 Builders also exist for the other Release-1 samples, with the same schema: `dihiggs`, `ggf`, `zprime`, `hidden_valley`, `higgs_portal` (no pileup), `dihiggs_pu200`, `ggf_pu200`, `zee_pu200`, `zmumu_pu200`, and `pileup_only`. They are not in the production mapping or any training recipe.
 
-The Hub has the two ttbar samples only at version 1.4.0. The recipes expect 1.5.0, which must be produced locally (see the [catalog](catalog.md#published-availability)).
+The Hub has configuration 1 of the no-pileup samples (`ttbar`, `dihiggs`, `ggf`, `zprime`, `hidden_valley`, `higgs_portal`, `pileup_only`) at version 1.5.0. The pileup-200 ttbar sample is there only at version 1.4.0; the recipes expect 1.5.0, which must be produced locally (see the [catalog](catalog.md#published-availability)).
 
 ## Event view
 
@@ -34,7 +34,7 @@ See [event-view conventions](event-displays.md) for particle sources, sampling a
 
 At Flatiron, `scripts/flatiron/colliderml_process_samples.sh` submits the whole chain as dependent Slurm jobs per sample (download, conversion of all 1,000 shards, one TFDS build per configuration). Every step is resumable; run it with `--dry-run` first. Downloads are deliberately bandwidth-limited.
 
-For a local check, `scripts/local_test_colliderml.sh` converts an offline synthetic fixture and trains two CPU steps, and `scripts/local_test_colliderml_real.sh` converts and trains on 1,000 real events; see the [detector-comparison runbook](../validation/detector-comparison.md). [ColliderML hit datasets](colliderml-hits.md) use separate builders and recipes.
+For a local check, `scripts/local_test_colliderml.sh` converts an offline synthetic fixture and trains two CPU steps, and `scripts/local_test_colliderml_real.sh` converts and trains on 1,000 real events; see the [detector-comparison runbook](../validation/detector-comparison.md). The [general ColliderML datasets](full.md#colliderml) store the same events in four element kinds: tracks, clusters, tracker hits and calorimeter hits, with per-element truth labels.
 
 ## Target assignment
 
@@ -89,7 +89,7 @@ order (tracks, then clusters), and `genmet_withpu` / `genjets_withpu`. Track
 pileup fractions count hits; cluster fractions weight calibrated deposited energy.
 These fractions describe the input even when it has no assigned target.
 `genmet` / `genjets` use only measurable hard-scatter truth; the `*_withpu`
-fields retain all collisions. Both clustered and hits targets carry fractional
+fields retain all collisions. Track/cluster targets carry fractional
 `ispu` after mixed-origin merges; training binarizes it at `>= 0.5`.
 
 ## Version history

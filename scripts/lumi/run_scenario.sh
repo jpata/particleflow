@@ -9,6 +9,7 @@ TASK_INDEX=${SLURM_ARRAY_TASK_ID:-0}
 SEED_OVERRIDE=${SEED:-}
 CONTINUE_RUN=0
 RUN_MANIFEST=
+REEVALUATE_MANIFEST=
 REPO_ROOT=${MLPF_REPO_ROOT:-${SLURM_SUBMIT_DIR:-$PWD}}
 while [[ $# -gt 0 ]]; do
   case "$1" in
@@ -26,6 +27,10 @@ while [[ $# -gt 0 ]]; do
       ;;
     --run-manifest)
       RUN_MANIFEST=${2:?--run-manifest requires a path}
+      shift 2
+      ;;
+    --reevaluate-manifest)
+      REEVALUATE_MANIFEST=${2:?--reevaluate-manifest requires a path}
       shift 2
       ;;
     --continue)
@@ -102,7 +107,9 @@ if [[ "$CONTINUE_RUN" == 1 ]]; then
   RUN_ARGS+=(--continue)
 fi
 
-if [[ -n "$RUN_MANIFEST" ]]; then
+if [[ -n "$REEVALUATE_MANIFEST" ]]; then
+  RUN_ARGS=("$REPO_ROOT/scripts/training/reevaluate_manifest.py" "$REEVALUATE_MANIFEST")
+elif [[ -n "$RUN_MANIFEST" ]]; then
   RUN_ARGS=("$REPO_ROOT/scripts/training/resume_manifest.py" "$RUN_MANIFEST")
 fi
 
