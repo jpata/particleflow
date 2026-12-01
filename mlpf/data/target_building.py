@@ -241,20 +241,13 @@ def compute_jets(particles_p4: Any, min_pt: float, jetdef: fastjet.JetDefinition
     return ret
 
 
-def match_majority_tracks_then_energy(track_fractions, cluster_deposits, particle_energy, deposit_weight=1.0):
-    """Majority-owned tracks first, then a bipartite cluster matching with an energy score.
-
-    A track is eligible only for its majority owner (> 1/2 of all its hits), and a particle
-    takes its purest eligible track. Particles without a
-    track then share the clusters through a maximum-weight bipartite matching with edge score
-    energy + deposit_weight * shared deposit, so energetic particles keep a cluster and a claim
-    can be rerouted when that lets another particle keep one too.
-    """
+def _majority_tracks(track_fractions):
+    """(particles, 2) assignment with the track column filled: a track is eligible only for its
+    majority owner (> 1/2 of all its hits), and a particle takes its purest eligible track."""
     tracks = track_fractions.tocsc(copy=True)
     tracks.sum_duplicates()
     tracks.eliminate_zeros()
     n_particle, n_track = tracks.shape
-    energy = np.asarray(particle_energy, dtype=float)
     result = np.full((n_particle, 2), -1, dtype=np.int64)
     if n_particle == 0:
         return result
@@ -266,14 +259,58 @@ def match_majority_tracks_then_energy(track_fractions, cluster_deposits, particl
     for i in np.lexsort((cols, -purity)):  # purest first, then lowest track index
         if result[rows[i], 0] == -1:
             result[rows[i], 0] = cols[i]
+    return result
 
+
+def _trackless_cluster_deposits(cluster_deposits, result):
+    """COO of the positive cluster deposits of the particles without a track."""
     clusters = cluster_deposits.tocsr(copy=True)
     clusters.sum_duplicates()
     # only positive deposits of trackless particles compete; sparse multiply keeps explicit
     # zeros, which would hand the tracked particles cluster edges worth their full energy
     clusters = clusters.multiply(clusters > 0).multiply((result[:, 0] == -1).astype(float)[:, None]).tocsr()
     clusters.eliminate_zeros()
-    clusters = clusters.tocoo()
+    return clusters.tocoo()
+
+
+def match_majority_tracks_then_deposit(track_fractions, cluster_deposits):
+    """Majority-owned tracks first, then clusters greedily by shared deposit.
+
+    Tracks as in match_majority_tracks_then_energy. The (particle, cluster) pairs of the
+    particles without a track are then taken in decreasing deposit (ties: lowest particle,
+    then lowest cluster index), each assigned when both are still free. A particle therefore
+    loses its largest-deposit cluster only to a particle that deposited more there; unlike the
+    energy-score matching, it is never moved to a cluster holding little of its deposit so
+    that another particle can keep one.
+    """
+    result = _majority_tracks(track_fractions)
+    if result.shape[0] == 0:
+        return result
+    clusters = _trackless_cluster_deposits(cluster_deposits, result)
+    taken = np.zeros(clusters.shape[1], dtype=bool)
+    for i in np.lexsort((clusters.col, clusters.row, -clusters.data)):
+        p, c = clusters.row[i], clusters.col[i]
+        if result[p, 1] == -1 and not taken[c]:
+            result[p, 1] = c
+            taken[c] = True
+    return result
+
+
+def match_majority_tracks_then_energy(track_fractions, cluster_deposits, particle_energy, deposit_weight=1.0):
+    """Majority-owned tracks first, then a bipartite cluster matching with an energy score.
+
+    A track is eligible only for its majority owner (> 1/2 of all its hits), and a particle
+    takes its purest eligible track. Particles without a
+    track then share the clusters through a maximum-weight bipartite matching with edge score
+    energy + deposit_weight * shared deposit, so energetic particles keep a cluster and a claim
+    can be rerouted when that lets another particle keep one too.
+    """
+    energy = np.asarray(particle_energy, dtype=float)
+    result = _majority_tracks(track_fractions)
+    n_particle = result.shape[0]
+    if n_particle == 0:
+        return result
+    clusters = _trackless_cluster_deposits(cluster_deposits, result)
     n_cluster = clusters.shape[1]
     if clusters.nnz == 0:
         return result
@@ -297,14 +334,21 @@ def assign_genparticles_to_obj_and_merge(  # noqa: C901
     *,
     assignment: str = "greedy",
     input_assignment=None,
+    merge_policy: str = "any",
 ) -> Tuple[EventData, np.ndarray, np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
     """Assign targets, then merge particles without exclusive inputs.
 
     Other detectors retain the default energy-ordered greedy assignment.
     ColliderML selects ``majority_energy`` (match_majority_tracks_then_energy): majority-owned
-    tracks followed by cluster matching with an energy score. Track links must be fractions
-    of all hits. An explicit ``input_assignment`` is available for comparisons using the same
-    merge and energy accounting.
+    tracks followed by cluster matching with an energy score. ``majority_deposit``
+    (match_majority_tracks_then_deposit) keeps the tracks and assigns the clusters greedily by
+    shared deposit instead. Track links must be fractions of all hits. An explicit
+    ``input_assignment`` is available for comparisons using the same merge and energy accounting.
+
+    merge_policy="any" merges every unmatched particle into the target owning its
+    largest-deposit cluster. "same_origin" merges it only when that target has the same origin
+    (hard scatter or pileup, by the binary ``ispu`` of the particles) and drops it otherwise, so
+    that no target mixes the two and ``ispu`` stays exactly 0 or 1.
 
     The pileup energy is merged along with the four-vectors, so a target's
     ``ispu`` is the pileup share of its energy: sum(E_i * ispu_i) / sum(E_i)
@@ -313,8 +357,10 @@ def assign_genparticles_to_obj_and_merge(  # noqa: C901
     of the same origin, keep exactly 0 or 1; samples without pileup
     (ispu = 0 everywhere) are unaffected.
     """
-    if assignment not in ("greedy", "majority_energy"):
+    if assignment not in ("greedy", "majority_energy", "majority_deposit"):
         raise ValueError(f"Unknown input assignment: {assignment}")
+    if merge_policy not in ("any", "same_origin"):
+        raise ValueError(f"Unknown merge policy: {merge_policy}")
     if input_assignment is not None and assignment != "greedy":
         raise ValueError("Use either input_assignment or an assignment rule")
     n_gp = awkward.count(gpdata.gen_features["PDG"])
@@ -396,6 +442,8 @@ def assign_genparticles_to_obj_and_merge(  # noqa: C901
 
     if assignment == "majority_energy":
         input_assignment = match_majority_tracks_then_energy(gp_to_track, gp_to_cluster, awkward.to_numpy(gpdata.gen_features["energy"]))
+    elif assignment == "majority_deposit":
+        input_assignment = match_majority_tracks_then_deposit(gp_to_track, gp_to_cluster)
 
     # map each genparticle to a track or a cluster
     gp_to_obj = -1 * np.ones((n_gp, 2), dtype=np.int32)
@@ -460,7 +508,9 @@ def assign_genparticles_to_obj_and_merge(  # noqa: C901
     phi_arr = np.array(awkward.to_numpy(gpdata.gen_features["phi"]))
     energy_arr = np.array(awkward.to_numpy(gpdata.gen_features["energy"]))
     # pileup energy of each particle, accumulated like the energy on merging
-    pu_energy_arr = energy_arr.astype(np.float64) * np.asarray(awkward.to_numpy(gpdata.gen_features["ispu"]), dtype=np.float64)
+    # input (per-particle, binary) pileup flags: the origin compared by merge_policy="same_origin"
+    ispu_in = np.asarray(awkward.to_numpy(gpdata.gen_features["ispu"]), dtype=np.float64)
+    pu_energy_arr = energy_arr.astype(np.float64) * ispu_in
 
     # Merge full truth four-vectors and pileup energy; the host keeps its other labels.
     gp_merges_gp0 = []
@@ -493,6 +543,13 @@ def assign_genparticles_to_obj_and_merge(  # noqa: C901
             continue
 
         idx_gp_bestcluster = idx_gp_bestcluster[0]
+
+        # same_origin: a hard-scatter particle never merges into a pileup target, nor the
+        # reverse; it is dropped (and accounted) instead, keeping every target's ispu binary
+        if merge_policy == "same_origin" and ispu_in[igp_unmatched] != ispu_in[idx_gp_bestcluster]:
+            dropped_gps.append(int(igp_unmatched))
+            dropped_energy += float(energy_arr[igp_unmatched])
+            continue
 
         gp_merges_gp0.append(idx_gp_bestcluster)
         gp_merges_gp1.append(igp_unmatched)
