@@ -136,7 +136,16 @@ scripts/tallinn/train_scenario.sh key4hep_full_inputs_10k configs/training/platf
 
 ### `key4hep_full_inputs_100k`
 
-The same datasets and recipes for 100,000 OneCycle steps on LUMI, with three element selections per detector: raw hits, tracks + calorimeter hits, and tracks + clusters (`full_elements: [track, cluster]`). Global batch 32, except 8 for IDEA raw hits and 16 for ILD raw hits; the tracks + clusters variants use one GPU. Results are in the [general dataset guide](../../docs/datasets/full.md#input-comparison).
+The same datasets and recipes for 100,000 OneCycle steps on LUMI use three input selections per detector. The table gives the GCD count and batch per GCD.
+
+| Detector | Raw hits | Tracks + calorimeter hits | Tracks + clusters |
+| --- | ---: | ---: | ---: |
+| CLD | 4 × 8 | 4 × 8 | 1 × 32 |
+| CLIC | 4 × 8 | 4 × 8 | 1 × 32 |
+| IDEA | 4 × 2 | 8 × 4 | 2 × 16 |
+| ILD | 8 × 2 | 4 × 8 | 1 × 32 |
+
+Validation and checkpointing run every 1,000 steps. Test inference and jet plots run every 5,000 steps and at the final scheduled step. ILD tracks + clusters uses four data-loader workers. Results from the initial runs are in the [general dataset guide](../../docs/datasets/full.md#input-comparison).
 
 ```bash
 scripts/lumi/train_scenario.sh key4hep_full_inputs_100k mi250x --dry-run

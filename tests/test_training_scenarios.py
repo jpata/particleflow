@@ -516,6 +516,7 @@ def test_continuation_chooses_most_advanced_compatible_checkpoint(tmp_path):
         if suffix == "best":
             del manifest["resolved_config"]["validation_particle_metrics_max_events"]
             del manifest["resolved_config"]["train_fraction"]
+            del manifest["resolved_config"]["test_freq"]
             manifest["resolved_config"]["prefetch_factor"] = job.resolved_config.prefetch_factor + 1
         if suffix == "different_limit":
             manifest["resolved_config"]["validation_particle_metrics_max_events"] = 0
@@ -578,6 +579,36 @@ def test_shipped_scenarios_resolve(scenario_path):
     platform = PlatformProfile(name="test", gpus=1, data_dir="/tmp/data", experiments_dir="/tmp/experiments")
     jobs = resolve_scenario_jobs(scenario, platform, spec_file=ROOT / scenario.spec_file)
     assert [(job.seed, job.variant_name) for job in jobs] == [(seed, variant) for seed in scenario.seeds for variant in scenario.variants]
+
+
+def test_key4hep_full_inputs_layout_and_evaluation_cadence():
+    scenario = load_training_scenario(ROOT / "configs/training/scenarios/key4hep_full_inputs_100k.yaml")
+    platform = load_platform_profile(PLATFORMS / "lumi_mi250x.yaml")
+    jobs = resolve_scenario_jobs(scenario, platform, spec_file=ROOT / "particleflow_spec.yaml")
+
+    assert {job.variant_name: (job.resolved_config.gpus, job.per_gpu_batch_size) for job in jobs} == {
+        "cld_hits": (4, 8),
+        "cld_track_calohit": (4, 8),
+        "cld_track_cluster": (1, 32),
+        "clic_hits": (4, 8),
+        "clic_track_calohit": (4, 8),
+        "clic_track_cluster": (1, 32),
+        "idea_hits": (4, 2),
+        "idea_track_calohit": (8, 4),
+        "idea_track_cluster": (2, 16),
+        "ild_hits": (8, 2),
+        "ild_track_calohit": (4, 8),
+        "ild_track_cluster": (1, 32),
+    }
+    for job in jobs:
+        config = job.resolved_config
+        assert config.val_freq == config.checkpoint_freq == 1000
+        assert config.test_freq == 5000
+        assert config.lr == 0.001
+        assert config.num_workers == (4 if job.variant_name == "ild_track_cluster" else 2)
+
+    with pytest.raises(ValueError, match="test_freq must be a multiple"):
+        resolve_scenario_jobs(scenario, platform, spec_file=ROOT / "particleflow_spec.yaml", extra_overrides={"test_freq": 4500})
 
 
 def test_finetuning_scenario_requires_source_checkpoint_before_starting(tmp_path):
