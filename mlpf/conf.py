@@ -1271,6 +1271,7 @@ class SetDecoderConfig(BaseModel):
     hit_grouping: bool = False
     hit_grouping_dim: int = Field(default=32, gt=0)
     hit_grouping_chunk_size: int = Field(default=1024, gt=0)
+    hit_grouping_checkpointing: bool = True
     hit_grouping_loss_weight: float = Field(default=0.1, ge=0.0)
     hit_grouping_background_weight: float = Field(default=0.1, gt=0.0)
     hit_grouping_detector_balanced: bool = False

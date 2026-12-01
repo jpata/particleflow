@@ -1,3 +1,5 @@
+from unittest.mock import Mock
+
 import pytest
 import torch
 
@@ -153,14 +155,18 @@ def test_hit_grouping_uses_predicted_membership_and_event_local_truth():
     assert model.set_decoder.hit_grouping_background.weight.grad is not None
 
 
-@pytest.mark.parametrize("fit_weight", [0.0, 0.1])
-def test_hit_grouping_is_included_in_set_training_loss(fit_weight):
+@pytest.mark.parametrize("fit_weight,checkpointing", [(0.0, True), (0.1, True), (0.0, False)])
+def test_hit_grouping_is_included_in_set_training_loss(fit_weight, checkpointing, monkeypatch):
+    from mlpf.model import set_losses
     from mlpf.model.training import model_step
 
+    checkpoint = Mock(wraps=set_losses.checkpoint)
+    monkeypatch.setattr(set_losses, "checkpoint", checkpoint)
     config = make_config(
         num_slots=4,
         query_init="input-conditioned",
         hit_grouping=True,
+        hit_grouping_checkpointing=checkpointing,
         tracker_geometry_loss_weight=fit_weight,
         tracker_curvature_loss_weight=fit_weight,
     )
@@ -179,6 +185,7 @@ def test_hit_grouping_is_included_in_set_training_loss(fit_weight):
     assert ("TrackerGeometry" in losses) == (fit_weight > 0)
     assert ("TrackerCurvature" in losses) == (fit_weight > 0)
     loss.backward()
+    assert checkpoint.called == checkpointing
     assert model.set_decoder.hit_grouping_projection.weight.grad is not None
 
 

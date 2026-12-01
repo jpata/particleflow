@@ -88,6 +88,16 @@ class TFDSDataSource:
             # analysis readers without a target set still get X, ytarget and ylabel.
             raw_keys = [key for key in ret if key.startswith(("X_", "ylabel_"))] + ["ytarget_particles", "target_instances"]
             ret.update(materialize_full_example(ret, self.full_elements))
+            if ds_name.startswith("colliderml_") and "hit_tracker" in self.full_elements:
+                # ColliderML 1.0.0 stores tracker hit positions with empty angular columns.
+                features = ret["X"]
+                tracker_code = self.full_elements.index("hit_tracker") + 1
+                missing = (features[:, 0] == tracker_code) & (features[:, 3:5] == 0).all(axis=1)
+                x, y, z = features[missing, 6:9].T
+                rho = np.hypot(x, y)
+                features[missing, 2] = np.arcsinh(np.divide(z, rho, out=np.zeros_like(z), where=rho > 0))
+                features[missing, 3] = np.divide(y, rho, out=np.zeros_like(y), where=rho > 0)
+                features[missing, 4] = np.divide(x, rho, out=np.zeros_like(x), where=rho > 0)
             for key in raw_keys:
                 ret.pop(key, None)
             # Hit-only selections are indistinguishable from the legacy hit inputs for

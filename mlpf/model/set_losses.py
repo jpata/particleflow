@@ -207,6 +207,7 @@ def set_mlpf_loss(
     tracker_loss_max_hits=64,
     tracker_group_magnetic_field=2.0,
     event_consistency_loss_weight=0.0,
+    hit_grouping_checkpointing=True,
 ):
     """Compute the set-prediction objective with the standard task names."""
 
@@ -248,6 +249,7 @@ def set_mlpf_loss(
             tracker_particle_balanced=hit_grouping_tracker_particle_balanced,
             origins=hit_grouping_origins,
             excluded_as=hit_grouping_excluded_as,
+            activation_checkpointing=hit_grouping_checkpointing,
         )
         losses["HitGrouping"] = hit_grouping_loss_weight * grouping_loss
         loss_opt = loss_opt + losses["HitGrouping"]
@@ -359,6 +361,7 @@ def hit_grouping_loss(
     tracker_particle_balanced=False,
     origins=None,
     excluded_as="ignore",
+    activation_checkpointing=True,
 ):
     """Supervise event-local hit ownership without a dense hit-pair matrix.
 
@@ -430,7 +433,9 @@ def hit_grouping_loss(
                 per_hit = F.cross_entropy(scores, targets, reduction="none")
                 return (per_hit * weights).sum()
 
-            if torch.is_grad_enabled() and (keys_chunk.requires_grad or event_slot_keys.requires_grad or background_chunk.requires_grad):
+            if activation_checkpointing and torch.is_grad_enabled() and (
+                keys_chunk.requires_grad or event_slot_keys.requires_grad or background_chunk.requires_grad
+            ):
                 # Reentrant checkpointing discards the chunk's CE activations;
                 # non-reentrant checkpointing retains them and grows as hits * slots.
                 part = checkpoint(
