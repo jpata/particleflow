@@ -1440,39 +1440,40 @@ def _run_validation_cycle(
 
         tensorboard_writer_valid.flush()
 
-    # Run inference and plotting on test datasets for this step
-    testdir_name = f"_step_{step}"
-    testing_start = time.perf_counter()
-    log_memory("run_test_start", rank, tensorboard_writer_valid, step)
-    for sample in config.enabled_test_datasets:
-        run_test(rank, world_size, config, outdir, model, sample, testdir_name, dtype)
-    log_memory("run_test_end", rank, tensorboard_writer_valid, step)
-    testing_time = time.perf_counter() - testing_start
-
     plot_metrics_sample = {}
-    plotting_start = time.perf_counter()
-    if (rank == 0) or (rank == "cpu"):
-        log_memory("make_plots_start", rank, tensorboard_writer_valid, step)
+    testing_time = plotting_time = 0.0
+    if config.test_freq is None or step == num_steps or step % config.test_freq == 0:
+        testdir_name = f"_step_{step}"
+        testing_start = time.perf_counter()
+        log_memory("run_test_start", rank, tensorboard_writer_valid, step)
         for sample in config.enabled_test_datasets:
-            with benchmark_phase("plotting", sample=sample):
-                plot_metrics = make_plots(outdir, sample, dataset_for_sample(sample, config.dataset), testdir_name, config.ntest)
-            plot_metrics_sample[sample] = plot_metrics
-            # Log key jet metrics to TensorBoard and CometML
-            for k in JET_VALIDATION_METRICS:
-                metric_name = f"step/{sample}/jet_ratio/jet_ratio_target_to_pred_pt/{k}"
-                metric_value = plot_metrics["jet_ratio"]["jet_ratio_target_to_pred_pt"][k]
-                tensorboard_writer_valid.add_scalar(metric_name, metric_value, step)
-                if comet_experiment:
-                    comet_experiment.log_metric(metric_name, metric_value, step=step)
-                # Add jet metrics to the JSON log file
-                with open(f"{history_path}/step_{step}.json", "r+") as f:
-                    data = json.load(f)
-                    data.update({metric_name: metric_value})
-                    f.seek(0)
-                    json.dump(data, f)
-                    f.truncate()
-        log_memory("make_plots_end", rank, tensorboard_writer_valid, step)
-    plotting_time = time.perf_counter() - plotting_start
+            run_test(rank, world_size, config, outdir, model, sample, testdir_name, dtype)
+        log_memory("run_test_end", rank, tensorboard_writer_valid, step)
+        testing_time = time.perf_counter() - testing_start
+
+        plotting_start = time.perf_counter()
+        if (rank == 0) or (rank == "cpu"):
+            log_memory("make_plots_start", rank, tensorboard_writer_valid, step)
+            for sample in config.enabled_test_datasets:
+                with benchmark_phase("plotting", sample=sample):
+                    plot_metrics = make_plots(outdir, sample, dataset_for_sample(sample, config.dataset), testdir_name, config.ntest)
+                plot_metrics_sample[sample] = plot_metrics
+                # Log key jet metrics to TensorBoard and CometML
+                for k in JET_VALIDATION_METRICS:
+                    metric_name = f"step/{sample}/jet_ratio/jet_ratio_target_to_pred_pt/{k}"
+                    metric_value = plot_metrics["jet_ratio"]["jet_ratio_target_to_pred_pt"][k]
+                    tensorboard_writer_valid.add_scalar(metric_name, metric_value, step)
+                    if comet_experiment:
+                        comet_experiment.log_metric(metric_name, metric_value, step=step)
+                    # Add jet metrics to the JSON log file
+                    with open(f"{history_path}/step_{step}.json", "r+") as f:
+                        data = json.load(f)
+                        data.update({metric_name: metric_value})
+                        f.seek(0)
+                        json.dump(data, f)
+                        f.truncate()
+            log_memory("make_plots_end", rank, tensorboard_writer_valid, step)
+        plotting_time = time.perf_counter() - plotting_start
 
     # Ray-specific reporting and checkpointing
     if use_ray:
@@ -1708,7 +1709,7 @@ def train_all_steps(
             train_group=train_group,
         )
 
-        # Run validation, testing, and plotting cycle at specified frequency, or at the last step
+        # Validate at the configured frequency and at the final step.
         if (step % val_freq == 0) or (step == num_steps):
             best_val_loss, stale_steps = _run_validation_cycle(
                 rank,

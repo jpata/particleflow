@@ -549,7 +549,7 @@ def find_scenario_continuation(job, platform):
         saved_config = manifest.get("resolved_config")
         if isinstance(saved_config, dict):
             # Older manifests retain the original defaults for these settings.
-            for field in ("validation_particle_metrics_max_events", "train_fraction"):
+            for field in ("validation_particle_metrics_max_events", "train_fraction", "test_freq"):
                 saved_config.setdefault(field, MLPFConfig.model_fields[field].default)
             saved_config.pop("prefetch_factor", None)
         if (

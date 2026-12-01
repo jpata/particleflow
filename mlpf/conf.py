@@ -1650,6 +1650,7 @@ class MLPFConfig(BaseModel):
     patience: int = Field(default=10000, ge=0, description="Consecutive validation cycles without loss improvement before early stopping")
     checkpoint_freq: int = 10000
     val_freq: int = 10000
+    test_freq: Optional[int] = Field(default=None, gt=0, description="Steps between test inference and plots. Defaults to every validation cycle.")
     num_workers: int = 8
     prefetch_factor: int = 2
     max_open_readers: Optional[int] = 64  # cap on open array_record shard readers per worker; excess are closed to bound FD usage
@@ -1714,6 +1715,8 @@ class MLPFConfig(BaseModel):
 
     @model_validator(mode="after")
     def populate_defaults(self) -> "MLPFConfig":
+        if self.test_freq is not None and (self.val_freq <= 0 or self.test_freq % self.val_freq):
+            raise ValueError("test_freq must be a multiple of a positive val_freq")
         self.conv_type = ModelType(self.model.type)
         if self.model.backbone is None:
             self.model.backbone = BackboneConfig()

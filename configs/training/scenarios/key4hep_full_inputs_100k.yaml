@@ -8,10 +8,12 @@ seeds: [12345]
 variants:
   cld_hits:
     model_name: pyg-cld-hits-heptv2-set-v1
+    gpus: 4
     overrides: &hits
       full_elements: [hit_tracker, hit_calo]
   cld_track_calohit:
     model_name: pyg-cld-hits-heptv2-set-v1
+    gpus: 4
     overrides: &track_calohit
       full_elements: [track, hit_calo]
       model.heptv2.track_hash_at_calo: true
@@ -24,10 +26,12 @@ variants:
   clic_hits:
     model_name: pyg-clic-hits-heptv2-set-v1
     production_name: clic
+    gpus: 4
     overrides: *hits
   clic_track_calohit:
     model_name: pyg-clic-hits-heptv2-set-v1
     production_name: clic
+    gpus: 4
     overrides: *track_calohit
   clic_track_cluster:
     model_name: pyg-clic-hits-heptv2-set-v1
@@ -37,34 +41,39 @@ variants:
   idea_hits:
     model_name: pyg-idea-hits-heptv2-set-v1
     production_name: idea
-    global_batch_size: 8  # One event per LUMI GCD for the long drift-chamber sequences.
+    gpus: 4
+    global_batch_size: 8
     overrides: *hits
   idea_track_calohit:
     model_name: pyg-idea-hits-heptv2-set-v1
     production_name: idea
+    gpus: 8
     overrides: *track_calohit
   idea_track_cluster:
     model_name: pyg-idea-hits-heptv2-set-v1
     production_name: idea
-    gpus: 1
+    gpus: 2
     overrides: *track_cluster
   ild_hits:
     model_name: pyg-ild-hits-heptv2-set-v1
     production_name: ild
+    gpus: 8
     global_batch_size: 16  # Two events per LUMI GCD for the TPC sequences.
     overrides: *hits
   ild_track_calohit:
     model_name: pyg-ild-hits-heptv2-set-v1
     production_name: ild
+    gpus: 4
     overrides: *track_calohit
   ild_track_cluster:
     model_name: pyg-ild-hits-heptv2-set-v1
     production_name: ild
     gpus: 1
-    overrides: *track_cluster
+    overrides:
+      <<: *track_cluster
+      num_workers: 4
 
 training:
-  # With mi250x, hit-based views use all eight GCDs and the cluster view uses one.
   global_batch_size: 32
   parameters:
     optimizer: lamb
@@ -74,6 +83,7 @@ training:
     num_steps: 100000
     patience: 100000
     val_freq: 1000
+    test_freq: 5000
     checkpoint_freq: 1000
     nvalid: 512
     ntest: 512
@@ -120,6 +130,7 @@ allowed_variant_differences:
   - input_dim
   - model.heptv2.track_hash_at_calo
   - model.set_decoder.tracker_group_magnetic_field
+  - num_workers
   - train_dataset
   - valid_dataset
   - test_dataset
