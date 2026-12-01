@@ -6,7 +6,9 @@ MAIA provides a track/cluster workflow for a muon-collider detector study. Conve
 
 | Physics sample | TFDS dataset | Schema version | Model recipe |
 |---|---|---|---|
-| Top-quark pairs | `maia_edm_ttbar_pf` | 1.2.0 | `pyg-maia-v1` |
+| Top-quark pairs | `maia_edm_ttbar_pf` | 1.3.0 | `pyg-maia-v1` |
+
+Version 1.3.0 is converted from the MuColl v3.2 reconstruction (`--detector maia`); earlier versions came from MuColl v2.9, which `--detector maia_v29` still reads.
 
 The builder defines ten configuration partitions; the recipe trains, validates, and tests on configuration 10 of the local smoke sample. MAIA data are not [published](catalog.md#published-availability).
 
@@ -27,7 +29,7 @@ See [event-view conventions](event-displays.md) for particle sources, sampling a
 
 MAIA differs from CLD and CLIC in four postprocessing choices, all enabled only for MAIA:
 
-- **Muon-system truth.** MAIA's calorimeter truth links cover only ECAL and HCAL, so muon-system hits are linked to particles through `RelationMuonHit` and the yoke simulation hits.
+- **Muon-system truth.** MAIA's calorimeter truth links cover only ECAL and HCAL, so muon-system hits are linked to particles through `MuonBarrelHitsRelations` and `MuonEndcapHitsRelations` in v3.2 (`RelationMuonHit` in v2.9).
 - **Track calorimeter entry.** Tracks carry `eta_ecal`/`phi_ecal`, the track state at the calorimeter seen from the origin, in otherwise unused columns; the input width stays 19.
 - **Cluster direction.** Cluster eta, phi, and ET are taken from the centroid position rather than Pandora's shower axis.
 - **Targets.** Tracks and clusters are assigned to particles with the `majority_energy` bipartite matching described for [ColliderML](colliderml.md#target-assignment).

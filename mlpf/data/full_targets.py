@@ -114,6 +114,10 @@ def parents_from_daughters(n_mc, daughters_begin, daughters_end, daughter_index)
     parent = np.full(n_mc, -1, dtype=np.int64)
     if daughter_index is None:
         return parent
+    # MAIA v3.2 can store millions of MC particles per event. Convert the
+    # relation offsets once to avoid indexing Awkward arrays in the loop.
+    daughters_begin = np.asarray(daughters_begin, dtype=np.int64)
+    daughters_end = np.asarray(daughters_end, dtype=np.int64)
     daughter_index = np.asarray(daughter_index, dtype=np.int64)
     for mother in range(n_mc):
         for daughter in daughter_index[int(daughters_begin[mother]) : int(daughters_end[mother])]:

@@ -169,6 +169,23 @@ def test_convert_event_validates_and_maps_classes():
         convert_event(broken)
 
 
+@pytest.mark.parametrize("detector", ["maia", "maia_v29"])
+def test_maia_full_view_preserves_track_ecal_entry(detector, tmp_path):
+    from mlpf.conf import FULL_ELEMENT_WIDTHS_BY_SOURCE
+    from mlpf.heptfds.maia_full.ttbar import MaiaEdmTtbarFull
+
+    event = parquet_event()
+    ecal_entry = [[0.1, 0.2], [0.3, 0.4]]
+    event["X_track"] = np.column_stack((event["X_track"], ecal_entry))
+    example = convert_event(event, detector)
+    builder = MaiaEdmTtbarFull(config="10", data_dir=tmp_path)
+    width = FULL_ELEMENT_WIDTHS_BY_SOURCE["maia"]["track"]
+    assert example["X_track"].shape == (2, width) == (2, builder.info.features["X_track"].shape[1])
+    mixed = materialize_full_example(example, ["track", "hit_calo"])
+    assert mixed["X"].shape == (5, width)
+    np.testing.assert_allclose(mixed["X"][:2, -2:], ecal_entry)
+
+
 @pytest.mark.parametrize(
     "elements,widths,pion_class",
     [

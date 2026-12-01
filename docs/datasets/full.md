@@ -252,7 +252,8 @@ of node-local scratch.
 ## Detector specifics
 
 **MAIA.**
-- Uses the shared key4hep path at 5 T. The files carry no CellIDEncoding metadata, so tracker `side` and `layer` are zero.
+- Uses the shared key4hep path at 5 T. With MuColl v3.2 (`--detector maia`), the postprocessor decodes tracker `system`, `side` and `layer` using the simulated-hit collection’s CellIDEncoding. MuColl v2.9 (`--detector maia_v29`) has no encoding metadata, so those fields are zero.
+- The event sizes and validation results below are from the MuColl v2.9 sample.
 - ttbar events have about 10⁵ calorimeter hits (up to 1.4 × 10⁵) and up to about 400 targets, so the recipe uses 512 slots and activation checkpointing.
 - Tracks are sparse (some events have none).
 - On converted ttbar events, fits to primary tracker hits give a 0.35% relative-pT half-width (1.2% with inclusive `particle_number`).

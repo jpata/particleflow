@@ -30,7 +30,11 @@ OPTIONAL_EVENT_FIELDS = {"colliderml": ("genmet_withpu", "genjet_withpu")}
 
 
 def x_features(detector):
-    return X_FEATURES_BY_DETECTOR.get(detector, X_FEATURES)
+    if detector in X_FEATURES_BY_DETECTOR:
+        return X_FEATURES_BY_DETECTOR[detector]
+    if detector in EDM4HEP.DETECTORS:
+        return {**X_FEATURES, "track": EDM4HEP.DETECTORS[detector].track_feature_names()}
+    return X_FEATURES
 
 
 PN = Y_FEATURES.index("particle_number")
