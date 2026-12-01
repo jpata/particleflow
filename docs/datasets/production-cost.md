@@ -22,9 +22,11 @@ physics samples (ttbar, WW, qq at 365 or 380 GeV; Z→qq and Z→tautau at
 | IDEA | 319 s | 12 s | 12 s | 344 s | 96,000 |
 
 TFDS building costs less than 0.2 s per event for every detector and is
-included in the totals. The track/cluster and [general](full.md) datasets are
-postprocessed separately from the same ROOT files; drop one of the two
-postprocessing columns when producing only one of them.
+included in the totals. In the reference production, the track/cluster and
+[general](full.md) datasets were postprocessed in two passes over the same ROOT
+files, and the two postprocessing columns give the cost of each pass. The
+current postprocessor writes both views in one pass, so measure postprocessing
+again for a new production.
 
 | Detector | ROOT | Track/cluster Parquet and TFDS | General Parquet and TFDS | Total |
 |---|---:|---:|---:|---:|
@@ -79,7 +81,7 @@ larger of the two; the examples below assume the larger.
 
 Memory decides the price of IDEA. A job that requests more than 6 GB per core
 is billed for its memory instead of its core: an IDEA job requesting
-28,400 MiB counts as about 4.7 billing units per core-hour, whereas CLD,
+36,000 MiB counts as about 6 billing units per core-hour, whereas CLD,
 CLICdet and ILD jobs count as one. Before a paid production, check whether the
 IDEA request can be lowered.
 
@@ -88,7 +90,7 @@ For the 10-million-event example at these rates:
 | Item | Quantity | Cost without VAT |
 |---|---:|---:|
 | CLD, CLICdet and ILD compute | 161,000 core-hours | €1,900 |
-| IDEA generation, billed by memory | 222,000 core-hours × 4.7 | €12,500 |
+| IDEA generation, billed by memory | 222,000 core-hours × 6 | €16,000 |
 | IDEA postprocessing | 17,000 core-hours | €200 |
 | All outputs on disk for one year | 87 TB | €7,000 |
 | Only Parquet and TFDS on disk for one year | 12 TB | €1,000 |

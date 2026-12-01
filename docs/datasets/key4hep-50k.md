@@ -79,13 +79,15 @@ jobs, but different samples and detectors proceed independently. Jobs have a
 
 | Detector | Generation and reconstruction memory | CPUs | Postprocessing memory |
 |---|---:|---:|---:|
-| CLD | 2,800 MiB | 1 | 1,000 MiB |
-| CLICdet | 2,800 MiB | 1 | 1,000 MiB |
-| IDEA | 28,400 MiB | 1 | 1,000 MiB |
-| ILD | 2,900 MiB | 1 | 1,200 MiB |
+| CLD | 2,800 MiB | 1 | 2,000 MiB |
+| CLICdet | 2,800 MiB | 1 | 2,000 MiB |
+| IDEA | 36,000 MiB | 1 | 2,700 MiB |
+| ILD | 2,900 MiB | 1 | 2,000 MiB |
 
 The generation and reconstruction requests are the highest measured peak plus
-20%, rounded up to the next 100 MiB.
+20%, rounded up to the next 100 MiB. The IDEA request was raised from
+28,400 MiB after ttbar jobs exceeded it. TFDS jobs request 16,000 MiB
+(IDEA: 8,000 MiB).
 
 To resume after a failure, rerun the same command. A failed job blocks the
 datasets that depend on it; datasets are never built from a partial set of
@@ -106,7 +108,10 @@ Other entry points:
 ## Outputs
 
 Each detector writes to `/local/joosep/mlpf/<detector>/v1.4.0/50k/` with
-`gen/`, `post/` and `tfds/` subdirectories. Completion markers are kept under
+`gen/`, `post/` and `tfds/` subdirectories. The `*_pf` and `*_full` datasets
+share `tfds/`. The published v1.4.0 general datasets are in a second workspace,
+`50k_full/`, because they were [postprocessed later](full.md#produce) from the
+same ROOT files. Completion markers are kept under
 `snakemake_jobs/key4hep_v1.4.0_50k/`, separate from earlier productions; keep
 that directory when resuming. Plan storage for the simulation intermediates,
 the ROOT and Parquet files, the TFDS datasets and the per-job scratch space;

@@ -1,6 +1,6 @@
 # Tracks and clusters
 
-These datasets use reconstructed tracks and calorimeter clusters as input elements. They contain fewer elements per event than [hit datasets](hit-based.md) and provide the default training path for CMS, CLD, and CLIC. ColliderML, MAIA, IDEA, and ILD@FCC-ee have different reconstruction and validation boundaries, listed below.
+These datasets use reconstructed tracks and calorimeter clusters as input elements. They contain about 100 times fewer elements per event than the hits of the [general datasets](full.md#event-sizes) and provide the default training path for CMS, CLD, and CLIC. ColliderML, MAIA, IDEA, and ILD@FCC-ee have different reconstruction and validation boundaries, listed below.
 
 ![Tracks and calorimeter clusters from CLD ttbar event 0.](https://huggingface.co/jpata/particleflow/resolve/main/images/event_displays/cld/event_0_tracks_clusters.png)
 

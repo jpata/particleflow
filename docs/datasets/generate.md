@@ -117,15 +117,15 @@ Build the track-and-cluster representation after the intermediate-data checks pa
 PROD=cld pixi run tfds
 ```
 
-For hit-level studies, the same validated Parquet files supply the general representation:
+The same validated Parquet files supply the general representation, which adds tracker and calorimeter hits:
 
 ```bash
 PROD=cld pixi run tfds_full
 ```
 
 This builds the [general datasets](full.md) (tracks, clusters and hits with truth
-labels) for every sample in the production's `tfds_full_mapping` (CLD, CLIC and
-IDEA). The generated jobs read each sample's `post/<process_name>/` directory and
+labels) for every sample in the production's `tfds_full_mapping` (CLD, CLIC,
+ILD, IDEA and MAIA). The generated jobs read each sample's `post/<process_name>/` directory and
 split its Parquet files by source file, with separate train and test events.
 ColliderML uses its Flatiron launcher with the `full` view, for example
 `sbatch --array=1-10 scripts/flatiron/colliderml_tfds.sh pu0 /path/to/parquet full`.

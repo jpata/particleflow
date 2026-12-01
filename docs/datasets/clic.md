@@ -29,4 +29,4 @@ See [event-view conventions](event-displays.md) for particle sources, sampling a
 
 ## Production and related inputs
 
-Use [shared Key4HEP production](key4hep.md) with `PROD=clic` and build this representation with `pixi run tfds`. For tracker and calorimeter measurements, use the separate [CLICdet hit datasets](clic-hits.md).
+Use [shared Key4HEP production](key4hep.md) with `PROD=clic` and build this representation with `pixi run tfds`. The [general datasets](full.md) (`clic_edm_<process>_full`) store the same events with tracker and calorimeter hits in addition to tracks and clusters.

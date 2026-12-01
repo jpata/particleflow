@@ -39,7 +39,7 @@ See the [scenario guide](configs/training/README.md) for launch commands.
 
 To upload a trained model to the Hugging Face Hub:
 ```bash
-uv run python3 scripts/upload_model_hf.py experiments/pyg-clic-hits-v1_clic_20260328_144021_479374 --version v3.1.0
+uv run python3 scripts/upload_model_hf.py experiments/pyg-clic-v1_clic_20260328_101206_529710 --version v3.1.0
 ```
 
 ### **Model Download & Evaluation**

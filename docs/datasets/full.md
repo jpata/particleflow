@@ -41,8 +41,7 @@ Median number of elements in a ttbar event:
 
 For CLD, CLICdet and ILD the two hit kinds together have about 100 times more
 elements than tracks and clusters, which sets the memory and time needed for
-training. Regenerate the figures and
-the numbers with:
+training. Regenerate the figures and the numbers with:
 
 ```bash
 PYTHONPATH=. uv run python3 scripts/plot_full_datasets.py \
@@ -63,13 +62,23 @@ PYTHONPATH=. uv run python3 scripts/plot_full_datasets.py \
 All builders are at version **1.0.0** and write ArrayRecord files, which are read
 with `as_data_source()`. Each configuration holds a tenth of the events, split
 90/10 into `train` and `test`. One `colliderml_ttbar_full` configuration is about
-100 GB. The [catalog](catalog.md#published-availability) lists what is on the Hub;
-all produced configurations are on the Grid ([WebDAV](webdav.md)) under
+100 GB. The key4hep samples are the same events as the
+[Key4hep v1.4.0 production](key4hep-50k.md) of the track/cluster datasets: ttbar,
+fully hadronic WW and inclusive qq at 365 GeV (CLICdet: 380 GeV), and Z→qq and
+Z→tautau at 91 GeV. The hit recipes train on ttbar, WW and qq.
+
+CLD has further builders that are not produced by default: `zz`, the 240 and
+365 GeV `zh_tautau` and `zz_tautau` samples, and `ttbar` and `z_tautau` for the
+[calorimeter granularity scans](https://github.com/jpata/particleflow/blob/main/scripts/cld_ecal_readout/GRANULARITY_SCAN.md).
+
+The [catalog](catalog.md#published-availability) lists what is on the Hub. All
+produced configurations are on the Grid ([WebDAV](webdav.md)) under
 `<detector>/v1.4.0_50k_full/` and `colliderml/`.
 
 The track/cluster datasets (`*_pf`, [tracks and clusters](track-cluster.md))
-remain the input of the standard MLPF recipes. The general datasets replace the
-former hit (`*_hits`) and track/calorimeter-hit (`*_track_calo_*`) datasets.
+remain the input of the standard MLPF recipes. The general datasets are the only
+datasets with hits: the earlier `*_hits` datasets and their builders were
+removed, and the current code does not read them.
 
 ## Targets
 
@@ -163,10 +172,8 @@ Every hit recipe uses HEPTv2 with the set output on the full datasets:
 | `pyg-maia-hits-heptv2-set-v1` | `maia_hits` | 512 slots, 5 T field; needs activation checkpointing |
 | `pyg-colliderml-hits-heptv2-set-v1` | `colliderml_hits` | 512 slots, 3 T field |
 
-On 300 CLIC training events, the CLIC recipe reached validation F1 0.26 (hits),
-0.45 (tracks + calorimeter hits) and 0.49 (tracks + clusters) after 500 steps. The
-attention and elementwise hit recipes and the `*_hits` TFDS were removed; set mode
-requires a `*_full` dataset.
+Set mode requires a `*_full` dataset. There are no attention-backbone or
+elementwise-output hit recipes.
 
 | Option | Default | Meaning |
 |---|---|---|
@@ -180,39 +187,80 @@ hit recipes therefore train unchanged. Other selections pad each kind to the
 widest kind's feature count (`input_dim` and `elemtypes_nonzero` follow the
 selection), and the batch's `input_type_id` is `full`. In mixed selections the
 hit feature engineering runs only on hit rows; tracks and clusters keep their raw
-features. Batches expose the labels as `batch.ylabel`. For example, train the
-HEPTv2 set recipe on tracks and calorimeter hits with `--full_elements [track,hit_calo]`.
+features. Batches expose the labels as `batch.ylabel`.
+
+For example, train the CLD recipe on tracks and calorimeter hits, with only
+primary hits as members of a particle in the hit-grouping loss:
 
 ```bash
 python mlpf/pipeline.py --spec-file particleflow_spec.yaml \
   --model-name pyg-cld-hits-heptv2-set-v1 --production-name cld \
   --data-dir /path/to/tensorflow_datasets train --gpus 1 \
+  --full_elements [track,hit_calo] \
   --model.set_decoder.hit_grouping_origins [1]
 ```
 
+Hit events need far more memory than track/cluster events. Before a long run,
+train a few hundred steps with the recipe for your detector, measure the peak
+host and GPU memory, and set the batch size and number of workers from that
+measurement.
+
+### Input comparison
+
+The `key4hep_full_inputs_100k` [scenario](../training/scenarios.md) trains the
+HEPTv2 set recipe on three element selections per detector for 100,000 steps
+(seed 12345). The table gives the validation particle F1, averaged over the
+checkpoints from 96,000 to 100,000 steps:
+
+| Detector | Tracker + calorimeter hits | Tracks + calorimeter hits | Tracks + clusters |
+|---|---:|---:|---:|
+| CLD | 0.801 | 0.868 | 0.876 |
+| CLICdet | 0.850 | 0.867 | 0.887 |
+| ILD@FCC-ee | 0.721 | 0.803 | 0.841 |
+| IDEA | 0.667 | 0.719 | 0.692 |
+
+The runs are not matched in every setting:
+- The ILD and IDEA raw-hit runs used global batches of 16 and 8; all other runs
+  used 32.
+- Validation used 128 events for tracks + clusters and 1,024 for the other
+  selections.
+- On the test events of CLD, CLICdet and ILD, the tracks + clusters selection
+  retains 10–13% fewer targets than raw hits, because a target needs a selected
+  element.
+
+`key4hep_full_inputs_10k` is a 10,000-step version of the hit and
+tracks + calorimeter hits runs that fits 8 GB GPUs.
+
 ## Produce
 
-The key4hep (CLD, CLIC, MAIA, IDEA, ILD) and ColliderML postprocessors write the full view
-into every Parquet file next to the track/cluster targets: `ylabel_{track,cluster,hit_tracker,hit_calo}`,
-`target_particles`, `target_instances`, `target_energy_accounting` and
-`targetjet_full`. It no longer writes the legacy `ytarget_hit_*` or
-`*_track_calo_*` fields. Rerunning it on a file without the full view regenerates
-that file.
+The key4hep (CLD, CLIC, MAIA, IDEA, ILD) and ColliderML postprocessors write the
+full view into every Parquet file next to the track/cluster targets:
+`ylabel_{track,cluster,hit_tracker,hit_calo}`, `target_particles`,
+`target_instances`, `target_energy_accounting` and `targetjet_full`. Parquet
+files written before version 1.0.0 lack these fields, and the builders reject
+them; rerun postprocessing on the ROOT files to regenerate them.
 
 ```bash
 PROD=cld pixi run snakefile
 PROD=cld pixi run tfds_full
 ```
 
-Each `tfds_full` job reads one sample's `post/<process_name>/` directory. It
-uses the same deterministic file split as the PF datasets: a sorted 90/10
-train/test split, then ten configurations per split. Event-disjoint `train/` and
-`test/` subdirectories override the split. For a manual build:
+Each `tfds_full` job reads one sample's `post/<process_name>/` directory and
+writes to the production's `tfds/` directory, next to the `*_pf` datasets. It
+uses the same deterministic file split as the track/cluster datasets: a sorted
+90/10 train/test split, then ten configurations per split. Event-disjoint
+`train/` and `test/` subdirectories override the split. For a manual build:
 
 ```bash
 PYTHONPATH=. tfds build mlpf/heptfds/cld_full/ttbar.py --config 10 \
   --manual_dir /path/to/manual --data_dir /path/to/tensorflow_datasets
 ```
+
+The v1.4.0 general datasets were built in a second workspace,
+`<detector>/v1.4.0/50k_full/`, by postprocessing the ROOT files of the existing
+`50k/` production again. The `tallinn_*_key4hep_v140_full` platform profiles and
+the Grid campaign `v1.4.0_50k_full` refer to that workspace. A new production
+needs only one workspace.
 
 The builder validates:
 - input/label alignment;
@@ -222,9 +270,27 @@ The builder validates:
 - that each target labels at least one element;
 - energy accounting.
 
+After a build, read one event to check the name, configuration and version:
+
+```bash
+uv run python - <<'PY'
+import tensorflow_datasets as tfds
+
+builder = tfds.builder("cld_edm_ttbar_full/1:1.0.0", data_dir="/path/to/tensorflow_datasets")
+event = builder.as_data_source(split="train")[0]
+for kind in ("track", "cluster", "hit_tracker", "hit_calo"):
+    print(kind, event[f"X_{kind}"].shape, event[f"ylabel_{kind}"].shape)
+print("targets", event["ytarget_particles"].shape)
+PY
+```
+
+Every element kind must have the same number of input and label rows.
+
 ### ColliderML
 
-ColliderML is converted from the release on the Hugging Face Hub. On Tallinn,
+`colliderml_ttbar_full` has 1,000,000 events; the pileup-200 dataset has a
+builder but has not been produced, and has no training recipe. ColliderML is
+converted from the release on the Hugging Face Hub. On Tallinn,
 one command submits a Slurm array that streams each shard's source tables to
 node-local scratch and converts it, followed by ten jobs that build the TFDS
 configurations. No local copy of the release is needed.
@@ -234,22 +300,30 @@ scripts/tallinn/colliderml_full_submit.sh ttbar_pu0 mlpf/heptfds/colliderml_full
   /path/to/converted/ttbar_pu0 /path/to/colliderml/tfds
 ```
 
-Rerun the same command to retry failed shards; finished shards are skipped. The
+At Flatiron, build from a local copy with
+`sbatch --array=1-10 scripts/flatiron/colliderml_tfds.sh pu0 /path/to/parquet full`.
+
+Rerun the Tallinn command to retry failed shards; finished shards are skipped. The
 converted Parquet is an intermediate of about 1.5 GB per shard and can be deleted
 once the datasets are built. Each TFDS job needs up to 40 hours and about 300 GB
 of node-local scratch.
 
-## Scope
+## Detector specifics
 
-- **Covered:** CLD, CLIC, IDEA and ILD (ttbar, WW, qq, Z→qq, Z→tautau; CLD also the granularity scans), MAIA (ttbar builder) and ColliderML (ttbar without pileup and with pileup 200).
-- **Validated on converted events:** CLD, CLIC, MAIA, IDEA and ColliderML (no pileup). The strict Parquet validator runs the TFDS contract on every event (`full_view_labels` gate).
+The strict Parquet validator applies the builder checks above to every event
+(`full_view_labels` gate). It was run on converted events of CLD, CLIC, MAIA,
+IDEA and ColliderML without pileup. ILD was checked by the builder during its
+production. The remaining validator failures listed below concern the
+track/cluster view or the source files, not the full-view labels.
+
+**CLD.**
+- Uses the shared key4hep path at 2 T. The label studies under
+  [Why the origin labels matter](#why-the-origin-labels-matter) are from CLD.
 
 **CLIC.**
 - Uses the shared key4hep path and the CLD collection names.
 - On converted ttbar events, fits to primary tracker hits give a 0.7% relative-pT half-width (6.6% with inclusive `particle_number`), at 4 T.
-- The strict validator passes all gates on ttbar. On qq, two track/cluster-view gates (Pandora baseline energy and target-truth closure) fail identically on `main`.
-
-## Detector specifics
+- The strict validator passes all gates on ttbar. On qq, the Pandora baseline energy and target-truth closure gates of the track/cluster view fail.
 
 **MAIA.**
 - Uses the shared key4hep path at 5 T. With MuColl v3.2 (`--detector maia`), the postprocessor decodes tracker `system`, `side` and `layer` using the simulated-hit collection’s CellIDEncoding. MuColl v2.9 (`--detector maia_v29`) has no encoding metadata, so those fields are zero.
@@ -257,7 +331,7 @@ of node-local scratch.
 - ttbar events have about 10⁵ calorimeter hits (up to 1.4 × 10⁵) and up to about 400 targets, so the recipe uses 512 slots and activation checkpointing.
 - Tracks are sparse (some events have none).
 - On converted ttbar events, fits to primary tracker hits give a 0.35% relative-pT half-width (1.2% with inclusive `particle_number`).
-- The strict validator fails the calorimeter hit energy, track target direction and Pandora baseline energy gates, which also fail on `main`. The tracker hit momentum gate, which fails on `main`, passes with primary-origin hits.
+- The strict validator fails the calorimeter hit energy, track target direction and Pandora baseline energy gates. The tracker hit momentum gate passes when it uses primary-origin hits.
 
 **ILD.**
 - Uses the shared key4hep path at 2 T with the `MarlinTrkTracks` and the ILD hit collections.

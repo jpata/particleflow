@@ -134,6 +134,14 @@ Short check of the general `*_full` 1.0.0 datasets from the key4hep v1.4.0 campa
 scripts/tallinn/train_scenario.sh key4hep_full_inputs_10k configs/training/platforms/tallinn_rtx_key4hep_v140_full.yaml --dry-run
 ```
 
+### `key4hep_full_inputs_100k`
+
+The same datasets and recipes for 100,000 OneCycle steps on LUMI, with three element selections per detector: raw hits, tracks + calorimeter hits, and tracks + clusters (`full_elements: [track, cluster]`). Global batch 32, except 8 for IDEA raw hits and 16 for ILD raw hits; the tracks + clusters variants use one GPU. Results are in the [general dataset guide](../../docs/datasets/full.md#input-comparison).
+
+```bash
+scripts/lumi/train_scenario.sh key4hep_full_inputs_100k mi250x --dry-run
+```
+
 ### Portable benchmarks
 
 `cld_hits_heptv2_benchmark` (HEPTv2 set hit model) is the fixed recipe for GPU comparisons. Preview a sweep with `python -m scripts.training.submit_batch_sweep --platform <profile.yaml> --dry-run` (add `--python-wrapper` for a site environment adapter). See [benchmark portability](../../docs/training/benchmark-portability.md) and the [site setup](../../docs/training/hpc-batch-sweep.md). `cld_gh200_smoke` runs a short HEPTv2 hit-model smoke test on the EmpireAI GH200 node; see [`scripts/empireai/README.md`](../../scripts/empireai/README.md). The earlier attention/HEPTv2 benchmark scenarios were removed together with the attention hit recipes.

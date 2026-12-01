@@ -9,7 +9,7 @@ Start with the input representation. Each detector page lists its physics sample
 | Input representation | Detector or dataset family | Typical use |
 |---|---|---|
 | [Tracks and clusters](track-cluster.md) | [CMS](cms.md), [CLD](cld.md), [CLICdet](clic.md), [ColliderML](colliderml.md), [MAIA](maia.md), [IDEA](idea.md), [ILD@FCC-ee](ild.md) | Reconstructed tracks and calorimeter clusters; the default starting point for CMS, CLD, and CLIC. |
-| [General: tracks, clusters and hits](full.md) | [CLD](cld-hits.md), [CLICdet](clic-hits.md), [ColliderML](colliderml-hits.md), [IDEA](full.md#detector-specifics), [ILD@FCC-ee](full.md#detector-specifics), [MAIA](full.md#detector-specifics) | Four element kinds per event (tracks, clusters, tracker hits, calorimeter hits) with per-element truth labels; for reconstruction from hits or from any combination of kinds. |
+| [General: tracks, clusters and hits](full.md) | CLD, CLICdet, ILD@FCC-ee, IDEA, ColliderML and MAIA; see the [dataset list](full.md#datasets) and [detector specifics](full.md#detector-specifics) | Four element kinds per event (tracks, clusters, tracker hits, calorimeter hits) with per-element truth labels; for reconstruction from hits or from any combination of kinds. |
 
 The catalog includes maintained recipes and explicitly identified partial workflows. A builder's existence does not imply a trained model, physics validation, or public download. Detector pages identify those boundaries. Dataset schema, Python package, and model artifact versions are independent.
 
@@ -40,7 +40,7 @@ Pass the detector-level directory containing the dataset-name directories as `--
 
 ## Published availability
 
-The [Hub](https://huggingface.co/datasets/jpata/particleflow/tree/main/tensorflow_datasets) publishes configuration 1 of each dataset. These recipe versions are published:
+The [Hub](https://huggingface.co/datasets/jpata/particleflow/tree/main/tensorflow_datasets) publishes configuration 1 of each dataset. As checked on 1 December 2026 ([revision `aa3317c6`](https://huggingface.co/datasets/jpata/particleflow/tree/aa3317c6fac2c13f67f50917417073a6837e2710/tensorflow_datasets)), these recipe versions are published:
 
 | Representation | Detector | Published datasets | Version | Events (train / test) |
 |---|---|---|---|---|
@@ -57,11 +57,11 @@ Not yet published at the recipe version:
 
 | Selection | Recipe version | Newest on the Hub |
 |---|---|---|
-| General datasets of CLD, CLICdet, IDEA and ILD@FCC-ee (`*_full`) | 1.0.0 | Not on the Hub; all ten configurations are on the Grid ([WebDAV](webdav.md)), campaign `v1.4.0_50k_full`. The Hub's `*_hits` 3.2.2 datasets use the old hit layout, which the current code no longer reads |
+| General datasets of CLD, CLICdet, IDEA and ILD@FCC-ee (`*_full`) | 1.0.0 | Not on the Hub; all ten configurations are on the Grid ([WebDAV](webdav.md)), campaign `v1.4.0_50k_full`. The Hub still holds the retired CLD and CLICdet `*_hits` 3.2.2 datasets, which the current code does not read |
 | `colliderml_ttbar_full`, configurations 2–10 | 1.0.0 | On the Grid only; each configuration is about 100 GB |
 | ColliderML pileup-200 tracks and clusters | 1.5.0 | 1.4.0 |
 | CMS, MAIA | | Not published |
 
-The Hub also keeps older track/cluster versions, such as CLD and CLICdet 3.3.0 and IDEA 0.3.0, and CLD `ZZ` up to 3.3.0. Hit datasets older than 3.2.2 are no longer on the Hub. The repository's `root/` and `parquet/` directories hold the reconstructed and postprocessed files of the v1.4.0 samples; `parquet/` also has the ColliderML ttbar samples. Use the version your recipe names, and do not rename a dataset directory to a different version.
+The Hub also keeps older track/cluster versions, such as CLD and CLICdet 3.3.0 and IDEA 0.3.0, and CLD `ZZ` up to 3.3.0. The repository's `root/` and `parquet/` directories hold the reconstructed and postprocessed files of the v1.4.0 samples; `parquet/` also has the ColliderML ttbar samples. Use the version your recipe names, and do not rename a dataset directory to a different version.
 
 The `tfds_mapping`, `tfds_full_mapping`, and model dataset entries in [`particleflow_spec.yaml`](https://github.com/jpata/particleflow/blob/main/particleflow_spec.yaml) define what the current code expects. For scientific provenance and citations, use the [publication map](../science/publications.md).

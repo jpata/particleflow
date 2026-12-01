@@ -34,7 +34,7 @@ See [event-view conventions](event-displays.md) for particle sources, sampling a
 
 At Flatiron, `scripts/flatiron/colliderml_process_samples.sh` submits the whole chain as dependent Slurm jobs per sample (download, conversion of all 1,000 shards, one TFDS build per configuration). Every step is resumable; run it with `--dry-run` first. Downloads are deliberately bandwidth-limited.
 
-For a local check, `scripts/local_test_colliderml.sh` converts an offline synthetic fixture and trains two CPU steps, and `scripts/local_test_colliderml_real.sh` converts and trains on 1,000 real events; see the [detector-comparison runbook](../validation/detector-comparison.md). The [general ColliderML datasets](colliderml-hits.md) store the same events in four element kinds: tracks, clusters, tracker hits and calorimeter hits, with per-element truth labels.
+For a local check, `scripts/local_test_colliderml.sh` converts an offline synthetic fixture and trains two CPU steps, and `scripts/local_test_colliderml_real.sh` converts and trains on 1,000 real events; see the [detector-comparison runbook](../validation/detector-comparison.md). The [general ColliderML datasets](full.md#colliderml) store the same events in four element kinds: tracks, clusters, tracker hits and calorimeter hits, with per-element truth labels.
 
 ## Target assignment
 
@@ -89,7 +89,7 @@ order (tracks, then clusters), and `genmet_withpu` / `genjets_withpu`. Track
 pileup fractions count hits; cluster fractions weight calibrated deposited energy.
 These fractions describe the input even when it has no assigned target.
 `genmet` / `genjets` use only measurable hard-scatter truth; the `*_withpu`
-fields retain all collisions. Both clustered and hits targets carry fractional
+fields retain all collisions. Track/cluster targets carry fractional
 `ispu` after mixed-origin merges; training binarizes it at `>= 0.5`.
 
 ## Version history

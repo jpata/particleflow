@@ -58,14 +58,7 @@ The evaluator output contains event-level input, target, baseline-candidate, and
 
 ## Use a checkpoint you trained
 
-Keep `checkpoint-*.pth` and `model_kwargs.pkl` from the same experiment. Change the checkpoint and config paths together. The detector mode and input representation must also match:
-
-| Model data | Evaluator detector |
-|---|---|
-| CLD tracks and clusters | `cld` |
-| CLIC tracks and clusters | `clic` |
-
-Use track-and-cluster checkpoints with these modes.
+Keep `checkpoint-*.pth` and `model_kwargs.pkl` from the same experiment. Change the checkpoint and config paths together. Set the evaluator detector to `cld` or `clic` to match the checkpoint; both modes take track-and-cluster checkpoints.
 
 (run-held-out-tfds-evaluation)=
 ## Run held-out TFDS evaluation
