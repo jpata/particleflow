@@ -1762,6 +1762,15 @@ def _idea_relation(prop_data: Any, name: str, iev: int) -> SparseMatrixCOO:
 
 
 def process_one_file_idea(fn: str, ofn: str, first_event: int = 0, num_events: int = -1, track_source: str = "fitted") -> None:
+    events = read_idea_events(fn, first_event, num_events, track_source)
+    if events:
+        started = time.monotonic()
+        print(f"idea_postprocessing: writing {len(events)} events to {ofn}", flush=True)
+        awkward.to_parquet(events_to_record([event for _, event in events]), ofn)
+        print(f"idea_postprocessing: parquet write completed in {time.monotonic() - started:.1f}s", flush=True)
+
+
+def read_idea_events(fn: str, first_event: int = 0, num_events: int = -1, track_source: str = "fitted"):
     """Convert IDEA events to the track/cluster view and the general (full) view.
 
     Tracks are the fitted tracks; the legacy truth-seeded proxies require an explicit option.
@@ -1772,7 +1781,6 @@ def process_one_file_idea(fn: str, ofn: str, first_event: int = 0, num_events: i
         raise ValueError(f"Unknown IDEA track source: {track_source}")
     fitted = track_source == "fitted"
     track_collection = TRACK_COLLECTION if fitted else "TracksFromGenParticles"
-    started = time.monotonic()
     print(f"idea_postprocessing: opening input={fn}", flush=True)
     # The default multithreaded local-file source can spend minutes waiting in
     # constrained batch environments. IDEA files are local production outputs;
@@ -2036,44 +2044,38 @@ def process_one_file_idea(fn: str, ofn: str, first_event: int = 0, num_events: i
         for arr in (xtrack, xcluster, ytrack, ycluster):
             sanitize(arr)
         ret.append(
-            {
-                **full_view,
-                "X_track": xtrack,
-                "X_cluster": xcluster,
-                "metadata_track_source": TRACK_SOURCE if fitted else PROXY_TRACK_SOURCE,
-                "metadata_track_collection": track_collection,
-                "metadata_track_quality_policy": TRACK_QUALITY_POLICY if fitted else "legacy_proxy",
-                "metadata_track_truth_policy": TRACK_TRUTH_POLICY if fitted else "legacy_proxy",
-                "metadata_track_truth_min_purity": TRACK_TRUTH_MIN_PURITY if fitted else 0.0,
-                "metadata_tracks_raw": raw_track_count,
-                "metadata_tracks_rejected_quality": raw_track_count - n_track,
-                "metadata_tracks_truth_matched": len(gp_to_track[0]),
-                "metadata_candidate_source": "target_oracle",
-                "metadata_suitable_for_physics": False,
-                "ytarget_track": ytrack,
-                "ytarget_cluster": ycluster,
-                # IDEA_o1_v03 does not produce reconstructed PFOs.
-                "genmet": float(genmet[local_iev]),
-                "genjet": get_feature_matrix(genjets[local_iev], ["pt", "eta", "phi", "energy"]),
-                "targetjet": get_feature_matrix(targetjets, ["pt", "eta", "phi", "energy"]),
-            }
+            (
+                iev,
+                {
+                    **full_view,
+                    "X_track": xtrack,
+                    "X_cluster": xcluster,
+                    "metadata_track_source": TRACK_SOURCE if fitted else PROXY_TRACK_SOURCE,
+                    "metadata_track_collection": track_collection,
+                    "metadata_track_quality_policy": TRACK_QUALITY_POLICY if fitted else "legacy_proxy",
+                    "metadata_track_truth_policy": TRACK_TRUTH_POLICY if fitted else "legacy_proxy",
+                    "metadata_track_truth_min_purity": TRACK_TRUTH_MIN_PURITY if fitted else 0.0,
+                    "metadata_tracks_raw": raw_track_count,
+                    "metadata_tracks_rejected_quality": raw_track_count - n_track,
+                    "metadata_tracks_truth_matched": len(gp_to_track[0]),
+                    "metadata_candidate_source": "target_oracle",
+                    "metadata_suitable_for_physics": False,
+                    "ytarget_track": ytrack,
+                    "ytarget_cluster": ycluster,
+                    # IDEA_o1_v03 does not produce reconstructed PFOs.
+                    "genmet": float(genmet[local_iev]),
+                    "genjet": get_feature_matrix(genjets[local_iev], ["pt", "eta", "phi", "energy"]),
+                    "targetjet": get_feature_matrix(targetjets, ["pt", "eta", "phi", "energy"]),
+                },
+            )
         )
         print(
             f"idea_postprocessing: event {iev} completed in {time.monotonic() - event_started:.1f}s",
             flush=True,
         )
 
-    if ret:
-        write_started = time.monotonic()
-        print(f"idea_postprocessing: writing {len(ret)} events to {ofn}", flush=True)
-        awkward.to_parquet(
-            awkward.Record({k: awkward.from_iter([r[k] for r in ret]) for k in ret[0]}),
-            ofn,
-        )
-        print(
-            f"idea_postprocessing: parquet write completed in {time.monotonic() - write_started:.1f}s; total={time.monotonic() - started:.1f}s",
-            flush=True,
-        )
+    root_file.close()
+    return ret
 
 
 FULL_VIEW_FIELDS = {
@@ -2307,6 +2309,20 @@ def process_one_file(
     if detector == "idea":
         process_one_file_idea(fn, ofn, first_event, num_events, track_source=idea_track_source)
         return
+
+    events = read_events(fn, detector, first_event, num_events)
+    if events:
+        awkward.to_parquet(events_to_record([event for _, event in events]), ofn)
+
+
+def events_to_record(events, fields=None):
+    return awkward.Record({key: awkward.from_iter([event[key] for event in events]) for key in (fields or events[0])})
+
+
+def read_events(fn, detector, first_event=0, num_events=-1, idea_track_source="fitted"):
+    """Return (ROOT entry index, postprocessed event) pairs for one input file."""
+    if detector == "idea":
+        return read_idea_events(fn, first_event, num_events, idea_track_source)
 
     detector_cfg = EDM4HEP.DETECTORS[detector]
     # this detector's collection names
@@ -2665,7 +2681,7 @@ def process_one_file(
             "ytarget_cluster_charge_flip": charge_flip(cluster_to_gp_exclusive),
         }
         this_ev.update(full_targets)
-        ret.append(this_ev)
+        ret.append((iev, this_ev))
 
         if detector == "ild":
             this_ev.update(
@@ -2677,11 +2693,8 @@ def process_one_file(
                 metadata_target_energy=float(np.sum(ytarget_track[:, 6]) + np.sum(ytarget_cluster[:, 6])),
             )
 
-    if len(ret) == 0:
-        return
-
-    ret_record = awkward.Record({k: awkward.from_iter([r[k] for r in ret]) for k in ret[0].keys()})
-    awkward.to_parquet(ret_record, ofn)
+    fi.close()
+    return ret
 
 
 def parse_args() -> Any:

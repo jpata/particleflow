@@ -48,12 +48,13 @@ samples for all detectors still need to be qualified.
 
 ## Running on Tallinn
 
-Build the simulation software once per host, following the
-[simulation build instructions](../../mlpf/data/key4hep/gen/README.md). The
-build uses the `mlpf/data/key4hep/gen` submodule at the commit pinned in this
-repository; it installs the patched ILD mass refitter and downloads the IDEA
-tracking model, which jobs then use automatically. Do not rebuild the shared
-libraries while production jobs are running.
+The four detectors share the development image at
+`mlpf/data/key4hep/gen/.local/key4hep-dev.sif`. Follow the
+[simulation build instructions](../../mlpf/data/key4hep/gen/README.md)
+with this image path and the pinned submodule's `idea/AlmaLinux9.def` recipe.
+Build the overlays and tracking model once for the pinned runtime. The jobs
+load the patched ILD refitter and the IDEA tracking model from that installation.
+Schedule any rebuild between production runs.
 
 From the repository root:
 
@@ -142,3 +143,40 @@ Each job attempt writes its logs to
 means that stage did not start. The Slurm output names the log directory and
 contains wrapper and output-validation errors. Jobs remove their node-local
 scratch directory on exit.
+
+## Extend a sample to 100,000 TFDS events
+
+From the Tallinn checkout with the pinned generation runtime installed, select
+one detector and one sample. The command takes the same detector and sample
+keys as `particleflow_spec.yaml`.
+
+```bash
+pixi run python3 -m mlpf.snakemake.key4hep_tfds cld ttbar --dry-run
+pixi run python3 -m mlpf.snakemake.key4hep_tfds cld ttbar --jobs 300
+```
+
+`--jobs` is the number of Slurm tasks kept queued or running. The first wave
+submits every seed the target needs, so the queue stays at that level until
+the last tasks drain; later waves only replace failed seeds. `--wave-seeds N`
+caps a wave at N seeds, and each capped wave drains before the next starts.
+
+The runner uses a shared work directory to serialize samples. Run the same
+command to resume an interrupted sample. The first command previews the wave
+graph only. Pass `--generation-image` if the pinned image is at a different
+path. For a test with existing ROOT files, pass `--legacy-only --events 100
+--configs 1 --legacy-dir /path/to/legacy/gen/process/root` and use separate
+`--work-root` and `--output-root` directories. The explicit ROOT directory
+lets the canary split those first seeds without relying on release split files.
+
+The runner counts the same 100,000 accepted events in both TFDS views, summed
+over all configurations and splits. It retries failed generation seeds and
+uses additional seeds to fill any shortfall. Legacy ROOT files are read in
+place. New ROOT files live on job scratch, and the postprocessor sends the
+events directly to the TFDS encoders. Verified ArrayRecord chunks are
+repacked into the final TFDS shards and removed when both views are published.
+Allow space for the staged shards and final TFDS files of one sample during
+repacking. The run state records the selected ROOT entries and failed seeds.
+
+The default output is `<detector>/v1.4.0/100k/tfds/`. The `_pf` versions are
+3.5.0 for CLD and CLICdet, 0.3.0 for ILD and 0.6.0 for IDEA. The `_full`
+version is 1.1.0 for all four detectors.

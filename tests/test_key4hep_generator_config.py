@@ -57,7 +57,7 @@ def test_all_production_detectors_share_stable_runtime():
     for detector in ("cld", "clic", "ild", "idea"):
         production = productions[detector]
         assert production["gen_environment"]["KEY4HEP_RELEASE"] == "2026-04-08"
-        assert production["gen_container"].endswith("/gen/idea/idea-dev.sif")
+        assert production["gen_container"].endswith("/gen/.local/key4hep-dev.sif")
 
 
 @pytest.mark.parametrize("case", ["valid", "legacy", "conflicting", "stale", "rolling", "mixed"])

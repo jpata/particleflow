@@ -35,7 +35,7 @@ host, following the [build instructions](../../mlpf/data/key4hep/gen/README.md):
 ```bash
 git submodule update --init --recursive
 apptainer exec --bind /cvmfs,"$PWD",/tmp --env LD_PRELOAD=/usr/lib64/libffi.so.8 \
-  mlpf/data/key4hep/gen/idea/idea-dev.sif bash mlpf/data/key4hep/gen/build_all.sh
+  mlpf/data/key4hep/gen/.local/key4hep-dev.sif bash mlpf/data/key4hep/gen/build_all.sh
 bash scripts/check_ild_runtime.sh
 ```
 
@@ -43,7 +43,7 @@ To generate ten 10 GeV muons by hand:
 
 ```bash
 apptainer exec --bind /cvmfs,"$PWD",/tmp --env LD_PRELOAD=/usr/lib64/libffi.so.8 \
-  mlpf/data/key4hep/gen/idea/idea-dev.sif \
+  mlpf/data/key4hep/gen/.local/key4hep-dev.sif \
   env NEV=10 OUTDIR="$PWD/local_test_data/ild/gen" WORKDIR="$PWD/local_test_data/ild/mu-work" \
   bash mlpf/data/key4hep/gen/ild/run_sim.sh gun_mu_10gev 600000
 ```

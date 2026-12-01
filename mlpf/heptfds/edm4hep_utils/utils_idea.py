@@ -80,7 +80,10 @@ def prepare_data_idea(filename: str | Path, event_indices=None, expected_track_s
     training/evaluation code while keeping the provenance explicit here and
     in the TFDS metadata.
     """
-    data = ak.from_parquet(filename)
+    return prepare_idea_events(ak.from_parquet(filename), event_indices, expected_track_source)
+
+
+def prepare_idea_events(data, event_indices=None, expected_track_source=TRACK_SOURCE):
     validate_track_provenance(data, expected_track_source)
     num_events = len(data["X_track"])
     indices = range(num_events) if event_indices is None else event_indices
