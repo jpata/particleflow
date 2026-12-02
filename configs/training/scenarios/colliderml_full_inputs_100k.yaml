@@ -59,12 +59,13 @@ common_overrides:
   test_dataset.colliderml_ttbar_full.splits: ["10"]
 
   # Match the published Key4HEP backbone, decoder settings, and hit features.
-  # The ColliderML model recipe supplies the 512 decoder slots and 3 T field.
+  # The full PU0 dataset has at most 763 truth targets per event.
   model.heptv2.n_hashes: 3
   model.heptv2.deterministic_hashing: true
   model.heptv2.pack_padding: true
   model.heptv2.share_position_embedding: true
   model.heptv2.activation_checkpointing: false
+  model.set_decoder.num_slots: 768
   model.set_decoder.hit_grouping_background_weight: 0.1
   model.set_decoder.hit_grouping_checkpointing: false
   model.set_decoder.hit_grouping_sparse: false
