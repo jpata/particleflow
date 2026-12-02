@@ -7,7 +7,7 @@ from pathlib import Path
 import pytest
 import yaml
 
-from mlpf.conf import parse_data_dir
+from mlpf.conf import AttentionType, ModelType, parse_data_dir
 from mlpf.training_scenarios import (
     PlatformProfile,
     ScenarioVariant,
@@ -517,6 +517,8 @@ def test_continuation_chooses_most_advanced_compatible_checkpoint(tmp_path):
             del manifest["resolved_config"]["validation_particle_metrics_max_events"]
             del manifest["resolved_config"]["train_fraction"]
             del manifest["resolved_config"]["test_freq"]
+            del manifest["resolved_config"]["model"]["attention"]["width"]
+            del manifest["resolved_config"]["model"]["attention"]["ffn_dim"]
             manifest["resolved_config"]["prefetch_factor"] = job.resolved_config.prefetch_factor + 1
         if suffix == "different_limit":
             manifest["resolved_config"]["validation_particle_metrics_max_events"] = 0
@@ -625,10 +627,17 @@ def test_full_inputs_layout_and_evaluation_cadence(scenario_name, layout, platfo
             "ild_hits": (8, 2, 1, 16),
         }
 
+    jobs_by_name = {job.variant_name: job for job in jobs}
     assert {
         job.variant_name: (job.resolved_config.gpus, job.per_gpu_batch_size, job.gradient_accumulation_steps, job.global_batch_size)
         for job in jobs
-    } == layout
+    } == {**layout, **{f"{name}_attention": batch for name, batch in layout.items()}}
+    for name in layout:
+        hept, attention = jobs_by_name[name], jobs_by_name[f"{name}_attention"]
+        assert hept.layout == attention.layout
+        assert hept.resolved_config.model.type is ModelType.HEPTV2
+        assert attention.resolved_config.model.type is ModelType.ATTENTION
+        validate_variant_invariants([hept, attention], ["conv_type", "model.type", "model.attention"])
     for job in jobs:
         config = job.resolved_config
         assert config.normalize_effective_batch
@@ -637,14 +646,47 @@ def test_full_inputs_layout_and_evaluation_cadence(scenario_name, layout, platfo
         assert config.gpu_requirement.backend == platform.gpu_hardware.backend
         assert config.gpu_requirement.min_vram_gib == job.layout.min_vram_gib_per_gpu
         assert job.global_batch_size == config.gpus * job.per_gpu_batch_size
+        assert not config.model.heptv2.activation_checkpointing
+        decoder = config.model.set_decoder
+        assert not decoder.hit_grouping_checkpointing
+        assert decoder.tracker_overlap_loss_weight == decoder.tracker_geometry_loss_weight == decoder.tracker_curvature_loss_weight == 0
         assert config.val_freq == config.checkpoint_freq == 1000
         assert config.test_freq == 5000
         assert config.lr == 0.001
-        assert config.num_workers == (4 if job.variant_name in {"ild_track_cluster", "colliderml_track_cluster"} else default_workers)
-        assert (config.model.heptv2.num_heads, config.model.heptv2.embedding_dim) == (16, 32 * 16)
+        input_variant = job.variant_name.removesuffix("_attention")
+        assert config.num_workers == (4 if input_variant in {"ild_track_cluster", "colliderml_track_cluster"} else default_workers)
+        assert config.model.backbone.num_convs == 6
+        if config.model.type is ModelType.ATTENTION:
+            assert config.model.attention.attention_type is AttentionType.FLASH
+            assert config.model.attention.use_flash_attn_varlen == (platform_name == "lumi_mi250x")
+            assert (config.model.attention.num_heads, config.model.attention.head_dim) == (16, 32)
+        else:
+            assert (config.model.heptv2.num_heads, config.model.heptv2.embedding_dim) == (16, 32 * 16)
 
     with pytest.raises(ValueError, match="test_freq must be a multiple"):
         resolve_scenario_jobs(scenario, platform, spec_file=ROOT / "particleflow_spec.yaml", extra_overrides={"test_freq": 4500})
+
+
+@pytest.mark.parametrize("scenario_name", ["key4hep_full_inputs_100k", "colliderml_full_inputs_100k"])
+def test_full_inputs_backbones_match_parameter_counts(scenario_name):
+    from mlpf.model.mlpf import MLPF, count_parameters
+
+    scenario = load_training_scenario(ROOT / f"configs/training/scenarios/{scenario_name}.yaml")
+    platform = load_platform_profile(PLATFORMS / "flatiron_h100.yaml")
+    jobs = resolve_scenario_jobs(scenario, platform, spec_file=ROOT / "particleflow_spec.yaml")
+
+    def counts(config):
+        model = MLPF(config)
+        return tuple(count_parameters(module) for module in (model.backbone, model.nn0, model.set_decoder, model))
+
+    jobs_by_name = {job.variant_name: job for job in jobs}
+    for job in jobs:
+        if job.resolved_config.model.type is ModelType.HEPTV2:
+            hept = counts(job.resolved_config)
+            attention = counts(jobs_by_name[f"{job.variant_name}_attention"].resolved_config)
+            assert attention[1:3] == hept[1:3]  # identical encoder and decoder sizes
+            assert attention[0] == pytest.approx(hept[0], rel=0.005)
+            assert attention[3] == pytest.approx(hept[3], rel=0.005)
 
 
 @pytest.fixture

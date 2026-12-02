@@ -656,6 +656,12 @@ def find_scenario_continuation(job, platform):
                 "normalize_effective_batch", "device_microbatch_policy", "gpu_requirement",
             ):
                 saved_config.setdefault(field, MLPFConfig.model_fields[field].default)
+            saved_model = saved_config.get("model")
+            saved_attention = saved_model.get("attention") if isinstance(saved_model, dict) else None
+            if isinstance(saved_attention, dict):
+                # Older attention configs used the embedding dimension for both widths.
+                saved_attention.setdefault("width", None)
+                saved_attention.setdefault("ffn_dim", None)
             saved_config.pop("prefetch_factor", None)
         if (
             saved_job.get("scenario_name") != job.scenario_name

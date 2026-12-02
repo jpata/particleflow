@@ -1,4 +1,4 @@
-# HEPTv2 set models on ColliderML ttbar PU0, using the three Key4HEP input selections.
+# HEPTv2 and FlashAttention set models on ColliderML ttbar PU0, using the three Key4HEP input selections.
 name: colliderml_full_inputs_100k
 spec_file: particleflow_spec.yaml
 production_name: colliderml
@@ -6,31 +6,49 @@ seeds: [12345]
 
 variants:
   # One pass per update. Effective events = GPUs × events per GPU on either platform.
-  colliderml_hits:
+  colliderml_hits: &colliderml_hits
     model_name: pyg-colliderml-hits-heptv2-set-v1
     # Long raw-hit sequences.
     layouts:
       flatiron_h100: {gpus: 4, batch_size_per_gpu: 1, min_vram_gib_per_gpu: 75}
       lumi_mi250x: {gpus: 4, batch_size_per_gpu: 1, min_vram_gib_per_gpu: 60}
-    overrides:
+    overrides: &hits
       full_elements: [hit_tracker, hit_calo]
-  colliderml_track_calohit:
+  colliderml_track_calohit: &colliderml_track_calohit
     model_name: pyg-colliderml-hits-heptv2-set-v1
     layouts:
       flatiron_h100: {gpus: 4, batch_size_per_gpu: 2, min_vram_gib_per_gpu: 75}
       lumi_mi250x: {gpus: 4, batch_size_per_gpu: 2, min_vram_gib_per_gpu: 60}
-    overrides:
+    overrides: &track_calohit
       full_elements: [track, hit_calo]
       model.heptv2.track_hash_at_calo: true
-  colliderml_track_cluster:
+  colliderml_track_cluster: &colliderml_track_cluster
     model_name: pyg-colliderml-hits-heptv2-set-v1
     layouts:
       flatiron_h100: {gpus: 1, batch_size_per_gpu: 32, min_vram_gib_per_gpu: 32}
       lumi_mi250x: {gpus: 1, batch_size_per_gpu: 32, min_vram_gib_per_gpu: 32}
-    overrides:
+    overrides: &track_cluster
       full_elements: [track, cluster]
       model.heptv2.track_hash_at_calo: true
       num_workers: 4
+  # Reuse each HEPTv2 variant's data, decoder and hardware layouts.
+  colliderml_hits_attention:
+    <<: *colliderml_hits
+    overrides: &attention
+      <<: *hits
+      model.type: attention
+      model.attention.num_heads: 16
+      model.attention.head_dim: 32
+      model.attention.width: 256  # same input encoder width as HEPTv2
+      model.attention.ffn_dim: 3240  # match the six-layer HEPTv2 backbone parameter count
+  colliderml_track_calohit_attention:
+    <<: *colliderml_track_calohit
+    overrides:
+      <<: [*track_calohit, *attention]
+  colliderml_track_cluster_attention:
+    <<: *colliderml_track_cluster
+    overrides:
+      <<: [*track_cluster, *attention]
 
 training:
   parameters:
@@ -90,6 +108,12 @@ common_overrides:
   model.hit_feature_engineering.tracker_doublets: false
 
 allowed_variant_differences:
+  - conv_type
+  - model.type
+  - model.attention.num_heads
+  - model.attention.head_dim
+  - model.attention.width
+  - model.attention.ffn_dim
   - full_elements
   - input_dim
   - model.heptv2.track_hash_at_calo

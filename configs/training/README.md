@@ -38,7 +38,7 @@ Common options: `--variant NAME` (repeatable; array indices stay those of the fu
 
 ## Hit-model recipes
 
-All hit-input models use HEPTv2 with the set output on the general `*_full` datasets (`full_elements` selects tracker hits, calorimeter hits, tracks and clusters): `pyg-cld-hits-heptv2-set-v1` (recommended CLD model), `pyg-cld-hits-heptv2-sector-set-v1`, `pyg-clic-hits-heptv2-set-v1`, `pyg-idea-hits-heptv2-set-v1`, `pyg-ild-hits-heptv2-set-v1`, `pyg-maia-hits-heptv2-set-v1`, and `pyg-colliderml-hits-heptv2-set-v1`. See [General datasets](../../docs/datasets/full.md). The attention and elementwise hit recipes and the scenarios that compared them were removed; their definitions remain in the git history and their results in the dated study archives.
+The base hit-input recipes use HEPTv2 with the set output on the general `*_full` datasets (`full_elements` selects tracker hits, calorimeter hits, tracks and clusters): `pyg-cld-hits-heptv2-set-v1` (recommended CLD model), `pyg-cld-hits-heptv2-sector-set-v1`, `pyg-clic-hits-heptv2-set-v1`, `pyg-idea-hits-heptv2-set-v1`, `pyg-ild-hits-heptv2-set-v1`, `pyg-maia-hits-heptv2-set-v1`, and `pyg-colliderml-hits-heptv2-set-v1`. See [General datasets](../../docs/datasets/full.md). The 100k full-input scenarios reuse these recipes for their matched attention variants, overriding only the backbone. Earlier attention and elementwise hit recipes remain in Git history and their results in the dated study archives.
 
 ## Maintained scenarios
 
@@ -136,9 +136,11 @@ scripts/tallinn/train_scenario.sh key4hep_full_inputs_10k configs/training/platf
 
 ### `key4hep_full_inputs_100k` and `colliderml_full_inputs_100k`
 
-These scenarios run 100,000 OneCycle optimizer updates with three input selections per detector. Each variant lists its Flatiron H100 and LUMI MI250X layouts directly in the scenario YAML. All use one pass per optimizer update, so the effective batch is simply GPUs × events per GPU. The two platforms keep the same effective batch for each variant. For example, CLD raw hits uses 4 × 8 on H100 and 8 × 4 on MI250X. The largest single-pass layouts still need GPU validation. [Measurement guide](../../docs/training/scenarios.md#measure-a-microbatch-on-a-new-gpu)
+These scenarios run 100,000 OneCycle optimizer updates with HEPTv2 and global FlashAttention on each of three input selections per detector. The original variant names select HEPTv2. Append `_attention` to select the matched attention run. The two backbones use six layers, 16 heads of size 32, the same input encoder and set decoder, and about 26.24M trainable backbone parameters each.
 
-Validation and checkpointing run every 1,000 steps. Test inference and jet plots run every 5,000 steps and at the final scheduled step. ILD and ColliderML tracks + clusters use four data-loader workers. Results from the initial Key4HEP runs are in the [general dataset guide](../../docs/datasets/full.md#input-comparison).
+Each pair shares its Flatiron H100 and LUMI MI250X layouts directly in the scenario YAML. All use one pass per optimizer update, so the effective batch is simply GPUs × events per GPU. The two platforms keep the same effective batch for each pair. For example, CLD raw hits uses 4 × 8 on H100 and 8 × 4 on MI250X for both backbones. Global attention still scales quadratically with event length, even with FlashAttention. The largest single-pass layouts need GPU memory and throughput validation. [Measurement guide](../../docs/training/scenarios.md#measure-a-microbatch-on-a-new-gpu)
+
+Activation checkpointing is disabled for both backbones and the hit-grouping loss. Validation and training checkpoint saves run every 1,000 steps. Test inference and jet plots run every 5,000 steps and at the final scheduled step. ILD and ColliderML tracks + clusters use four data-loader workers. Results from the initial Key4HEP runs are in the [general dataset guide](../../docs/datasets/full.md#input-comparison).
 
 ```bash
 scripts/lumi/train_scenario.sh key4hep_full_inputs_100k mi250x --dry-run

@@ -1099,6 +1099,8 @@ class AttentionConfig(BaseModel):
     layernorm: bool = True
     num_heads: int = 16
     head_dim: int = 16
+    width: Optional[int] = Field(default=None, gt=0)  # input encoder and elementwise heads
+    ffn_dim: Optional[int] = Field(default=None, gt=0)  # backbone FFN, defaults to the embedding dimension
     attention_type: AttentionType = AttentionType.FLASH
     dropout_conv_reg_mha: float = 0.0
     dropout_conv_reg_ff: float = 0.0

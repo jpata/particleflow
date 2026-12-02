@@ -139,7 +139,8 @@ The scenario directory also holds historical and single-study recipes. These are
 | `pf_fm_experts`, `pf_fm_joint`, `pf_fm_finetuning` | Per-detector attention experts, one joint CLD+CLIC+ColliderML model, and fine-tuning of the joint model on IDEA or CLD granularity variants |
 | `cld_clic_colliderml_feature_bag` | Joint training with and without the shared [feature bag](train.md#train-on-several-detectors) |
 | `cld_pf_heptv2_default_50k` | Training recipe for the recommended CLD hit-set model `pyg-cld-hits-heptv2-set-v1` |
-| `key4hep_full_inputs_100k`, `key4hep_full_inputs_10k` | HEPTv2 set model on hits, tracks + calorimeter hits, and tracks + clusters of the [general datasets](../datasets/full.md#input-comparison) for CLD, CLIC, IDEA and ILD |
+| `key4hep_full_inputs_100k`, `colliderml_full_inputs_100k` | Matched HEPTv2 and FlashAttention set models on hits, tracks + calorimeter hits, and tracks + clusters, with the same batches for both backbones. |
+| `key4hep_full_inputs_10k` | HEPTv2 set model on the three input selections of the [general datasets](../datasets/full.md#input-comparison) for CLD, CLIC, IDEA and ILD |
 | `cld_hits_heptv2_benchmark` | Fixed recipe for [portable GPU benchmarks](benchmark-portability.md) |
 
 The [scenario README](https://github.com/jpata/particleflow/blob/main/configs/training/README.md) lists every scenario with its recipe, data versions, and platform requirements, including the study scenarios whose results are in the [research notes](../studies/index.md).

@@ -1,4 +1,4 @@
-# HEPTv2 set models on the key4hep v1.4.0 full datasets (TFDS 1.0.0).
+# HEPTv2 and FlashAttention set models on the key4hep v1.4.0 full datasets (TFDS 1.0.0).
 # Each detector uses the same samples and full-view truth tables for all three input selections.
 name: key4hep_full_inputs_100k
 spec_file: particleflow_spec.yaml
@@ -7,14 +7,14 @@ seeds: [12345]
 
 variants:
   # One pass per update. Effective events = GPUs × events per GPU on either platform.
-  cld_hits:
+  cld_hits: &cld_hits
     model_name: pyg-cld-hits-heptv2-set-v1
     layouts:
       flatiron_h100: {gpus: 4, batch_size_per_gpu: 8, min_vram_gib_per_gpu: 75}
       lumi_mi250x: {gpus: 8, batch_size_per_gpu: 4, min_vram_gib_per_gpu: 60}
     overrides: &hits
       full_elements: [hit_tracker, hit_calo]
-  cld_track_calohit:
+  cld_track_calohit: &cld_track_calohit
     model_name: pyg-cld-hits-heptv2-set-v1
     layouts:
       flatiron_h100: {gpus: 4, batch_size_per_gpu: 8, min_vram_gib_per_gpu: 75}
@@ -22,7 +22,7 @@ variants:
     overrides: &track_calohit
       full_elements: [track, hit_calo]
       model.heptv2.track_hash_at_calo: true
-  cld_track_cluster:
+  cld_track_cluster: &cld_track_cluster
     model_name: pyg-cld-hits-heptv2-set-v1
     layouts:
       flatiron_h100: {gpus: 1, batch_size_per_gpu: 32, min_vram_gib_per_gpu: 24}
@@ -30,35 +30,35 @@ variants:
     overrides: &track_cluster
       full_elements: [track, cluster]
       model.heptv2.track_hash_at_calo: true
-  clic_hits:
+  clic_hits: &clic_hits
     model_name: pyg-clic-hits-heptv2-set-v1
     production_name: clic
     layouts:
       flatiron_h100: {gpus: 4, batch_size_per_gpu: 8, min_vram_gib_per_gpu: 75}
       lumi_mi250x: {gpus: 8, batch_size_per_gpu: 4, min_vram_gib_per_gpu: 60}
     overrides: *hits
-  clic_track_calohit:
+  clic_track_calohit: &clic_track_calohit
     model_name: pyg-clic-hits-heptv2-set-v1
     production_name: clic
     layouts:
       flatiron_h100: {gpus: 4, batch_size_per_gpu: 8, min_vram_gib_per_gpu: 75}
       lumi_mi250x: {gpus: 8, batch_size_per_gpu: 4, min_vram_gib_per_gpu: 60}
     overrides: *track_calohit
-  clic_track_cluster:
+  clic_track_cluster: &clic_track_cluster
     model_name: pyg-clic-hits-heptv2-set-v1
     production_name: clic
     layouts:
       flatiron_h100: {gpus: 1, batch_size_per_gpu: 32, min_vram_gib_per_gpu: 24}
       lumi_mi250x: {gpus: 1, batch_size_per_gpu: 32, min_vram_gib_per_gpu: 24}
     overrides: *track_cluster
-  idea_hits:
+  idea_hits: &idea_hits
     model_name: pyg-idea-hits-heptv2-set-v1
     production_name: idea
     layouts:
       flatiron_h100: {gpus: 4, batch_size_per_gpu: 2, min_vram_gib_per_gpu: 75}
       lumi_mi250x: {gpus: 4, batch_size_per_gpu: 2, min_vram_gib_per_gpu: 60}
     overrides: *hits
-  idea_track_calohit:
+  idea_track_calohit: &idea_track_calohit
     model_name: pyg-idea-hits-heptv2-set-v1
     production_name: idea
     # Cap the per-GPU batch for long events. This uses 12 effective events without accumulation.
@@ -66,14 +66,14 @@ variants:
       flatiron_h100: {gpus: 4, batch_size_per_gpu: 3, min_vram_gib_per_gpu: 75}
       lumi_mi250x: {gpus: 4, batch_size_per_gpu: 3, min_vram_gib_per_gpu: 60}
     overrides: *track_calohit
-  idea_track_cluster:
+  idea_track_cluster: &idea_track_cluster
     model_name: pyg-idea-hits-heptv2-set-v1
     production_name: idea
     layouts:
       flatiron_h100: {gpus: 4, batch_size_per_gpu: 8, min_vram_gib_per_gpu: 75}
       lumi_mi250x: {gpus: 4, batch_size_per_gpu: 8, min_vram_gib_per_gpu: 60}
     overrides: *track_cluster
-  ild_hits:
+  ild_hits: &ild_hits
     model_name: pyg-ild-hits-heptv2-set-v1
     production_name: ild
     # Long TPC sequences.
@@ -81,22 +81,73 @@ variants:
       flatiron_h100: {gpus: 4, batch_size_per_gpu: 4, min_vram_gib_per_gpu: 75}
       lumi_mi250x: {gpus: 8, batch_size_per_gpu: 2, min_vram_gib_per_gpu: 60}
     overrides: *hits
-  ild_track_calohit:
+  ild_track_calohit: &ild_track_calohit
     model_name: pyg-ild-hits-heptv2-set-v1
     production_name: ild
     layouts:
       flatiron_h100: {gpus: 4, batch_size_per_gpu: 8, min_vram_gib_per_gpu: 75}
       lumi_mi250x: {gpus: 4, batch_size_per_gpu: 8, min_vram_gib_per_gpu: 60}
     overrides: *track_calohit
-  ild_track_cluster:
+  ild_track_cluster: &ild_track_cluster
     model_name: pyg-ild-hits-heptv2-set-v1
     production_name: ild
     layouts:
       flatiron_h100: {gpus: 1, batch_size_per_gpu: 32, min_vram_gib_per_gpu: 24}
       lumi_mi250x: {gpus: 1, batch_size_per_gpu: 32, min_vram_gib_per_gpu: 24}
-    overrides:
+    overrides: &ild_track_cluster_inputs
       <<: *track_cluster
       num_workers: 4
+  # Reuse each HEPTv2 variant's data, decoder and hardware layouts.
+  cld_hits_attention:
+    <<: *cld_hits
+    overrides: &attention
+      <<: *hits
+      model.type: attention
+      model.attention.num_heads: 16
+      model.attention.head_dim: 32
+      model.attention.width: 256  # same input encoder width as HEPTv2
+      model.attention.ffn_dim: 3240  # match the six-layer HEPTv2 backbone parameter count
+  cld_track_calohit_attention:
+    <<: *cld_track_calohit
+    overrides:
+      <<: [*track_calohit, *attention]
+  cld_track_cluster_attention:
+    <<: *cld_track_cluster
+    overrides:
+      <<: [*track_cluster, *attention]
+  clic_hits_attention:
+    <<: *clic_hits
+    overrides: *attention
+  clic_track_calohit_attention:
+    <<: *clic_track_calohit
+    overrides:
+      <<: [*track_calohit, *attention]
+  clic_track_cluster_attention:
+    <<: *clic_track_cluster
+    overrides:
+      <<: [*track_cluster, *attention]
+  idea_hits_attention:
+    <<: *idea_hits
+    overrides: *attention
+  idea_track_calohit_attention:
+    <<: *idea_track_calohit
+    overrides:
+      <<: [*track_calohit, *attention]
+  idea_track_cluster_attention:
+    <<: *idea_track_cluster
+    overrides:
+      <<: [*track_cluster, *attention]
+  ild_hits_attention:
+    <<: *ild_hits
+    overrides: *attention
+  ild_track_calohit_attention:
+    <<: *ild_track_calohit
+    overrides:
+      <<: [*track_calohit, *attention]
+  ild_track_cluster_attention:
+    <<: *ild_track_cluster
+    overrides:
+      <<: [*ild_track_cluster_inputs, *attention]
 
 training:
   parameters:
@@ -136,6 +187,7 @@ common_overrides:
   model.heptv2.activation_checkpointing: false
   # Set decoder and feature settings from the release hit recipe.
   model.set_decoder.hit_grouping_background_weight: 0.1
+  model.set_decoder.hit_grouping_checkpointing: false
   model.set_decoder.hit_grouping_sparse: false
   model.set_decoder.hit_grouping_tracker_particle_balanced: false
   model.set_decoder.tracker_momentum_readout: true
@@ -150,6 +202,12 @@ common_overrides:
   model.hit_feature_engineering.tracker_doublets: false
 
 allowed_variant_differences:
+  - conv_type
+  - model.type
+  - model.attention.num_heads
+  - model.attention.head_dim
+  - model.attention.width
+  - model.attention.ffn_dim
   - data_dir
   - dataset
   - enabled_test_datasets

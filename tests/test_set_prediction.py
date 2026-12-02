@@ -590,6 +590,15 @@ def test_model_step_applies_configured_cardinality_and_auxiliary_losses():
     assert model.set_decoder.reference_delta_heads[0].weight.grad is not None
 
 
+def test_attention_set_model_loads_older_configs_without_widths():
+    config = make_attention_config()
+    state = MLPF(config).state_dict()
+    # Pydantic pickles from before these options omit the fields, even with default values defined now.
+    del config.model.attention.width
+    del config.model.attention.ffn_dim
+    MLPF(config).load_state_dict(state, strict=True)
+
+
 def test_attention_set_model_has_no_unused_elementwise_parameters():
     config = make_attention_config()
     model = MLPF(config)

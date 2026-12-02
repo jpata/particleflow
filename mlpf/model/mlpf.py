@@ -1322,6 +1322,7 @@ class MLPF(nn.Module):
         head_dropout_ff = sub_config.dropout_ff
         backbone_dropout_ff = sub_config.dropout_ff
         backbone_dropout_mha = 0.0
+        backbone_ffn_width = None
         export_onnx_fused = False
 
         if self.conv_type == ModelType.ATTENTION:
@@ -1357,7 +1358,9 @@ class MLPF(nn.Module):
                     raise ValueError("Detector-specific attention layers currently require learned_representation_mode='last'")
 
             embedding_dim = num_heads * head_dim
-            width = num_heads * head_dim
+            # Older pickled configs lack these optional attention widths.
+            width = getattr(sub_config, "width", None) or embedding_dim
+            backbone_ffn_width = getattr(sub_config, "ffn_dim", None) or embedding_dim
         elif self.conv_type == ModelType.GNNLSH:
             embedding_dim = sub_config.embedding_dim
             width = sub_config.width
@@ -1457,7 +1460,7 @@ class MLPF(nn.Module):
                 "num_layers": self.num_convs,
                 "activation": activation,
                 "embedding_dim": embedding_dim,
-                "width": width,
+                "width": backbone_ffn_width or width,
                 "dropout_ff": backbone_dropout_ff,
                 "dropout_mha": backbone_dropout_mha,
                 "num_heads": num_heads if self.conv_type in [ModelType.ATTENTION, ModelType.HEPT, ModelType.HEPTV2] else None,
