@@ -558,7 +558,8 @@ class BenchmarkRecorder:
     def begin_step(self, step, batch):
         started = time.perf_counter()
         self.step = step
-        lengths = batch.mask.sum(dim=-1).tolist()
+        batches = batch if isinstance(batch, (tuple, list)) else (batch,)
+        lengths = [length for microbatch in batches for length in microbatch.mask.sum(dim=-1).tolist()]
         pending = None
         if self.rank != "cpu" and self.config.gpu_timing_interval and step % self.config.gpu_timing_interval == 0:
             start, end = torch.cuda.Event(enable_timing=True), torch.cuda.Event(enable_timing=True)
@@ -569,9 +570,12 @@ class BenchmarkRecorder:
             "events": len(lengths),
             "hits": sum(lengths),
             "sequence_lengths": lengths,
-            "padded_hits": batch.mask.numel(),
+            "padded_hits": sum(microbatch.mask.numel() for microbatch in batches),
             "input_tensor_bytes": sum(
-                value.numel() * value.element_size() for key in batch.attrs if isinstance(value := getattr(batch, key), torch.Tensor)
+                value.numel() * value.element_size()
+                for microbatch in batches
+                for key in microbatch.attrs
+                if isinstance(value := getattr(microbatch, key), torch.Tensor)
             ),
             "started": started,
             "cuda": pending,

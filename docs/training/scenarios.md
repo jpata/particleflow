@@ -4,8 +4,8 @@ A scenario is a named, reproducible training campaign: one or more model variant
 
 | File | Contains |
 |---|---|
-| `configs/training/scenarios/<name>.yaml` | Variants (model recipe plus overrides), seeds, global batch size, steps, validation cadence, and the settings variants may differ in |
-| `configs/training/platforms/<profile>.yaml` | GPUs per job, data roots per production, loader workers, Slurm resources, and container or environment details |
+| `configs/training/scenarios/<name>.yaml` | Model variants, seeds, requested per-platform training layouts, steps, validation cadence, and allowed differences |
+| `configs/training/platforms/<profile>.yaml` | Available GPU capacity and type, data roots, loader workers, Slurm resources, and container or environment details |
 
 The runner checks that variants differ only in the declared settings, converts the global batch size into a per-GPU batch for the platform, and writes a `scenario-manifest.json` into each experiment so a run can be resumed with the same command.
 
@@ -29,12 +29,75 @@ Useful options:
 |---|---|
 | `--variant NAME` | Run one variant; omit to run all |
 | `--seed N` | Replace the scenario's seed list |
-| `--global-batch-size N` or `GROUP=N,...` | Override the global batch, per train group if needed |
+| `--global-batch-size N` or `GROUP=N,...` | Override effective events per update for scenarios without explicit layouts |
+| `--microbatch-size-per-gpu N` | Add a cap per device per pass for scenarios without explicit layouts |
+| `--gpus N` | Override the GPU count for scenarios without explicit layouts, inside an existing allocation |
 | `--data-dir PATH` or `PRODUCTION=PATH` | Override the platform's data roots |
 | `--set KEY=VALUE` | Override one training or model field, e.g. `--set num_steps=200` |
 | `--continue` | Resume an unfinished run of this scenario from its latest checkpoint |
 
 A dry run resolves configurations but does not check that the data exist or fit in GPU memory.
+
+### Request a fixed execution layout
+
+Put a `layouts` entry under each variant for each supported platform profile name. The scenario requests a GPU count, an event batch per GPU, and optionally a minimum VRAM per GPU.
+
+```yaml
+variants:
+  cld_hits:
+    model_name: pyg-cld-hits-heptv2-set-v1
+    layouts:
+      flatiron_h100: {gpus: 4, batch_size_per_gpu: 8, min_vram_gib_per_gpu: 75}
+      lumi_mi250x: {gpus: 8, batch_size_per_gpu: 4, min_vram_gib_per_gpu: 60}
+```
+
+Both rows give **32 events per optimizer update**. The default is one forward/backward pass per GPU. For an explicit accumulation experiment, set `accumulation_steps` in the layout. The effective batch is then GPU count × events per GPU × accumulation steps. All layouts for a variant must have the same effective batch. For a multi-group variant, `batch_size_per_gpu` can give one value per train group, using the same ratios as the dataset batches.
+
+The platform advertises capacity with `gpus` and can describe its devices with `gpu_hardware`, for example `{backend: cuda, name_contains: H100, min_vram_gib: 79}`. The resolver rejects a request beyond the platform's capacity. At startup, the native trainer also checks the assigned GPU type and requested VRAM. It never changes the batch in response to hardware. If there is no layout for the chosen platform, add one or choose a supported platform. To experiment with a different GPU count or batch, edit the layout in a scenario copy.
+
+Each optimizer update draws all its microbatches from the same dataset group. Training losses are normalized across the full effective batch, including matched-particle and weighted-hit counts. The optimizer, OneCycle schedule, and checkpoint/validation intervals are tied to whole updates. GPU memory holds one microbatch of activations at a time, but host memory buffers the update's inputs to compute denominators. DDP synchronizes gradients only on the final pass. Equal event counts and loss weighting do not guarantee identical input ordering or bitwise results across GPU counts or hardware. Validation keeps its existing batch-level loss averaging.
+
+The accumulated path supports the standard elementwise and set objectives, including ordinary hit grouping. Batch normalization, balanced hit grouping, and the optional tracker overlap/fit loss terms are rejected because their batch-dependent reductions have not been implemented for accumulation. The training sampler can resume the same accumulation layout. Changing rank count or microbatch layout requires a fresh sampler rather than reusing the previous batch offset.
+
+### Reproduce an older microbatch sweep
+
+Scenarios without explicit layouts still support the older `global_batch_size` and optional `microbatch_size_per_gpu` cap, including saved sweeps that opt into `microbatch_size_per_gpu_by_device`. An unmatched GPU still aborts a lookup-based job. These settings are not used by the default full-input layouts.
+
+The resolved layout is recorded in the scenario manifest and the multiplier and accumulation count in `train-config.yaml`. Older lookup-based runs also write `runtime-microbatch.json`. Changing batch shape or GPU count on a checkpoint restart requires a fresh sampler (`--set sampler_from_scratch=true` for a new launch from that checkpoint).
+
+### Measure a microbatch on a new GPU
+
+1. In an existing GPU allocation, check what the training environment actually reports. On LUMI use the same LAIF Python as training. [Site environment setup](hpc-batch-sweep.md)
+
+   ```bash
+   python - <<'PY'
+   import torch
+
+   print("rocm" if torch.version.hip else "cuda", torch.__version__)
+   for rank in range(torch.cuda.device_count()):
+       gpu = torch.cuda.get_device_properties(rank)
+       print(rank, gpu.name, f"{gpu.total_memory / 2**30:.2f} GiB")
+   PY
+   ```
+
+2. Copy the scenario to a scratch YAML, give it a new name, and edit the relevant platform layout for each trial. Keep the model, precision, effective batch, data, and rank count the same. To compare different sizes on four GPUs at 32 effective events, try `batch_size_per_gpu` of 1, 2, 4, and 8 with `accumulation_steps` of 8, 4, 2, and 1 respectively. Start small. For other effective batches, use divisors of the per-rank batch.
+
+3. Run a short pilot for each candidate, preferably including long events representative of production. This example uses the scratch copy for batch one inside an existing allocation. Repeat with a separate scenario copy and output directory for each size. Use the Python environment from step 1 and the profile for your site.
+
+   ```bash
+   python scripts/training/run_scenario.py \
+     --scenario /path/to/microbatch_probe_cap1.yaml \
+     --platform configs/training/platforms/flatiron_h100.yaml \
+     --variant cld_hits \
+     --experiments-dir experiments/microbatch_probe_cap1 \
+     --set num_steps=200 --set val_freq=200 --set test_freq=200 \
+     --set checkpoint_freq=200 --set nvalid=32 --set ntest=32 \
+     --set benchmark.enabled=true --set benchmark.warmup_steps=20
+
+   python -m mlpf.benchmark_report experiments/microbatch_probe_cap1
+   ```
+
+4. Check the scenario manifest to confirm the batch and accumulation count. Compare steady-state events/s and training GPU busy from the report. In each rank's `benchmark/*/summary.json`, check the peak PyTorch reserved bytes and the sampled device VRAM headroom (`memory_total_bytes - memory_used_bytes` under `device_metric_peaks`). Check all ranks, sampling coverage, and the sequence lengths recorded in `steps.jsonl`. Choose the fastest size that completes with room for longer events, validation, and normal memory variation. Rerun it with more events before using it in a production layout. A larger microbatch is not necessarily faster.
 
 ## Submit to a cluster
 

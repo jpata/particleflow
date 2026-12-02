@@ -5,29 +5,34 @@ production_name: colliderml
 seeds: [12345]
 
 variants:
+  # One pass per update. Effective events = GPUs × events per GPU on either platform.
   colliderml_hits:
     model_name: pyg-colliderml-hits-heptv2-set-v1
-    gpus: 8
-    global_batch_size: 16  # Two events per GCD for the long hit sequences.
+    # Long raw-hit sequences.
+    layouts:
+      flatiron_h100: {gpus: 4, batch_size_per_gpu: 1, min_vram_gib_per_gpu: 75}
+      lumi_mi250x: {gpus: 4, batch_size_per_gpu: 1, min_vram_gib_per_gpu: 60}
     overrides:
       full_elements: [hit_tracker, hit_calo]
   colliderml_track_calohit:
     model_name: pyg-colliderml-hits-heptv2-set-v1
-    gpus: 8
-    global_batch_size: 16
+    layouts:
+      flatiron_h100: {gpus: 4, batch_size_per_gpu: 2, min_vram_gib_per_gpu: 75}
+      lumi_mi250x: {gpus: 4, batch_size_per_gpu: 2, min_vram_gib_per_gpu: 60}
     overrides:
       full_elements: [track, hit_calo]
       model.heptv2.track_hash_at_calo: true
   colliderml_track_cluster:
     model_name: pyg-colliderml-hits-heptv2-set-v1
-    gpus: 1
+    layouts:
+      flatiron_h100: {gpus: 1, batch_size_per_gpu: 32, min_vram_gib_per_gpu: 32}
+      lumi_mi250x: {gpus: 1, batch_size_per_gpu: 32, min_vram_gib_per_gpu: 32}
     overrides:
       full_elements: [track, cluster]
       model.heptv2.track_hash_at_calo: true
       num_workers: 4
 
 training:
-  global_batch_size: 32
   parameters:
     optimizer: lamb
     lr: 0.001
@@ -58,8 +63,11 @@ common_overrides:
   valid_dataset.colliderml_hits.physical.samples.colliderml_ttbar_full.splits: ["1", "2", "3", "4", "5", "6", "7", "8", "9"]
   test_dataset.colliderml_ttbar_full.splits: ["10"]
 
-  # Match the published Key4HEP backbone, decoder settings, and hit features.
+  # Match the Key4HEP comparison backbone, decoder settings, and hit features.
   # The full PU0 dataset has at most 763 truth targets per event.
+  # HEPTv2 derives 32 channels per head from the 512-dimensional embedding and 16 heads.
+  model.heptv2.embedding_dim: 512
+  model.heptv2.num_heads: 16
   model.heptv2.n_hashes: 3
   model.heptv2.deterministic_hashing: true
   model.heptv2.pack_padding: true

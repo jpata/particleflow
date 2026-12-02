@@ -639,7 +639,7 @@ class WeightedMixIterator(object):
     weights (scheduled). Resuming with other weights resets scheduled, so the new shares apply from then on.
     """
 
-    def __init__(self, data_loaders, weights=None, names=None, world_size=1):
+    def __init__(self, data_loaders, weights=None, names=None, world_size=1, microbatches_per_step=1, validate_resume_layout=False):
         _logger.info(f"Creating WeightedMixIterator with {len(data_loaders)} data loaders.")
         self.data_loaders = data_loaders
         self.lens = [len(dl) for dl in data_loaders]
@@ -648,6 +648,16 @@ class WeightedMixIterator(object):
             raise ValueError(f"got {len(self.weights)} weights for {len(data_loaders)} data loaders")
         self.names = list(names) if names is not None else [str(i) for i in range(len(data_loaders))]
         self.events_per_batch = [dl.batch_size * world_size for dl in data_loaders]  # summed over ranks
+        self.microbatches_per_step = microbatches_per_step
+        self.resume_layout = (
+            {
+                "world_size": world_size,
+                "batch_sizes": [dl.batch_size for dl in data_loaders],
+                "microbatches_per_step": microbatches_per_step,
+            }
+            if validate_resume_layout
+            else None
+        )
         self.active = [i for i, n in enumerate(self.lens) if n > 0]
         for i, n in enumerate(self.lens):
             if n == 0:
@@ -691,16 +701,24 @@ class WeightedMixIterator(object):
             return next(self.iterators[i])
 
     def __next__(self):
+        return self.next_update(1)[0]
+
+    def next_update(self, num_microbatches):
+        """Pick a group once per update and consume all its microbatches."""
+        if num_microbatches < 1:
+            raise ValueError("An update must contain at least one microbatch")
         if not self.active:
             raise RuntimeError(f"WeightedMixIterator {self.name}: every data loader is empty")
         pick = next_group([self.scheduled[i] for i in self.active], [self.weights[i] for i in self.active])
         i = self.active[pick]
-        batch = self._next_from(i)
+        batches = []
+        for _ in range(num_microbatches):
+            batches.append(self._next_from(i))
+            self.batches_in_epoch[i] += 1
         self.scheduled[i] += 1
-        self.batches_in_epoch[i] += 1
         self.last_loader_index = i
         _logger.debug(f"WeightedMixIterator {self.name}: group {self.names[i]} batch {self.batches_in_epoch[i]} of epoch {self.epochs[i]}")
-        return batch
+        return batches
 
     def __len__(self):
         # batches in one pass over every group; the iterator itself never ends
@@ -712,10 +730,10 @@ class WeightedMixIterator(object):
         lines = []
         for i in range(len(self.data_loaders)):
             share = self.weights[i] / total if i in self.active else 0.0
-            passes = num_steps * share / self.lens[i] if self.lens[i] else 0.0
+            passes = num_steps * share * self.microbatches_per_step / self.lens[i] if self.lens[i] else 0.0
             lines.append(
                 f"{self.names[i]}: weight={self.weights[i]:g} step_share={share:.3f} batches_per_epoch={self.lens[i]} "
-                f"events_per_step={self.events_per_batch[i]} expected_passes_in_{num_steps}_steps={passes:.2f}"
+                f"events_per_step={self.events_per_batch[i] * self.microbatches_per_step} expected_passes_in_{num_steps}_steps={passes:.2f}"
             )
         return lines
 
@@ -731,14 +749,19 @@ class WeightedMixIterator(object):
         return out
 
     def state_dict(self):
-        return {
+        state = {
             "batches_in_epoch": list(self.batches_in_epoch),
             "epochs": list(self.epochs),
             "scheduled": list(self.scheduled),
             "weights": list(self.weights),
         }
+        if self.resume_layout is not None:
+            state["accumulation_layout"] = self.resume_layout.copy()
+        return state
 
     def load_state_dict(self, state_dict):
+        if self.resume_layout != state_dict.get("accumulation_layout"):
+            raise ValueError("Cannot restore the training sampler with a changed accumulation layout; use a fresh sampler")
         if "loader_state_dict" in state_dict:
             # checkpoint from the earlier EndlessIterator(InterleavedIterator): one shared epoch
             in_epoch = list(state_dict["loader_state_dict"]["batches_yielded_per_loader"])
@@ -777,11 +800,18 @@ def set_worker_sharing_strategy(worker_id: int) -> None:
         pass
 
 
-def _train_mix_iterator(physical_groups, data_loaders, world_size):
+def _train_mix_iterator(physical_groups, data_loaders, world_size, config):
     """WeightedMixIterator over the train groups, with their configured weights (all or none, see MLPFConfig)."""
     names = list(physical_groups)
     weights = [physical_groups[name].weight for name in names]
-    return WeightedMixIterator(data_loaders, weights=None if weights[0] is None else weights, names=names, world_size=world_size)
+    return WeightedMixIterator(
+        data_loaders,
+        weights=None if weights[0] is None else weights,
+        names=names,
+        world_size=world_size,
+        microbatches_per_step=config.gradient_accumulation_steps,
+        validate_resume_layout=config.normalize_effective_batch or config.gradient_accumulation_steps > 1,
+    )
 
 
 def get_interleaved_dataloaders(world_size, rank, config: MLPFConfig, use_cuda, use_ray, shuffle_train=True):
@@ -898,7 +928,7 @@ def get_interleaved_dataloaders(world_size, rank, config: MLPFConfig, use_cuda, 
             samplers[split].append(sampler)
 
         if split == "train":
-            loaders[split] = _train_mix_iterator(dataset_config[config.dataset.value], loaders[split], world_size)
+            loaders[split] = _train_mix_iterator(dataset_config[config.dataset.value], loaders[split], world_size, config)
             if (rank == 0) or (rank == "cpu"):
                 for line in loaders[split].describe(config.num_steps):
                     _logger.info(f"train mix: {line}")

@@ -79,7 +79,7 @@ class CalibratedTaskLossWeights(nn.Module):
             f"losses={task_means}, weights={task_weights}"
         )
 
-    def forward(self, losses):
+    def forward(self, losses, *, record_calibration=True):
         # Clone so the last calibration batch is still optimized with unit
         # weights; calibrated weights take effect on the following step.
         applied_weights = self.weights.clone()
@@ -94,7 +94,7 @@ class CalibratedTaskLossWeights(nn.Module):
             diagnostics["weighted_loss"][task] = weighted_loss
             weighted_losses.append(weighted_loss)
 
-        if self.training:
+        if self.training and record_calibration:
             self._record_calibration_losses(losses)
         return sum(weighted_losses), diagnostics
 
@@ -211,16 +211,27 @@ def event_loss(y, ypred, batch, regression_weights, *, binary_focal_gamma=None):
     )
 
 
-def mlpf_loss(y, ypred, batch, regression_weights, task_loss_weighter=None, *, binary_focal_gamma=None):
+def scale_loss_terms(losses, scales):
+    if scales is not None:
+        return {name: value * scales[name] for name, value in losses.items()}
+    return losses
+
+
+def mlpf_loss(y, ypred, batch, regression_weights, task_loss_weighter=None, *, binary_focal_gamma=None, loss_scales=None):
     """Compute the standard MLPF objective for a batch of events."""
     if task_loss_weighter is None:
         loss = event_loss(y, ypred, batch, regression_weights, binary_focal_gamma=binary_focal_gamma)
+        loss = scale_loss_terms(loss, loss_scales)
         loss_opt = sum(loss.values())
         task_loss_diagnostics = None
     else:
         unweighted_regression_weights = {feature: 1.0 for feature in REGRESSION_FEATURES}
         loss = event_loss(y, ypred, batch, unweighted_regression_weights, binary_focal_gamma=binary_focal_gamma)
-        loss_opt, task_loss_diagnostics = task_loss_weighter(loss)
+        loss = scale_loss_terms(loss, loss_scales)
+        if loss_scales is None:
+            loss_opt, task_loss_diagnostics = task_loss_weighter(loss)
+        else:
+            loss_opt, task_loss_diagnostics = task_loss_weighter(loss, record_calibration=False)
 
     loss["Total"] = loss_opt
     if torch.isnan(loss_opt):

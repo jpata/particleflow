@@ -577,38 +577,123 @@ def test_shipped_scenarios_resolve(scenario_path):
     """Recipes may change, but must still produce valid jobs and satisfy their declared invariants."""
     scenario = load_training_scenario(scenario_path)
     platform = PlatformProfile(name="test", gpus=1, data_dir="/tmp/data", experiments_dir="/tmp/experiments")
+    if any(variant.layouts for variant in scenario.variants.values()):
+        platform = load_platform_profile(PLATFORMS / "flatiron_h100.yaml")
     jobs = resolve_scenario_jobs(scenario, platform, spec_file=ROOT / scenario.spec_file)
     assert [(job.seed, job.variant_name) for job in jobs] == [(seed, variant) for seed in scenario.seeds for variant in scenario.variants]
 
 
-def test_key4hep_full_inputs_layout_and_evaluation_cadence():
-    scenario = load_training_scenario(ROOT / "configs/training/scenarios/key4hep_full_inputs_100k.yaml")
-    platform = load_platform_profile(PLATFORMS / "lumi_mi250x.yaml")
+@pytest.mark.parametrize(
+    "scenario_name,layout",
+    [
+        (
+            "key4hep_full_inputs_100k",
+            {
+                "cld_hits": (4, 8, 1, 32),
+                "cld_track_calohit": (4, 8, 1, 32),
+                "cld_track_cluster": (1, 32, 1, 32),
+                "clic_hits": (4, 8, 1, 32),
+                "clic_track_calohit": (4, 8, 1, 32),
+                "clic_track_cluster": (1, 32, 1, 32),
+                "idea_hits": (4, 2, 1, 8),
+                "idea_track_calohit": (4, 3, 1, 12),
+                "idea_track_cluster": (4, 8, 1, 32),
+                "ild_hits": (4, 4, 1, 16),
+                "ild_track_calohit": (4, 8, 1, 32),
+                "ild_track_cluster": (1, 32, 1, 32),
+            },
+        ),
+        (
+            "colliderml_full_inputs_100k",
+            {
+                "colliderml_hits": (4, 1, 1, 4),
+                "colliderml_track_calohit": (4, 2, 1, 8),
+                "colliderml_track_cluster": (1, 32, 1, 32),
+            },
+        ),
+    ],
+)
+@pytest.mark.parametrize("platform_name,default_workers", [("flatiron_h100", 6), ("lumi_mi250x", 2)])
+def test_full_inputs_layout_and_evaluation_cadence(scenario_name, layout, platform_name, default_workers):
+    scenario = load_training_scenario(ROOT / f"configs/training/scenarios/{scenario_name}.yaml")
+    platform = load_platform_profile(PLATFORMS / f"{platform_name}.yaml")
     jobs = resolve_scenario_jobs(scenario, platform, spec_file=ROOT / "particleflow_spec.yaml")
+    if scenario_name == "key4hep_full_inputs_100k" and platform_name == "lumi_mi250x":
+        layout = {
+            **layout,
+            **{variant: (8, 4, 1, 32) for variant in ("cld_hits", "cld_track_calohit", "clic_hits", "clic_track_calohit")},
+            "ild_hits": (8, 2, 1, 16),
+        }
 
-    assert {job.variant_name: (job.resolved_config.gpus, job.per_gpu_batch_size) for job in jobs} == {
-        "cld_hits": (4, 8),
-        "cld_track_calohit": (4, 8),
-        "cld_track_cluster": (1, 32),
-        "clic_hits": (4, 8),
-        "clic_track_calohit": (4, 8),
-        "clic_track_cluster": (1, 32),
-        "idea_hits": (4, 2),
-        "idea_track_calohit": (8, 4),
-        "idea_track_cluster": (2, 16),
-        "ild_hits": (8, 2),
-        "ild_track_calohit": (4, 8),
-        "ild_track_cluster": (1, 32),
-    }
+    assert {
+        job.variant_name: (job.resolved_config.gpus, job.per_gpu_batch_size, job.gradient_accumulation_steps, job.global_batch_size)
+        for job in jobs
+    } == layout
     for job in jobs:
         config = job.resolved_config
+        assert config.normalize_effective_batch
+        assert config.gradient_accumulation_steps == job.gradient_accumulation_steps == 1
+        assert config.device_microbatch_policy is None
+        assert config.gpu_requirement.backend == platform.gpu_hardware.backend
+        assert config.gpu_requirement.min_vram_gib == job.layout.min_vram_gib_per_gpu
+        assert job.global_batch_size == config.gpus * job.per_gpu_batch_size
         assert config.val_freq == config.checkpoint_freq == 1000
         assert config.test_freq == 5000
         assert config.lr == 0.001
-        assert config.num_workers == (4 if job.variant_name == "ild_track_cluster" else 2)
+        assert config.num_workers == (4 if job.variant_name in {"ild_track_cluster", "colliderml_track_cluster"} else default_workers)
+        assert (config.model.heptv2.num_heads, config.model.heptv2.embedding_dim) == (16, 32 * 16)
 
     with pytest.raises(ValueError, match="test_freq must be a multiple"):
         resolve_scenario_jobs(scenario, platform, spec_file=ROOT / "particleflow_spec.yaml", extra_overrides={"test_freq": 4500})
+
+
+@pytest.fixture
+def explicit_layout_scenario():
+    return {
+        "name": "explicit_layout",
+        "production_name": "cld",
+        "seeds": [1],
+        "training": {},
+        "variants": {
+            "cld": {
+                "model_name": "pyg-cld-v1",
+                "layouts": {
+                    "flatiron_h100": {"gpus": 4, "batch_size_per_gpu": 8, "min_vram_gib_per_gpu": 75},
+                    "lumi_mi250x": {"gpus": 8, "batch_size_per_gpu": 4, "min_vram_gib_per_gpu": 60},
+                    "single_test": {"gpus": 1, "batch_size_per_gpu": 8, "accumulation_steps": 4},
+                },
+            }
+        },
+    }
+
+
+def test_layouts_reject_effective_batch_changes(explicit_layout_scenario):
+    explicit_layout_scenario["variants"]["cld"]["layouts"]["lumi_mi250x"]["batch_size_per_gpu"] = 3
+    with pytest.raises(ValueError, match="same effective batch"):
+        TrainingScenario.model_validate(explicit_layout_scenario)
+
+
+def test_layouts_reject_unavailable_hardware_and_overrides(explicit_layout_scenario):
+    scenario = TrainingScenario.model_validate(explicit_layout_scenario)
+    h100 = load_platform_profile(PLATFORMS / "flatiron_h100.yaml")
+    tiny = h100.model_copy(update={"gpus": 1})
+    insufficient_vram = h100.model_copy(update={"gpu_hardware": h100.gpu_hardware.model_copy(update={"min_vram_gib": 64})})
+    with pytest.raises(ValueError, match="requests 4 GPUs.*advertises 1"):
+        resolve_scenario_jobs(scenario, tiny)
+    with pytest.raises(ValueError, match="requires 75 GiB.*64"):
+        resolve_scenario_jobs(scenario, insufficient_vram)
+    with pytest.raises(ValueError, match="no layout for platform"):
+        resolve_scenario_jobs(scenario, h100.model_copy(update={"name": "unqualified"}))
+    with pytest.raises(ValueError, match="cannot be combined"):
+        resolve_scenario_jobs(scenario, h100, microbatch_size_per_gpu=4)
+
+
+def test_layouts_allow_explicit_accumulation(explicit_layout_scenario):
+    scenario = TrainingScenario.model_validate(explicit_layout_scenario)
+    platform = PlatformProfile(name="single_test", gpus=1, data_dir="/tmp/data", experiments_dir="/tmp")
+    [job] = resolve_scenario_jobs(scenario, platform)
+    assert (job.per_gpu_batch_size, job.gradient_accumulation_steps, job.global_batch_size) == (8, 4, 32)
+    assert job.resolved_config.device_microbatch_policy is None
 
 
 def test_finetuning_scenario_requires_source_checkpoint_before_starting(tmp_path):

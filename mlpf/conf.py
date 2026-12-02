@@ -8,6 +8,7 @@ import os
 from enum import Enum
 from pathlib import Path
 import yaml
+from mlpf.batching import DeviceMicrobatchPolicy, GPURequirement
 from mlpf.utils import (
     resolve_path,
     load_spec,
@@ -1656,6 +1657,11 @@ class MLPFConfig(BaseModel):
     prefetch_factor: int = 2
     max_open_readers: Optional[int] = 64  # cap on open array_record shard readers per worker; excess are closed to bound FD usage
     gpu_batch_multiplier: int = 1
+    gradient_accumulation_steps: int = Field(default=1, gt=0)
+    # Also use effective-batch normalization when an opted-in job fits in one pass.
+    normalize_effective_batch: bool = False
+    device_microbatch_policy: DeviceMicrobatchPolicy | None = None
+    gpu_requirement: GPURequirement | None = None
     dtype: str = "float32"
     lr: float = 0.0001
     weight_decay: float = 0.01
@@ -1716,6 +1722,10 @@ class MLPFConfig(BaseModel):
 
     @model_validator(mode="after")
     def populate_defaults(self) -> "MLPFConfig":
+        if self.device_microbatch_policy is not None and not self.normalize_effective_batch:
+            raise ValueError("A device microbatch policy requires effective-batch loss normalization")
+        if self.lr_find and (self.normalize_effective_batch or self.gradient_accumulation_steps > 1):
+            raise ValueError("Learning-rate finding does not support effective-batch accumulation")
         if self.test_freq is not None and (self.val_freq <= 0 or self.test_freq % self.val_freq):
             raise ValueError("test_freq must be a multiple of a positive val_freq")
         self.conv_type = ModelType(self.model.type)

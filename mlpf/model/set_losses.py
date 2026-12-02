@@ -9,7 +9,7 @@ from torch.utils.checkpoint import checkpoint
 from mlpf.conf import Y_FEATURES
 from mlpf.data.full_targets import LABEL_FEATURES
 from mlpf.logger import _logger
-from mlpf.model.losses import LOSS_TASKS, REGRESSION_FEATURES
+from mlpf.model.losses import LOSS_TASKS, REGRESSION_FEATURES, scale_loss_terms
 
 
 @dataclass(frozen=True)
@@ -136,10 +136,13 @@ def set_event_loss(
         for key in matched_targets:
             matched_targets[key].append(targets[key][event_idx, valid_targets][target_indices])
 
-    presence_class_weights = predictions["cls_binary"].new_tensor([no_object_weight, 1.0])
+    # Form non-unit class weights in FP32 rather than rounding them to the
+    # prediction dtype before cross-entropy/autocast.
+    presence_logits = predictions["cls_binary"].float()
+    presence_class_weights = presence_logits.new_tensor([no_object_weight, 1.0])
     losses = {
         "Classification_binary": F.cross_entropy(
-            predictions["cls_binary"].reshape(-1, 2),
+            presence_logits.reshape(-1, 2),
             presence_targets.reshape(-1),
             weight=presence_class_weights,
         )
@@ -208,6 +211,7 @@ def set_mlpf_loss(
     tracker_group_magnetic_field=2.0,
     event_consistency_loss_weight=0.0,
     hit_grouping_checkpointing=True,
+    loss_scales=None,
 ):
     """Compute the set-prediction objective with the standard task names."""
 
@@ -226,14 +230,17 @@ def set_mlpf_loss(
         momentum_loss=momentum_loss,
         momentum_huber_delta=momentum_huber_delta,
     )
+    losses = scale_loss_terms(losses, loss_scales)
     task_losses = {task: losses[task] for task in LOSS_TASKS}
     if task_loss_weighter is None:
         loss_opt = sum(task_losses.values())
         diagnostics = None
-    else:
+    elif loss_scales is None:
         # Keep the same task names so the existing one-time calibration can be
         # evaluated for set mode rather than introducing a second mechanism.
         loss_opt, diagnostics = task_loss_weighter(task_losses)
+    else:
+        loss_opt, diagnostics = task_loss_weighter(task_losses, record_calibration=False)
 
     if "Cardinality" in losses:
         loss_opt = loss_opt + losses["Cardinality"]
@@ -252,6 +259,8 @@ def set_mlpf_loss(
             activation_checkpointing=hit_grouping_checkpointing,
         )
         losses["HitGrouping"] = hit_grouping_loss_weight * grouping_loss
+        if loss_scales is not None:
+            losses["HitGrouping"] = losses["HitGrouping"] * loss_scales["HitGrouping"]
         loss_opt = loss_opt + losses["HitGrouping"]
 
     if tracker_overlap_loss_weight > 0:
@@ -285,6 +294,8 @@ def set_mlpf_loss(
 
     if event_consistency_loss_weight > 0:
         losses["EventConsistency"] = event_consistency_loss_weight * event_consistency_loss(targets, predictions, batch.target_mask)
+        if loss_scales is not None:
+            losses["EventConsistency"] = losses["EventConsistency"] * loss_scales["EventConsistency"]
         loss_opt = loss_opt + losses["EventConsistency"]
 
     if auxiliary_predictions and auxiliary_loss_weight > 0:
@@ -302,7 +313,7 @@ def set_mlpf_loss(
                 momentum_huber_delta=momentum_huber_delta,
                 matches=matches,
             )
-            auxiliary_losses.append(sum(layer_losses.values()))
+            auxiliary_losses.append(sum(scale_loss_terms(layer_losses, loss_scales).values()))
         losses["Auxiliary"] = auxiliary_loss_weight * torch.stack(auxiliary_losses).mean()
         loss_opt = loss_opt + losses["Auxiliary"]
 

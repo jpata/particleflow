@@ -84,6 +84,62 @@ def make_target_tensor(batch_size=1, num_targets=2):
     return target
 
 
+@pytest.mark.parametrize("backbone", ["heptv2", "attention"])
+def test_real_set_loss_and_gradients_across_microbatch_sizes(backbone):
+    import copy
+
+    from mlpf.model.PFDataset import Collater
+    from mlpf.model.training import train_accumulated_step
+
+    torch.manual_seed(12345)
+    config = make_config() if backbone == "heptv2" else make_attention_config()
+    if backbone == "heptv2":
+        config.model.heptv2.dropout_ff = 0.0
+        config.model.heptv2.pack_padding = True
+    config.model.backbone.num_convs = 1
+    decoder = config.model.set_decoder
+    decoder.num_layers = 2
+    decoder.query_init = "input-conditioned"
+    decoder.hit_grouping = True
+    decoder.hit_grouping_checkpointing = False
+    decoder.hit_grouping_loss_weight = 0.1
+    decoder.cardinality_loss_weight = 0.05
+    decoder.auxiliary_loss_weight = 0.25
+    template = MLPF(config)
+
+    generator = torch.Generator().manual_seed(321)
+    events = []
+    for length, targets in [(13, 1), (29, 3), (19, 2), (41, 4)]:
+        width = ((length + 7) // 8) * 8
+        features = torch.zeros(width, config.input_dim)
+        features[:length] = torch.randn(length, config.input_dim, generator=generator)
+        features[:length, 0] = 1 + torch.arange(length) % 2
+        features[:length, 1] = features[:length, 1].abs() + 0.1
+        features[:length, 5] = features[:length, 5].abs() + 0.1
+        target_set = make_target_tensor(num_targets=targets)[0]
+        hit_targets = torch.zeros(width, target_set.shape[-1])
+        hit_targets[:length - 1] = target_set[torch.arange(length - 1) % targets]
+        events.append({"X": features, "ytarget": hit_targets, "ytarget_set": target_set})
+    collate = Collater(["X", "ytarget", "ytarget_set"], [])
+
+    def update(microbatch_size):
+        model = copy.deepcopy(template)
+        optimizer = torch.optim.SGD(model.parameters(), lr=0.01)
+        batches = [collate(events[i : i + microbatch_size]) for i in range(0, len(events), microbatch_size)]
+        losses, _, _ = train_accumulated_step(
+            "cpu", 1, model, optimizer, batches, None, "cpu", torch.float32, torch.amp.GradScaler(enabled=False)
+        )
+        return losses, {name: param.grad for name, param in model.named_parameters() if param.grad is not None}
+
+    expected_loss, expected_grads = update(1)
+    for size in (2, 4):
+        actual_loss, actual_grads = update(size)
+        assert actual_loss == pytest.approx(expected_loss, rel=3e-5, abs=3e-6)
+        assert actual_grads.keys() == expected_grads.keys()
+        for name, expected in expected_grads.items():
+            torch.testing.assert_close(actual_grads[name], expected, rtol=5e-4, atol=5e-5, msg=name)
+
+
 @pytest.mark.parametrize("decoder", [None, {"num_slots": 7, "no_object_weight": 0.3, "matcher": {"dr_scale": 0.25}}])
 def test_set_config_populates_decoder_and_honors_explicit_settings(decoder):
     model = {"type": "heptv2", "output_mode": "set", "heptv2": {}}

@@ -27,11 +27,11 @@ Common options: `--variant NAME` (repeatable; array indices stay those of the fu
 
 ## How the runner resolves a scenario
 
-- **Batch size.** The scenario declares a global batch per step; a variant can override it with `global_batch_size`, and `--global-batch-size` overrides both (one value, or `GROUP=N,...` per train group). The runner derives `gpu_batch_multiplier` from the GPU count and the dataset batch size and rejects non-integral combinations.
+- **Batch size.** A variant can request `layouts` keyed by platform name, each with `gpus` and `batch_size_per_gpu`. The product is the effective batch, unless the layout explicitly sets `accumulation_steps`. All layouts for the variant must give the same effective batch. Scenarios without layouts keep their existing `global_batch_size` behavior.
 - **Controlled comparisons.** Every variant is resolved through `MLPFConfig`; variants may differ only in the fields listed under `allowed_variant_differences`.
 - **Jobs.** Jobs are ordered by seed, then variant; `--task-index $SLURM_ARRAY_TASK_ID` selects one. Variants with different GPU counts are submitted as separate arrays.
 - **Outputs.** Runs go to `<experiments_dir>/<scenario>/<variant>_seed<seed>_<timestamp>/` with a `scenario-manifest.json` holding the scenario, platform, seed, final configuration, command, and git revision. `--continue` and the LUMI per-component scripts resume from it.
-- **Resources.** Flatiron profiles request `slurm.cpus_per_gpu: 24`, scaled by each job's GPU count. Profiles with `slurm.partial_node` (LUMI) send jobs using fewer GPUs than a node to a shared partition (`small-g`, 7 cores and 60 GB per GCD).
+- **Resources.** Flatiron H100 profiles request eight CPU cores and 64 GiB of host memory per GPU. `h100` defaults to four GPUs so jobs can run on either PCIe or SXM nodes. An eight-GPU request can run only on PCIe nodes. Profiles with `slurm.partial_node` (LUMI) send jobs using fewer GPUs than a node to a shared partition (`small-g`, 7 cores and 60 GB per GCD).
 - **Data roots.** `data_dir` in a profile is a path or a map from production name to path; `--data-dir` overrides it. Variants can append a `data_subdir` (used for the CLD granularity scans).
 - **LUMI environment.** Submitter and worker run inside the LAIF container (`IMG`) with the overlay `LUMI_VENV` created by `bash scripts/lumi/setup_env.sh`; even `--list` and `--dry-run` need it. For a configuration-only preview, use `run_scenario.py --dry-run`.
 - **Benchmark telemetry.** Off unless `benchmark.enabled=true` (`--set` or a profile runtime override); written to each experiment's `benchmark/` directory. `python -m mlpf.benchmark_report experiments/<scenario>` exports JSON/CSV. See [benchmark portability](../../docs/training/benchmark-portability.md#recorder-artifacts-and-metric-scope).
@@ -97,7 +97,7 @@ uv run python3 scripts/training/run_scenario.py \
 | `pf_fm_joint` | CLD, CLIC and ColliderML PU0 with `pyg-cldcliccolliderml-v1` | Fresh weights |
 | `pf_fm_finetuning` | IDEA 0.3.0 and CLD granularity variants | A joint attention checkpoint |
 
-All use six shared attention layers of width 256, native Flash attention, input normalization, LAMB with peak LR 0.0005, OneCycle with 30% warm-up, up to 500,000 updates at global batch 16, and benchmark telemetry. Joint training, fine-tuning, and CLD scan experts enable the feature bag; nominal experts use native inputs. The Flatiron profiles `h100_single`, `a100`, and `h100` use 1, 4, and 8 GPUs at the same global batch.
+All use six shared attention layers of width 256, native Flash attention, input normalization, LAMB with peak LR 0.0005, OneCycle with 30% warm-up, up to 500,000 updates at global batch 16, and benchmark telemetry. Joint training, fine-tuning, and CLD scan experts enable the feature bag; nominal experts use native inputs. On Flatiron, `h100_single` uses one GPU and `a100` and `h100` default to four GPUs at the same global batch.
 
 | Scenario | Validation interval | Early stopping |
 |---|---:|---|
@@ -134,18 +134,11 @@ Short check of the general `*_full` 1.0.0 datasets from the key4hep v1.4.0 campa
 scripts/tallinn/train_scenario.sh key4hep_full_inputs_10k configs/training/platforms/tallinn_rtx_key4hep_v140_full.yaml --dry-run
 ```
 
-### `key4hep_full_inputs_100k`
+### `key4hep_full_inputs_100k` and `colliderml_full_inputs_100k`
 
-The same datasets and recipes for 100,000 OneCycle steps on LUMI use three input selections per detector. The table gives the GCD count and batch per GCD.
+These scenarios run 100,000 OneCycle optimizer updates with three input selections per detector. Each variant lists its Flatiron H100 and LUMI MI250X layouts directly in the scenario YAML. All use one pass per optimizer update, so the effective batch is simply GPUs × events per GPU. The two platforms keep the same effective batch for each variant. For example, CLD raw hits uses 4 × 8 on H100 and 8 × 4 on MI250X. The largest single-pass layouts still need GPU validation. [Measurement guide](../../docs/training/scenarios.md#measure-a-microbatch-on-a-new-gpu)
 
-| Detector | Raw hits | Tracks + calorimeter hits | Tracks + clusters |
-| --- | ---: | ---: | ---: |
-| CLD | 4 × 8 | 4 × 8 | 1 × 32 |
-| CLIC | 4 × 8 | 4 × 8 | 1 × 32 |
-| IDEA | 4 × 2 | 8 × 4 | 2 × 16 |
-| ILD | 8 × 2 | 4 × 8 | 1 × 32 |
-
-Validation and checkpointing run every 1,000 steps. Test inference and jet plots run every 5,000 steps and at the final scheduled step. ILD tracks + clusters uses four data-loader workers. Results from the initial runs are in the [general dataset guide](../../docs/datasets/full.md#input-comparison).
+Validation and checkpointing run every 1,000 steps. Test inference and jet plots run every 5,000 steps and at the final scheduled step. ILD and ColliderML tracks + clusters use four data-loader workers. Results from the initial Key4HEP runs are in the [general dataset guide](../../docs/datasets/full.md#input-comparison).
 
 ```bash
 scripts/lumi/train_scenario.sh key4hep_full_inputs_100k mi250x --dry-run
