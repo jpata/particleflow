@@ -1352,6 +1352,7 @@ class ModelArchitectureConfig(BaseModel):
     input_normalization: bool = False
     feature_bag: bool = False
     zero_hit_type: bool = False  # Mask the packed EDM4hep type column on hit rows only.
+    hit_type_encoding: Literal["raw", "categorical"] = "raw"
     quantization: Literal["none", "int8"] = "none"
 
     # Nested configs

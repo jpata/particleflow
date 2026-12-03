@@ -417,21 +417,23 @@ def test_zero_hit_type_applies_only_to_hit_rows(elements):
 
 
 @pytest.mark.parametrize(
-    "recipe,production,expected",
+    "recipe,production,encoding",
     [
-        ("pyg-cld-hits-heptv2-set-v1", "cld", True),
-        ("pyg-cld-hits-heptv2-sector-set-v1", "cld", True),
-        ("pyg-clic-hits-heptv2-set-v1", "clic", False),
-        ("pyg-idea-hits-heptv2-set-v1", "idea", False),
-        ("pyg-ild-hits-heptv2-set-v1", "ild", False),
-        ("pyg-maia-hits-heptv2-set-v1", "maia", False),
-        ("pyg-colliderml-hits-heptv2-set-v1", "colliderml", False),
-        ("pyg-cld-v1", "cld", False),
+        ("pyg-cld-hits-heptv2-set-v1", "cld", "categorical"),
+        ("pyg-cld-hits-heptv2-sector-set-v1", "cld", "categorical"),
+        ("pyg-clic-hits-heptv2-set-v1", "clic", "categorical"),
+        ("pyg-idea-hits-heptv2-set-v1", "idea", "categorical"),
+        ("pyg-ild-hits-heptv2-set-v1", "ild", "categorical"),
+        ("pyg-maia-hits-heptv2-set-v1", "maia", "categorical"),
+        ("pyg-colliderml-hits-heptv2-set-v1", "colliderml", "categorical"),
+        ("pyg-cld-v1", "cld", "raw"),
     ],
 )
-def test_zero_hit_type_default_is_cld_hit_recipe_only(recipe, production, expected):
+def test_hit_type_defaults_for_detector_recipes(recipe, production, encoding):
     path = Path(__file__).resolve().parents[1] / "particleflow_spec.yaml"
-    assert MLPFConfig.from_spec(path, recipe, production).model.zero_hit_type is expected
+    config = MLPFConfig.from_spec(path, recipe, production)
+    assert config.model.hit_type_encoding == encoding
+    assert config.model.zero_hit_type is False
 
 
 def test_decay_rule_uses_species_and_vertex_groups():

@@ -9,6 +9,7 @@ from torch.utils.checkpoint import checkpoint
 
 from mlpf.logger import _logger
 from mlpf.model.gnnlsh import CombinedGraphLayer
+from mlpf.model.hit_type_encoding import HIT_TYPE_COLUMN, HIT_TYPE_DATASETS, HitTypeEncoding
 from mlpf.model.onnx_attention import export_attention
 from mlpf.model.quantization import enable_int8_projections, int8_linear
 
@@ -42,10 +43,7 @@ from mlpf.conf import (
     RegressionMode,
     KernelType,
     Dataset,
-    EDM4HEP,
 )
-
-_HIT_TYPE_COLUMN = EDM4HEP.HitFeatures.get_names().index("type")
 
 
 @torch.compiler.disable
@@ -1279,6 +1277,12 @@ class MLPF(nn.Module):
         self.hit_element_codes = {
             legacy_code: full_elements.index(kind) + 1 for legacy_code, kind in ((1, "hit_tracker"), (2, "hit_calo")) if kind in full_elements
         }
+        self.hit_type_encoder = (
+            HitTypeEncoding(config.dataset) if self.config.hit_type_encoding == "categorical" and self.hit_element_codes else None
+        )
+        self.mask_hit_type = bool(self.hit_element_codes) and config.dataset in HIT_TYPE_DATASETS and (
+            self.config.zero_hit_type or self.hit_type_encoder is not None
+        )
         self.raw_input_dim = config.input_dim
         hit_feature_config = config.model.hit_feature_engineering
         self.feature_engineering = (
@@ -1293,6 +1297,8 @@ class MLPF(nn.Module):
             else nn.Identity()
         )
         self.input_dim = self.raw_input_dim + (self.feature_engineering.num_output_features if self.uses_hit_feature_engineering else 0)
+        if self.hit_type_encoder is not None:
+            self.input_dim += self.hit_type_encoder.num_output_features
         self.input_normalization = InputNormalization(self.raw_input_dim, config.dataset_versions()) if config.model.input_normalization else None
         self.feature_bag = FeatureBag(self.raw_input_dim) if config.model.feature_bag else None
         if self.feature_bag is not None:
@@ -1815,7 +1821,7 @@ class MLPF(nn.Module):
         inputs = X_features if self.feature_bag is None else self.feature_bag(X_features, source_id)
         device_type = inputs.device.type
         if (
-            self.is_hit_dataset
+            (self.is_hit_dataset or self.hit_type_encoder is not None)
             and torch.is_autocast_enabled(device_type)
             and torch.get_autocast_dtype(device_type) == torch.float16
             and encoder[0].weight.dtype == torch.float32
@@ -1845,19 +1851,22 @@ class MLPF(nn.Module):
         return isinstance(self.feature_engineering, HitFeatureEngineering)
 
     def _engineer_input_features(self, X_features, mask):
-        if self.config.zero_hit_type and self.is_hit_dataset and self.hit_element_codes:
-            elemtype = X_features[..., :1]
-            is_hit = torch.zeros_like(elemtype, dtype=torch.bool)
-            for code in self.hit_element_codes.values():
-                is_hit = is_hit | (elemtype == code)
-            start = _HIT_TYPE_COLUMN
-            hit_type = X_features[..., start : start + 1].masked_fill(is_hit, 0)
+        categories = None
+        if self.mask_hit_type:
+            elemtype = X_features[..., 0]
+            tracker_rows = elemtype == self.hit_element_codes.get(1, -1)  # Legacy tracker code.
+            calo_rows = elemtype == self.hit_element_codes.get(2, -1)
+            if self.hit_type_encoder is not None:
+                valid = mask.bool() if mask is not None else torch.ones_like(tracker_rows)
+                categories = self.hit_type_encoder(X_features, tracker_rows & valid, calo_rows & valid)
+            start = HIT_TYPE_COLUMN
+            hit_type = X_features[..., start : start + 1].masked_fill((tracker_rows | calo_rows).unsqueeze(-1), 0)
             X_features = torch.cat((X_features[..., :start], hit_type, X_features[..., start + 1 :]), dim=-1)
         if self.is_hit_dataset and not self.hit_only_elements:
-            return self._engineer_mixed_input_features(X_features, mask)
-        if self.uses_hit_feature_engineering:
-            return self.feature_engineering(X_features, mask)
-        return X_features
+            X_features = self._engineer_mixed_input_features(X_features, mask)
+        elif self.uses_hit_feature_engineering:
+            X_features = self.feature_engineering(X_features, mask)
+        return torch.cat((X_features, categories), dim=-1) if categories is not None else X_features
 
     def _engineer_mixed_input_features(self, X_features, mask):
         """Selections mixing hits with tracks/clusters: engineer hit features on hit rows only."""
