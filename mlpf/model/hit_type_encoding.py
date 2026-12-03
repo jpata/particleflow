@@ -3,10 +3,9 @@
 import torch
 from torch import nn
 
-from mlpf.conf import Dataset, EDM4HEP
+from mlpf.conf import Dataset, EDM4HEP, HIT_TYPE_DATASETS
 
 
-HIT_TYPE_DATASETS = frozenset({Dataset.CLD_HITS, Dataset.CLIC_HITS, Dataset.ILD_HITS, Dataset.MAIA_HITS, Dataset.IDEA_HITS, Dataset.COLLIDERML_HITS})
 _HIT_COLUMNS = EDM4HEP.HitFeatures.get_names()
 HIT_TYPE_COLUMN = _HIT_COLUMNS.index("type")
 _SUBDETECTOR_COLUMN = _HIT_COLUMNS.index("subdetector")

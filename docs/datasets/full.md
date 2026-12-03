@@ -190,7 +190,7 @@ features. Batches expose the labels as `batch.ylabel`.
 
 ### Categorical hit types
 
-The hit recipes set `model.hit_type_encoding: categorical`. The model decodes and zeros the original `type` column on hit rows, then appends 27 bounded features to the encoder input. Track and cluster rows in mixed selections get zeros in the new columns and keep every original feature. The raw TFDS format, decoder inputs other than the masked column, and original `subdetector`, `system`, `side`, and `layer` features stay unchanged.
+New model recipes default to `model.hit_type_encoding: categorical` whenever they select tracker or calorimeter hits, regardless of the backbone. The model decodes and zeros the original `type` column on hit rows, then appends 27 bounded features to the encoder input. Track and cluster rows in mixed selections get zeros in the new columns and keep every original feature. Track-and-cluster-only selections do not add any columns. The raw TFDS format, decoder inputs other than the masked column, and original `subdetector`, `system`, `side`, and `layer` features stay unchanged.
 
 | Detector | What gets encoded |
 |---|---|
@@ -200,7 +200,7 @@ The hit recipes set `model.hit_type_encoding: categorical`. The model decodes an
 
 Keep the raw input batch in FP32 before autocast. The categorical indicators are already 0/1 and do not need standardization. The packed tracker flags in ILD are defined in [LCIO](https://www.desy.de/~dudarboh/lcio_doc/html/structUTIL_1_1ILDTrkHitTypeBit.html).
 
-Saved configurations without `hit_type_encoding` still use their original layout. To load old weights through a current recipe, set `--model.hit_type_encoding raw` and match the original value of `--model.zero_hit_type` (omit or use `false` for checkpoints trained on the original code, or use `true` for the zero-only ablation).
+Saved configurations without `hit_type_encoding` still use their original layout. Set `--model.hit_type_encoding raw` to opt out or load old weights through a current recipe. Set `--model.zero_hit_type true` for the legacy zero-only behavior without adding categorical columns, unless you explicitly select `categorical`.
 
 For example, train the CLD recipe on tracks and calorimeter hits, with only
 primary hits as members of a particle in the hit-grouping loss:

@@ -1181,7 +1181,6 @@ models:
       type: heptv2
       input_encoding: split
       output_mode: set
-      hit_type_encoding: categorical
       heptv2:
         num_convs: 6
         embedding_dim: 256
@@ -1243,7 +1242,6 @@ models:
       type: "heptv2"
       input_encoding: "split"
       output_mode: "set"
-      hit_type_encoding: categorical
       heptv2:
         num_convs: 3
         embedding_dim: 256

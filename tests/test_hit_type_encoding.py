@@ -1,3 +1,5 @@
+from pathlib import Path
+
 import pytest
 import torch
 
@@ -7,6 +9,7 @@ from mlpf.model.mlpf import MLPF
 
 
 _INDEX = {name: index for index, name in enumerate(HIT_TYPE_FEATURES)}
+_SPEC = Path(__file__).resolve().parents[1] / "particleflow_spec.yaml"
 
 
 def _hits(types, subdetectors=None, sides=None):
@@ -146,3 +149,88 @@ def test_full_selection_with_no_hits_keeps_checkpoint_shape():
     enabled.load_state_dict(raw.state_dict(), strict=True)
     features = torch.ones(1, 2, enabled.raw_input_dim)
     assert torch.equal(enabled._engineer_input_features(features, None), raw._engineer_input_features(features, None))
+
+
+def _hit_recipe(backbone, elements, *overrides):
+    return MLPFConfig.from_spec(
+        _SPEC,
+        "pyg-cld-hits-heptv2-set-v1",
+        "cld",
+        extra_args=[
+            "--model.type", backbone,
+            "--full_elements", str(list(elements)),
+            "--model.backbone.num_convs", "1",
+            "--model.attention", '{"attention_type":"math","num_heads":2,"head_dim":8}',
+            "--model.heptv2", '{"num_heads":2,"embedding_dim":16,"width":16,"block_size":8}',
+            "--model.hit_feature_engineering.enabled", "false",
+            "--model.set_decoder.num_slots", "4",
+            "--model.set_decoder.num_heads", "2",
+            "--model.set_decoder.num_layers", "1",
+            *overrides,
+        ],
+    )
+
+
+@pytest.mark.parametrize("backbone", ["attention", "heptv2"])
+@pytest.mark.parametrize(
+    "elements,hit_codes",
+    [
+        (("hit_tracker", "hit_calo"), {1: 1, 2: 2}),
+        (("track", "hit_tracker"), {1: 2}),
+        (("cluster", "hit_calo"), {2: 2}),
+        (("track", "cluster"), {}),
+    ],
+)
+def test_fresh_recipe_defaults_to_encoding_exactly_when_hits_are_selected(backbone, elements, hit_codes):
+    config = _hit_recipe(backbone, elements)
+    assert config.model.hit_type_encoding == ("categorical" if hit_codes else "raw")
+    assert config.hit_element_codes() == hit_codes
+    model = MLPF(config).eval()
+    assert (model.hit_type_encoder is not None) == bool(hit_codes)
+    assert model.input_dim == model.raw_input_dim + (len(HIT_TYPE_FEATURES) if hit_codes else 0)
+    features = torch.zeros(1, 8, model.raw_input_dim)
+    features[0, :2, 0] = torch.tensor([1, 2])
+    features[0, :2, 4:6] = 1
+    features[0, :2, HIT_TYPE_COLUMN] = 431021
+    mask = features[..., 0] != 0
+    with torch.inference_mode():
+        engineered = model._engineer_input_features(features, mask)
+        assert all(output.isfinite().all() for output in model(features, mask))
+    for code in (1, 2):
+        assert engineered[0, code - 1, HIT_TYPE_COLUMN] == (0 if code in hit_codes.values() else 431021)
+
+
+@pytest.mark.parametrize(
+    "overrides,encoding,mask_raw",
+    [
+        (("--model.hit_type_encoding", "raw"), "raw", False),
+        (("--model.zero_hit_type", "true"), "raw", True),
+        (("--model.zero_hit_type", "true", "--model.hit_type_encoding", "categorical"), "categorical", True),
+    ],
+)
+def test_hit_recipe_preserves_explicit_legacy_and_categorical_overrides(overrides, encoding, mask_raw):
+    config = _hit_recipe("attention", ("hit_tracker", "hit_calo"), *overrides)
+    model = MLPF(config)
+    assert config.model.hit_type_encoding == encoding
+    assert model.mask_hit_type == mask_raw
+
+
+def test_legacy_config_without_encoding_can_reload_original_weights():
+    raw = _hit_recipe("heptv2", ("hit_tracker", "hit_calo"), "--model.hit_type_encoding", "raw")
+    original = MLPF(raw)
+    saved = raw.model_dump()
+    saved["model"].pop("hit_type_encoding")
+    reloaded = MLPFConfig.model_validate(saved)
+    assert reloaded.model.hit_type_encoding == "raw"
+    MLPF(reloaded).load_state_dict(original.state_dict(), strict=True)
+    # Older pickled Pydantic objects can also be loaded directly by inference tools.
+    del reloaded.model.hit_type_encoding
+    MLPF(reloaded).load_state_dict(original.state_dict(), strict=True)
+
+
+def test_tracks_and_clusters_recipe_has_no_hit_encoding_even_if_requested():
+    config = MLPFConfig.from_spec(_SPEC, "pyg-cld-v1", "cld", extra_args=["--model.hit_type_encoding", "categorical"])
+    model = MLPF(config)
+    assert not config.hit_element_codes()
+    assert model.hit_type_encoder is None
+    assert model.input_dim == model.raw_input_dim

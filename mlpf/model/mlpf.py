@@ -9,7 +9,7 @@ from torch.utils.checkpoint import checkpoint
 
 from mlpf.logger import _logger
 from mlpf.model.gnnlsh import CombinedGraphLayer
-from mlpf.model.hit_type_encoding import HIT_TYPE_COLUMN, HIT_TYPE_DATASETS, HitTypeEncoding
+from mlpf.model.hit_type_encoding import HIT_TYPE_COLUMN, HitTypeEncoding
 from mlpf.model.onnx_attention import export_attention
 from mlpf.model.quantization import enable_int8_projections, int8_linear
 
@@ -1274,15 +1274,11 @@ class MLPF(nn.Module):
         # feature engineering sees only hit rows, with the legacy tracker=1, calo=2 codes.
         full_elements = tuple(config.full_elements) if config.uses_full_datasets() else ("hit_tracker", "hit_calo")
         self.hit_only_elements = full_elements == ("hit_tracker", "hit_calo")
-        self.hit_element_codes = {
-            legacy_code: full_elements.index(kind) + 1 for legacy_code, kind in ((1, "hit_tracker"), (2, "hit_calo")) if kind in full_elements
-        }
+        self.hit_element_codes = config.hit_element_codes()
         self.hit_type_encoder = (
-            HitTypeEncoding(config.dataset) if self.config.hit_type_encoding == "categorical" and self.hit_element_codes else None
+            HitTypeEncoding(config.dataset) if self.hit_element_codes and getattr(self.config, "hit_type_encoding", "raw") == "categorical" else None
         )
-        self.mask_hit_type = bool(self.hit_element_codes) and config.dataset in HIT_TYPE_DATASETS and (
-            self.config.zero_hit_type or self.hit_type_encoder is not None
-        )
+        self.mask_hit_type = bool(self.hit_element_codes) and (getattr(self.config, "zero_hit_type", False) or self.hit_type_encoder is not None)
         self.raw_input_dim = config.input_dim
         hit_feature_config = config.model.hit_feature_engineering
         self.feature_engineering = (
