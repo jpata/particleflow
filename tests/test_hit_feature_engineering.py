@@ -133,7 +133,7 @@ def make_model_config(dataset, hit_feature_engineering=None, input_dim=None):
     )
 
 
-def test_fp16_hit_encoder_keeps_large_identifiers_finite():
+def test_fp16_hit_encoder_keeps_large_type_codes_finite():
     model = MLPF(make_model_config("cld_hits"))
     features, mask = make_hit_input()
     hit_type = EDM4HEP.HitFeatures.get_names().index("type")

@@ -1817,7 +1817,7 @@ class MLPF(nn.Module):
             and torch.get_autocast_dtype(device_type) == torch.float16
             and encoder[0].weight.dtype == torch.float32
         ):
-            # Raw hit identifiers can exceed FP16 range before LayerNorm.
+            # Packed hit type codes can exceed FP16 range before LayerNorm.
             # Widen just this projection, not the normalized embedding or backbone.
             with torch.autocast(device_type, enabled=False):
                 encoded = encoder[0](inputs.float())
