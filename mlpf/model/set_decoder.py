@@ -6,6 +6,7 @@ from typing import overload
 
 import torch
 from torch import nn
+from torch.nn.attention import SDPBackend, sdpa_kernel
 from torch.nn import functional as F
 
 from mlpf.model.quantization import Int8Linear, int8_linear
@@ -96,8 +97,8 @@ def _supports_flash_attention(device_index):
     return torch.version.hip is not None or torch.cuda.get_device_capability(device_index)[0] >= 8
 
 
-def _flash_multihead_attention(module, queries, memory, memory_mask=None):
-    """Cross/self attention without a query-by-memory allocation.
+def _flash_multihead_attention(module, queries, memory, memory_mask=None, *, use_flash=True):
+    """Global cross/self attention with optional packed FlashAttention.
 
     GPU execution uses packed variable-length FlashAttention. PyTorch's native
     kernel handles zero dropout on NVIDIA; the optional external library retains
@@ -120,7 +121,23 @@ def _flash_multihead_attention(module, queries, memory, memory_mask=None):
         memory_mask = memory_mask.bool()
     empty_events = ~memory_mask.any(dim=1)
 
-    if queries.is_cuda and _supports_flash_attention(queries.device.index or 0):
+    if not use_flash:
+        # Use the same FP32-capable backend policy for every precision. The
+        # mask broadcasts across heads and queries, so it is O(memory length).
+        if memory.shape[1] == 0:
+            attention_output = torch.zeros_like(q)
+        else:
+            safe_mask = memory_mask.clone()
+            safe_mask[empty_events, 0] = True
+            with sdpa_kernel([SDPBackend.EFFICIENT_ATTENTION, SDPBackend.MATH]):
+                attention_output = F.scaled_dot_product_attention(
+                    q.transpose(1, 2),
+                    k.transpose(1, 2),
+                    v.transpose(1, 2),
+                    attn_mask=safe_mask[:, None, None, :],
+                    dropout_p=module.dropout if module.training else 0.0,
+                ).transpose(1, 2)
+    elif queries.is_cuda and _supports_flash_attention(queries.device.index or 0):
         if q.dtype not in (torch.float16, torch.bfloat16):
             raise TypeError("Set decoder FlashAttention requires float16 or bfloat16; enable mixed precision")
         if memory.shape[1] == 0:
@@ -171,10 +188,11 @@ def _flash_multihead_attention(module, queries, memory, memory_mask=None):
 
 
 class ParticleSetDecoderLayer(nn.Module):
-    """Pre-norm particle-query decoder layer using global FlashAttention."""
+    """Pre-norm particle-query decoder layer using global attention."""
 
-    def __init__(self, embedding_dim, num_heads, ffn_dim, dropout=0.0):
+    def __init__(self, embedding_dim, num_heads, ffn_dim, dropout=0.0, *, use_flash=True):
         super().__init__()
+        self.use_flash = use_flash
         self.query_norm = nn.LayerNorm(embedding_dim)
         self.memory_norm = nn.LayerNorm(embedding_dim)
         # Keep the standard parameter layout so existing decoder checkpoints load.
@@ -199,10 +217,10 @@ class ParticleSetDecoderLayer(nn.Module):
     ):
         cross_queries = self.query_norm(slots)
         normalized_memory = self.memory_norm(memory)
-        slots = slots + _flash_multihead_attention(self.cross_attention, cross_queries, normalized_memory, memory_mask)
+        slots = slots + _flash_multihead_attention(self.cross_attention, cross_queries, normalized_memory, memory_mask, use_flash=self.use_flash)
 
         normalized_slots = self.self_norm(slots)
-        slots = slots + _flash_multihead_attention(self.self_attention, normalized_slots, normalized_slots)
+        slots = slots + _flash_multihead_attention(self.self_attention, normalized_slots, normalized_slots, use_flash=self.use_flash)
         return slots + self.ffn(self.ffn_norm(slots))
 
 
@@ -319,9 +337,13 @@ class ParticleSetDecoder(nn.Module):
         ffn_dim = int(config.ffn_multiplier * embedding_dim)
         layer_type = {
             "global-flash": ParticleSetDecoderLayer,
+            "global-sdpa": ParticleSetDecoderLayer,
             "sectorized": SectorizedParticleSetDecoderLayer,
         }[self.attention_mode]
-        self.layers = nn.ModuleList(layer_type(embedding_dim, config.num_heads, ffn_dim, config.dropout) for _ in range(config.num_layers))
+        self.layers = nn.ModuleList(
+            layer_type(embedding_dim, config.num_heads, ffn_dim, config.dropout, use_flash=self.attention_mode != "global-sdpa")
+            for _ in range(config.num_layers)
+        )
         self.output_norm = nn.LayerNorm(embedding_dim)
         if self.hit_grouping:
             self.hit_grouping_hit = nn.Linear(embedding_dim, config.hit_grouping_dim)

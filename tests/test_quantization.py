@@ -49,7 +49,11 @@ def test_int8_projection_matches_fake_quant_and_isolates_outlier_tokens(device, 
 
 def _config(mode):
     if mode != "elementwise":
-        config = make_config(num_slots=6, query_init="input-conditioned" if mode == "anchored_set" else "learned")
+        config = make_config(
+            num_slots=6,
+            query_init="input-conditioned" if mode.startswith("anchored_set") else "learned",
+            attention_mode="global-sdpa" if mode == "anchored_set_sdpa" else "global-flash",
+        )
         # Exercise the backbone as well as both decoder heads.
         config.model.backbone.num_convs = 1
         config.model.heptv2.embedding_dim = config.model.heptv2.width = 32
@@ -69,7 +73,7 @@ def _config(mode):
 
 
 @pytest.mark.parametrize("device", DEVICES)
-@pytest.mark.parametrize("mode", ["elementwise", "learned_set", "anchored_set"])
+@pytest.mark.parametrize("mode", ["elementwise", "learned_set", "anchored_set", "anchored_set_sdpa"])
 def test_full_model_qat_and_integer_inference(device, mode):
     torch.manual_seed(29)
     config = _config(mode)
@@ -83,11 +87,15 @@ def test_full_model_qat_and_integer_inference(device, mode):
     assert quantized["nn0.0"].weight_only
     is_set = mode != "elementwise"
     head_names = (
-        ["set_decoder.presence_head", "set_decoder.pid_head", "set_decoder.scale_head" if mode == "anchored_set" else "set_decoder.momentum_head"]
+        [
+            "set_decoder.presence_head",
+            "set_decoder.pid_head",
+            "set_decoder.scale_head" if mode.startswith("anchored_set") else "set_decoder.momentum_head",
+        ]
         if is_set
         else ["nn_binary_particle", "nn_pid", *(f"nn_{feature}" for feature in REGRESSION_FEATURES)]
     )
-    if mode == "anchored_set":
+    if mode.startswith("anchored_set"):
         head_names.append("set_decoder.reference_delta_heads")
     for head in head_names:
         assert any(name == head or name.startswith(head + ".") for name in quantized)
