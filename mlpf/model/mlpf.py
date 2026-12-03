@@ -10,6 +10,7 @@ from torch.utils.checkpoint import checkpoint
 from mlpf.logger import _logger
 from mlpf.model.gnnlsh import CombinedGraphLayer
 from mlpf.model.onnx_attention import export_attention
+from mlpf.model.quantization import enable_int8_projections, int8_linear
 
 try:
     from mlpf.model.litept import LitePTLayer
@@ -135,6 +136,7 @@ class SimpleMultiheadAttention(nn.MultiheadAttention):
         self.onnx_attention_format = None
         self.attention_type = AttentionType(attention_type)
         self.use_flash_attn_varlen = use_flash_attn_varlen
+        self.int8_projections = False
         if self.use_flash_attn_varlen and self.attention_type != AttentionType.FLASH:
             raise ValueError("flash_attn_varlen requires attention_type='flash'")
         if self.use_flash_attn_varlen and (self.head_dim < 8 or self.head_dim > 256 or self.head_dim % 8 != 0):
@@ -173,14 +175,19 @@ class SimpleMultiheadAttention(nn.MultiheadAttention):
         wq, wk, wv = torch.split(self.in_proj_weight, [self.embed_dim, self.embed_dim, self.embed_dim], dim=0)
         bq, bk, bv = torch.split(self.in_proj_bias, [self.embed_dim, self.embed_dim, self.embed_dim], dim=0)
 
-        q_values = torch.matmul(q_values, wq.T)
-        k_values = torch.matmul(k_values, wk.T)
-        v_values = torch.matmul(v_values, wv.T)
-        # ROCm Inductor 2.7 can fuse autocast matmul+bias into addmm without
-        # casting the FP32 bias. Cast to the actual matmul output dtype first.
-        q_values = q_values + bq.to(q_values.dtype)
-        k_values = k_values + bk.to(k_values.dtype)
-        v_values = v_values + bv.to(v_values.dtype)
+        if self.int8_projections:
+            q_values = int8_linear(q_values, wq, bq, training=self.training)
+            k_values = int8_linear(k_values, wk, bk, training=self.training)
+            v_values = int8_linear(v_values, wv, bv, training=self.training)
+        else:
+            q_values = torch.matmul(q_values, wq.T)
+            k_values = torch.matmul(k_values, wk.T)
+            v_values = torch.matmul(v_values, wv.T)
+            # ROCm Inductor 2.7 can fuse autocast matmul+bias into addmm without
+            # casting the FP32 bias. Cast to the actual matmul output dtype first.
+            q_values = q_values + bq.to(q_values.dtype)
+            k_values = k_values + bk.to(k_values.dtype)
+            v_values = v_values + bv.to(v_values.dtype)
 
         # for pytorch internal scaled dot product attention, we need (bs, num_heads, seq_len, head_dim)
         if jagged_input and self.use_flash_attn_varlen:
@@ -258,8 +265,11 @@ class SimpleMultiheadAttention(nn.MultiheadAttention):
             attn_output = attn_output.transpose(1, 2).reshape(bs, -1, num_heads * head_dim)
 
         # assert list(attn_output.size()) == [bs, seq_len, num_heads * head_dim]
-        attn_output_projected = torch.matmul(attn_output, self.out_proj.weight.T)
-        attn_output = attn_output_projected + self.out_proj.bias.to(attn_output_projected.dtype)
+        if self.int8_projections:
+            attn_output = int8_linear(attn_output, self.out_proj.weight, self.out_proj.bias, training=self.training)
+        else:
+            attn_output_projected = torch.matmul(attn_output, self.out_proj.weight.T)
+            attn_output = attn_output_projected + self.out_proj.bias.to(attn_output_projected.dtype)
         if jagged_input:
             attn_output = q.with_values(attn_output)
         return attn_output, None
@@ -1172,6 +1182,27 @@ class HitFeatureEngineering(nn.Module):
         return torch.cat(output_features, dim=-1)
 
 
+def _massless_log_energy(log_pt_ratio, eta, input_pt, input_energy, mask):
+    """log(pT * cosh(eta) / input energy), without forming pT or cosh."""
+    valid = (input_pt > 0) & (input_energy > 0)
+    if mask is not None:
+        valid = valid & mask.unsqueeze(-1).bool()
+    log_input_pt = torch.where(valid, input_pt.float(), 1.0).log()
+    log_input_energy = torch.where(valid, input_energy.float(), 1.0).log()
+    abs_eta = eta.detach().float().abs()
+    log_cosh = abs_eta + torch.log1p(torch.exp(-2.0 * abs_eta)) - math.log(2.0)
+    value = log_pt_ratio.detach().float() + log_input_pt - log_input_energy + log_cosh
+    return torch.where(valid & torch.isfinite(value), value, 0.0)
+
+
+def _decode_log_ratio(log_ratio, anchor):
+    anchor = anchor.float()
+    valid = anchor > 0
+    log_value = log_ratio.float() + torch.where(valid, anchor, 1.0).log()
+    # Keep a small margin below log(max_float32) to allow for rounding in exp.
+    return torch.where(valid, log_value.clamp_max(math.log(torch.finfo(torch.float32).max) - 1e-4).exp(), 0.0)
+
+
 class RegressionOutput(nn.Module):
     def __init__(self, mode: RegressionMode, embed_dim, width, act, dropout, elemtypes):
         super(RegressionOutput, self).__init__()
@@ -1268,6 +1299,8 @@ class MLPF(nn.Module):
 
         # Determine architecture parameters based on the chosen type
         self.conv_type = ModelType(self.config.type)
+        if self.config.quantization == "int8" and self.conv_type not in (ModelType.ATTENTION, ModelType.HEPTV2):
+            raise ValueError("INT8 quantization supports the attention and heptv2 backbones")
         sub_config = getattr(self.config, self.conv_type.value)
         if sub_config is None:
             raise ValueError(f"Missing model.{self.conv_type.value} configuration for model type {self.conv_type.value}")
@@ -1573,6 +1606,23 @@ class MLPF(nn.Module):
             self.nn_sin_phi = RegressionOutput(sin_phi_mode, decoding_dim, width, self.act, head_dropout_ff, regression_selector_values)
             self.nn_cos_phi = RegressionOutput(cos_phi_mode, decoding_dim, width, self.act, head_dropout_ff, regression_selector_values)
             self.nn_energy = RegressionOutput(energy_mode, decoding_dim, width, self.act, head_dropout_ff, regression_selector_values)
+        if self.config.quantization == "int8":
+            enable_int8_projections(
+                self,
+                float_input_projections={"nn0.0", "_nn0_id.0", "_nn0_reg.0"},
+                fp32_readouts={
+                    "nn_pt",
+                    "nn_eta",
+                    "nn_sin_phi",
+                    "nn_cos_phi",
+                    "nn_energy",
+                    "set_decoder.momentum_head",
+                    "set_decoder.scale_head",
+                    "set_decoder.reference_delta_heads",
+                    "set_decoder.tracker_pt_correction",
+                    "set_decoder.tracker_momentum_head",
+                },
+            )
         _logger.info("Output DNNs initialization took {:.2f}s".format(time.time() - t0))
 
         _logger.info("backbone_mode={}".format(self.backbone_mode))
@@ -2007,13 +2057,9 @@ class MLPF(nn.Module):
         preds_sin_phi = self.nn_sin_phi(X_features, final_embedding_reg, X_features[..., 3:4])
         preds_cos_phi = self.nn_cos_phi(X_features, final_embedding_reg, X_features[..., 4:5])
 
-        # ensure created particle has positive mass^2 by computing energy from pt and adding a positive-only correction
-        pt_real = torch.exp(preds_pt.detach()) * X_features[..., 1:2]
-        pz_real = pt_real * (torch.exp(preds_eta.detach()) - torch.exp(-preds_eta.detach())) / 2.0
-        e_real = torch.log(torch.sqrt(pt_real**2 + pz_real**2) / X_features[..., 5:6])
-        if mask is not None:
-            e_real = e_real * mask.unsqueeze(-1)
-        e_real = torch.nan_to_num(e_real, nan=0.0, posinf=0.0, neginf=0.0)
+        # A nonnegative correction above the massless floor gives physical energy.
+        e_real = _massless_log_energy(preds_pt, preds_eta, X_features[..., 1:2], X_features[..., 5:6], mask)
+        e_real = e_real.to(torch.promote_types(preds_pt.dtype, X_features.dtype))
         preds_energy = e_real + torch.nn.functional.relu(self.nn_energy(X_features, final_embedding_reg, X_features[..., 5:6]))
         preds_momentum = torch.cat([preds_pt, preds_eta, preds_sin_phi, preds_cos_phi, preds_energy], axis=-1)
 
@@ -2034,9 +2080,9 @@ class MLPF(nn.Module):
             ypred_raw[2][..., 4] = torch.exp(ypred_raw[2][..., 4].clamp(-20.0, 20.0))
         else:
             # transform log (pt/elempt) -> pt
-            ypred_raw[2][..., 0] = torch.exp(ypred_raw[2][..., 0]) * X_features[..., 1]
+            ypred_raw[2][..., 0] = _decode_log_ratio(ypred_raw[2][..., 0], X_features[..., 1])
             # transform log (E/elemE) -> E
-            ypred_raw[2][..., 4] = torch.exp(ypred_raw[2][..., 4]) * X_features[..., 5]
+            ypred_raw[2][..., 4] = _decode_log_ratio(ypred_raw[2][..., 4], X_features[..., 5])
 
         ypred = unpack_predictions(tuple(ypred_raw))
         ypred["ispu"] = torch.softmax(ypred["ispu"], axis=-1)[:, :, -1]
@@ -2050,6 +2096,8 @@ class MLPF(nn.Module):
             ypred["cls_id"] = torch.where(active, physical_pid, torch.zeros_like(physical_pid))
         else:
             active = torch.argmax(ypred_raw[0], dim=-1).bool()
+            if mask is not None:
+                active = active & mask.bool()
 
         # Zero out predictions for non-particles
         ypred["cls_id"][~active] = 0

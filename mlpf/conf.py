@@ -1351,6 +1351,7 @@ class ModelArchitectureConfig(BaseModel):
     set_decoder: Optional[SetDecoderConfig] = None
     input_normalization: bool = False
     feature_bag: bool = False
+    quantization: Literal["none", "int8"] = "none"
 
     # Nested configs
     gnnlsh: Optional[GNNLSHConfig] = None

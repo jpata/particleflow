@@ -8,6 +8,7 @@ import torch
 from torch import nn
 from torch.nn import functional as F
 
+from mlpf.model.quantization import Int8Linear, int8_linear
 from mlpf.model.tracker_group_readout import SUMMARY_DIM, tracker_group_geometry
 from mlpf.model.tracker_momentum_readout import (
     TrackerMomentumReadout,
@@ -109,9 +110,10 @@ def _flash_multihead_attention(module, queries, memory, memory_mask=None):
     head_dim = embedding_dim // num_heads
     q_weight, k_weight, v_weight = module.in_proj_weight.chunk(3, dim=0)
     q_bias, k_bias, v_bias = module.in_proj_bias.chunk(3, dim=0) if module.in_proj_bias is not None else (None,) * 3
-    q = F.linear(queries, q_weight, q_bias).reshape(batch_size, num_queries, num_heads, head_dim)
-    k = F.linear(memory, k_weight, k_bias).reshape(batch_size, memory.shape[1], num_heads, head_dim)
-    v = F.linear(memory, v_weight, v_bias).reshape(batch_size, memory.shape[1], num_heads, head_dim)
+    linear = functools.partial(int8_linear, training=module.training) if getattr(module, "int8_projections", False) else F.linear
+    q = linear(queries, q_weight, q_bias).reshape(batch_size, num_queries, num_heads, head_dim)
+    k = linear(memory, k_weight, k_bias).reshape(batch_size, memory.shape[1], num_heads, head_dim)
+    v = linear(memory, v_weight, v_bias).reshape(batch_size, memory.shape[1], num_heads, head_dim)
     if memory_mask is None:
         memory_mask = torch.ones(memory.shape[:2], dtype=torch.bool, device=memory.device)
     else:
@@ -164,7 +166,7 @@ def _flash_multihead_attention(module, queries, memory, memory_mask=None):
                 for event_idx in range(batch_size)
             ]
         )
-    projected = F.linear(attention_output.reshape(batch_size, num_queries, embedding_dim), module.out_proj.weight, module.out_proj.bias)
+    projected = linear(attention_output.reshape(batch_size, num_queries, embedding_dim), module.out_proj.weight, module.out_proj.bias)
     return projected.masked_fill(empty_events[:, None, None], 0)
 
 
@@ -576,11 +578,15 @@ class ParticleSetDecoder(nn.Module):
                 # Preserve the fit's precision through the final addition, even
                 # when the backbone/decoder run under BF16 autocast.
                 with torch.autocast(device_type=slots.device.type, enabled=False):
-                    correction = F.linear(
-                        normalized_slots.float(),
-                        self.tracker_pt_correction.weight.float(),
-                        self.tracker_pt_correction.bias.float(),
-                    ).squeeze(-1)
+                    if isinstance(self.tracker_pt_correction, Int8Linear):
+                        correction = self.tracker_pt_correction(normalized_slots.float())
+                    else:
+                        correction = F.linear(
+                            normalized_slots.float(),
+                            self.tracker_pt_correction.weight.float(),
+                            self.tracker_pt_correction.bias.float(),
+                        )
+                    correction = correction.squeeze(-1)
                     fitted_pt = log_pt.float() + self.tracker_fit_max_log_correction * correction.tanh()
                     pt = torch.where(fit_valid & charged, fitted_pt, scales[..., 0].float())
                     scales = torch.stack((pt, scales[..., 1].float()), dim=-1)
