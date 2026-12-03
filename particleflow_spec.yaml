@@ -1181,6 +1181,7 @@ models:
       type: heptv2
       input_encoding: split
       output_mode: set
+      zero_hit_type: true
       heptv2:
         num_convs: 6
         embedding_dim: 256
@@ -1242,6 +1243,7 @@ models:
       type: "heptv2"
       input_encoding: "split"
       output_mode: "set"
+      zero_hit_type: true
       heptv2:
         num_convs: 3
         embedding_dim: 256
@@ -1267,6 +1269,7 @@ models:
     dataset: clic_hits
     architecture:
       <<: *pyg_cld_hits_heptv2_set_architecture
+      zero_hit_type: false
       set_decoder:
         <<: *pyg_cld_hits_heptv2_set_decoder
         tracker_group_magnetic_field: 4.0  # CLIC solenoid (used by the optional fit readout)
@@ -1314,6 +1317,7 @@ models:
     dataset: maia_hits
     architecture:
       <<: *pyg_cld_hits_heptv2_set_architecture
+      zero_hit_type: false
       set_decoder:
         <<: *pyg_cld_hits_heptv2_set_decoder
         num_slots: 512
@@ -1343,6 +1347,9 @@ models:
   pyg-ild-hits-heptv2-set-v1:
     <<: *pyg_cld_hits_heptv2_set_v1
     dataset: ild_hits
+    architecture:
+      <<: *pyg_cld_hits_heptv2_set_architecture
+      zero_hit_type: false
     train_datasets:
       physical:
         batch_size: 1
@@ -1386,6 +1393,9 @@ models:
   pyg-idea-hits-heptv2-set-v1:
     <<: *pyg_cld_hits_heptv2_set_v1
     dataset: idea_hits
+    architecture:
+      <<: *pyg_cld_hits_heptv2_set_architecture
+      zero_hit_type: false
     train_datasets:
       physical:
         batch_size: 1
@@ -1989,6 +1999,7 @@ models:
     dataset: colliderml_hits
     architecture:
       <<: *pyg_cld_hits_heptv2_set_architecture
+      zero_hit_type: false
       set_decoder:
         <<: *pyg_cld_hits_heptv2_set_decoder
         num_slots: 512

@@ -189,6 +189,8 @@ selection), and the batch's `input_type_id` is `full`. In mixed selections the
 hit feature engineering runs only on hit rows; tracks and clusters keep their raw
 features. Batches expose the labels as `batch.ylabel`.
 
+The CLD hit recipes set `model.zero_hit_type: true`. The model zeros the packed EDM4hep `type` column on hit rows without changing the saved data, input width, or decoded `subdetector`, `system`, `side`, and `layer`. Track and cluster rows in mixed selections are unchanged, as are other detectors' recipes. Saved model configurations without this field retain their original behavior. When loading older weights through the current CLD recipe, use `--model.zero_hit_type false` to reproduce the original inputs.
+
 For example, train the CLD recipe on tracks and calorimeter hits, with only
 primary hits as members of a particle in the hit-grouping loss:
 

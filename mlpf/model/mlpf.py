@@ -42,7 +42,10 @@ from mlpf.conf import (
     RegressionMode,
     KernelType,
     Dataset,
+    EDM4HEP,
 )
+
+_HIT_TYPE_COLUMN = EDM4HEP.HitFeatures.get_names().index("type")
 
 
 @torch.compiler.disable
@@ -1842,6 +1845,14 @@ class MLPF(nn.Module):
         return isinstance(self.feature_engineering, HitFeatureEngineering)
 
     def _engineer_input_features(self, X_features, mask):
+        if self.config.zero_hit_type and self.is_hit_dataset and self.hit_element_codes:
+            elemtype = X_features[..., :1]
+            is_hit = torch.zeros_like(elemtype, dtype=torch.bool)
+            for code in self.hit_element_codes.values():
+                is_hit = is_hit | (elemtype == code)
+            start = _HIT_TYPE_COLUMN
+            hit_type = X_features[..., start : start + 1].masked_fill(is_hit, 0)
+            X_features = torch.cat((X_features[..., :start], hit_type, X_features[..., start + 1 :]), dim=-1)
         if self.is_hit_dataset and not self.hit_only_elements:
             return self._engineer_mixed_input_features(X_features, mask)
         if self.uses_hit_feature_engineering:
@@ -1967,7 +1978,9 @@ class MLPF(nn.Module):
         return representations
 
     def encode_backbone(self, X_features, mask, source_id=None):
-        X_features = self._engineer_input_features(X_features, mask)
+        return self._encode_backbone_features(self._engineer_input_features(X_features, mask), mask, source_id=source_id)
+
+    def _encode_backbone_features(self, X_features, mask, source_id=None):
         if self.use_detector_backbone:
             x = self._encode_inputs(X_features, mask=mask, source_id=source_id)
             embeddings = self._run_detector_backbone_layers(x, mask, X_features)
@@ -2026,10 +2039,11 @@ class MLPF(nn.Module):
 
     # @torch.compile
     def forward(self, X_features, mask, source_id=None):
-        if self.output_mode == OutputMode.SET:
-            return self.set_decoder(self.encode_backbone(X_features, mask, source_id=source_id), mask, X_features)
-
         X_features = self._engineer_input_features(X_features, mask)
+        if self.output_mode == OutputMode.SET:
+            memory = self._encode_backbone_features(X_features, mask, source_id=source_id)
+            return self.set_decoder(memory, mask, X_features[..., : self.raw_input_dim])
+
         if self.use_split_backbone:
             x_id = self._encode_inputs(X_features, mask=mask, encoder=self._nn0_id, source_id=source_id)
             x_reg = self._encode_inputs(X_features, mask=mask, encoder=self._nn0_reg, source_id=source_id)
