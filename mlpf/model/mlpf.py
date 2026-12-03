@@ -1810,12 +1810,25 @@ class MLPF(nn.Module):
         encoder = self.nn0 if encoder is None else encoder
         X_features = X_features if self.input_normalization is None else self.input_normalization(X_features, source_id)
         inputs = X_features if self.feature_bag is None else self.feature_bag(X_features, source_id)
-        if self.input_encoding == InputEncoding.JOINT:
+        device_type = inputs.device.type
+        if (
+            self.is_hit_dataset
+            and torch.is_autocast_enabled(device_type)
+            and torch.get_autocast_dtype(device_type) == torch.float16
+            and encoder[0].weight.dtype == torch.float32
+        ):
+            # Raw hit identifiers can exceed FP16 range before LayerNorm.
+            # Widen just this projection, not the normalized embedding or backbone.
+            with torch.autocast(device_type, enabled=False):
+                encoded = encoder[0](inputs.float())
+            for layer in list(encoder)[1:]:
+                encoded = layer(encoded)
+        else:
             encoded = encoder(inputs)
         if self.input_encoding == InputEncoding.SPLIT:
             B, S, _ = X_features.shape
             num_types = len(self.elemtypes_nonzero)
-            all_embeddings = encoder(inputs).view(B, S, num_types, -1)
+            all_embeddings = encoded.view(B, S, num_types, -1)
             elemtype_mask = torch.cat([X_features[..., 0:1] == elemtype for elemtype in self.elemtypes_nonzero], axis=-1)
             encoded = torch.sum(all_embeddings * elemtype_mask.unsqueeze(-1).to(all_embeddings.dtype), axis=2)
         elif self.input_encoding not in [InputEncoding.JOINT, InputEncoding.SPLIT]:

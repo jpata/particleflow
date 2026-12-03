@@ -6,6 +6,8 @@ The learned projections use signed INT8 weights with one scale per output channe
 
 Regression projections retain FP32 outputs, including under BF16 autocast. Elementwise models compute the massless energy floor in log space before adding the nonnegative learned energy correction. They also decode pT and energy in log space to avoid intermediate overflow. Set models keep the track/calorimeter anchors, angular updates, and log-momentum corrections in floating point.
 
+For comparison runs with FP16 autocast, hit-input models keep the first encoder projection in FP32. Raw hit identifiers can exceed the FP16 range before the first normalization. The normalized embedding and subsequent projections still use FP16 autocast.
+
 ## Run on one local GPU
 
 ```bash

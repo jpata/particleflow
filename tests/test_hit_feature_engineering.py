@@ -133,6 +133,30 @@ def make_model_config(dataset, hit_feature_engineering=None, input_dim=None):
     )
 
 
+def test_fp16_hit_encoder_keeps_large_identifiers_finite():
+    model = MLPF(make_model_config("cld_hits"))
+    features, mask = make_hit_input()
+    hit_type = EDM4HEP.HitFeatures.get_names().index("type")
+    features[0, 1, hit_type] = 431021.0
+    with torch.no_grad():
+        # A representable FP16 result in exact arithmetic would still overflow
+        # if the large input were narrowed before the first matmul.
+        layer = model.nn0[0]
+        layer.weight[:, hit_type] = torch.linspace(-0.08, 0.08, layer.out_features)
+
+    engineered = model._engineer_input_features(features, mask)
+    with torch.autocast("cpu", dtype=torch.float16):
+        encoded = model._encode_inputs(engineered, mask)
+
+    assert encoded.dtype == torch.float16
+    assert torch.isfinite(encoded).all()
+    assert torch.count_nonzero(encoded[~mask]) == 0
+    encoded.float().square().sum().backward()
+    gradient = model.nn0[0].weight.grad
+    assert torch.isfinite(gradient).all()
+    assert torch.count_nonzero(gradient)
+
+
 def test_hit_model_engineers_features_before_input_encoder():
     config = make_model_config("cld_hits")
     model = MLPF(config).eval()
