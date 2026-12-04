@@ -6,9 +6,9 @@ MAIA provides a track/cluster workflow for a muon-collider detector study. Conve
 
 | Physics sample | TFDS dataset | Schema version | Model recipe |
 |---|---|---|---|
-| Top-quark pairs | `maia_edm_ttbar_pf` | 1.3.0 | `pyg-maia-v1` |
+| Top-quark pairs | `maia_edm_ttbar_pf` | 1.4.0 | `pyg-maia-v1` |
 
-Version 1.3.0 is converted from the MuColl v3.2 reconstruction (`--detector maia`); earlier versions came from MuColl v2.9, which `--detector maia_v29` still reads.
+Versions 1.3.0 and later are converted from the MuColl v3.2 reconstruction (`--detector maia`); earlier versions came from MuColl v2.9, which `--detector maia_v29` still reads. The v3.2 reconstruction has no dQdx collection, so from 1.4.0 the track `dEdx` is computed from the track's tracker hits: the mean of the lowest 70% of the hits' energy deposits per path length through the sensor, in MeV/cm (about 2.6 for a minimum-ionizing track), and `dEdxError` is its standard error.
 
 The builder defines ten configuration partitions; the recipe trains, validates, and tests on configuration 10 of the local smoke sample. MAIA data are not [published](catalog.md#published-availability).
 
