@@ -31,7 +31,7 @@ from mlpf.plotting.plot_utils import (
 )
 
 from mlpf.logger import _logger
-from mlpf.model.utils import unpack_target
+from mlpf.model.utils import rank_device, unpack_target
 from mlpf.conf import JET_CONFIG, OutputMode
 
 
@@ -60,7 +60,7 @@ def predict_one_batch(conv_type, model, i, batch, rank, jetdef, jet_ptcut, jet_m
         return
 
     # run model on batch
-    batch = batch.to(rank)
+    batch = batch.to(rank_device(rank))
 
     if hasattr(model, "module"):
         model_module = model.module
