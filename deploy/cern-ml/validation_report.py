@@ -40,16 +40,10 @@ def jet_value(row, sample, name):
 
 
 def read_history(history_dir):
-    paths = {
-        int(p.stem[5:]): p
-        for p in history_dir.glob("step_*.json")
-        if p.stem[5:].isdigit()
-    }
+    paths = {int(p.stem[5:]): p for p in history_dir.glob("step_*.json") if p.stem[5:].isdigit()}
     if not paths:
         raise ValueError(f"No validation history under {history_dir}")
-    return [
-        (step, json.loads(path.read_text())) for step, path in sorted(paths.items())
-    ]
+    return [(step, json.loads(path.read_text())) for step, path in sorted(paths.items())]
 
 
 def latest_metrics(history):
@@ -60,9 +54,7 @@ def latest_metrics(history):
         "validation_loss": valid["Total"],
         "training_loss": row["train"]["Total"],
         "validation_particle_events": valid.get("metrics/particle/event_samples"),
-        "validation_matched_pid_accuracy": valid.get(
-            "metrics/particle/matched/pid_accuracy"
-        ),
+        "validation_matched_pid_accuracy": valid.get("metrics/particle/matched/pid_accuracy"),
         **{f"validation_particle_{k}": valid.get(PARTICLE + k) for k in QUALITY},
     }
     for sample in SAMPLES.values():
@@ -94,9 +86,7 @@ def build_figure(history, max_step=None):
 
     def chart(ax, title, ylabel, series, legend="best"):
         axes_color = "#233348"
-        for (label, getter), color, marker in zip(
-            series, ("#2458a6", "#a64b13", "#197054"), ("o", "s", "^")
-        ):
+        for (label, getter), color, marker in zip(series, ("#2458a6", "#a64b13", "#197054"), ("o", "s", "^")):
             values = [finite_value(getter(row)) for _, row in history]
             if any(math.isfinite(v) for v in values):
                 ax.plot(
@@ -131,29 +121,20 @@ def build_figure(history, max_step=None):
         ax_loss,
         "Total loss",
         "Loss",
-        [
-            (label, lambda row, key=key: row.get(key, {}).get("Total"))
-            for label, key in (("Training", "train"), ("Validation", "valid"))
-        ],
+        [(label, lambda row, key=key: row.get(key, {}).get("Total")) for label, key in (("Training", "train"), ("Validation", "valid"))],
     )
     chart(
         ax_particle,
         "Particle matching on validation events",
         "Fraction",
-        [
-            (name, lambda row, k=k: row["valid"].get(PARTICLE + k))
-            for name, k in zip(("Efficiency", "Purity", "F1"), QUALITY)
-        ],
+        [(name, lambda row, k=k: row["valid"].get(PARTICLE + k)) for name, k in zip(("Efficiency", "Purity", "F1"), QUALITY)],
         legend="lower right",
     )
     chart(
         ax_response,
         "Matched jet response on test events",
         "Median predicted / target jet $p_T$",
-        [
-            (name, lambda row, sample=sample: jet_value(row, sample, "med"))
-            for name, sample in SAMPLES.items()
-        ],
+        [(name, lambda row, sample=sample: jet_value(row, sample, "med")) for name, sample in SAMPLES.items()],
     )
     ax_response.axhline(1, color="#627181", linewidth=1, linestyle="--")
     chart(
@@ -163,9 +144,7 @@ def build_figure(history, max_step=None):
         [
             (
                 name,
-                lambda row, sample=sample: row.get(
-                    jet_key(sample, "response_qualified_f1")
-                ),
+                lambda row, sample=sample: row.get(jet_key(sample, "response_qualified_f1")),
             )
             for name, sample in SAMPLES.items()
         ],
@@ -194,22 +173,13 @@ def write_report(history_dir, html_path, metrics_path, *, max_step=None):
     history = read_history(history_dir)
     metrics = latest_metrics(history)
     charts = render_charts(history, max_step)
-    jet_steps = [
-        step
-        for step, row in history
-        if all(
-            jet_key(sample, "num_angular_matches") in row for sample in SAMPLES.values()
-        )
-    ]
+    jet_steps = [step for step, row in history if all(jet_key(sample, "num_angular_matches") in row for sample in SAMPLES.values())]
     jet_coverage = (
         f"Jet metrics from the separate test samples are available at steps {', '.join(f'{step:,}' for step in jet_steps)}."
         if jet_steps
         else "No jet evaluation was recorded for all three test samples."
     )
-    rows = "".join(
-        f'<tr><th scope="row">{html.escape(key.replace("_", " "))}</th><td>{value:.6g}</td></tr>'
-        for key, value in metrics.items()
-    )
+    rows = "".join(f'<tr><th scope="row">{html.escape(key.replace("_", " "))}</th><td>{value:.6g}</td></tr>' for key, value in metrics.items())
     html_path.parent.mkdir(parents=True, exist_ok=True)
     html_path.write_text(
         f"""<!doctype html>
@@ -240,9 +210,7 @@ def write_kfp_metrics(executor_input, metrics):
     declared = outputs["artifacts"][port]["artifacts"][0]
     artifact = {key: declared[key] for key in ("name", "uri") if key in declared}
     artifact["metadata"] = metrics
-    write_json(
-        Path(outputs["outputFile"]), {"artifacts": {port: {"artifacts": [artifact]}}}
-    )
+    write_json(Path(outputs["outputFile"]), {"artifacts": {port: {"artifacts": [artifact]}}})
 
 
 def main():

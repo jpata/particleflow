@@ -51,9 +51,7 @@ def configure_eos_export(task):
     # CERN can occasionally start an export pod without the requested EOS mount.
     task.set_retry(num_retries=2, backoff_duration="30s", backoff_factor=2)
     kubernetes.add_pod_label(task, "mount-eos", "true")
-    kubernetes.use_field_path_as_env(
-        task, "CLD_KFP_RUN_ID", "metadata.labels['pipeline/runid']"
-    )
+    kubernetes.use_field_path_as_env(task, "CLD_KFP_RUN_ID", "metadata.labels['pipeline/runid']")
     kubernetes.set_timeout(task, 600)
 
 
@@ -73,31 +71,18 @@ def build_full_comparison(
         command = ["python", "/opt/particleflow/deploy/cern-ml/full_comparison.py"]
     if eos_report_root:
         root = Path(eos_report_root)
-        if (
-            not root.is_relative_to("/eos")
-            or root == Path("/eos")
-            or ".." in root.parts
-        ):
+        if not root.is_relative_to("/eos") or root == Path("/eos") or ".." in root.parts:
             raise ValueError("EOS report root must be an absolute directory below /eos")
         export_comparison = eos_export_component(image, command=eos_command)
     if segments < 1 or checkpoint_every < 1 or (segments > 1 and not checkpoint_root):
-        raise ValueError(
-            "Segmented training requires positive counts and a durable checkpoint root"
-        )
+        raise ValueError("Segmented training requires positive counts and a durable checkpoint root")
     if checkpoint_root:
         root = Path(checkpoint_root)
         allowed_roots = (Path("/shared"), Path("/eos"))
-        if ".." in root.parts or not any(
-            root != storage and root.is_relative_to(storage)
-            for storage in allowed_roots
-        ):
-            raise ValueError(
-                "Checkpoint root must be an absolute directory below /shared or /eos"
-            )
+        if ".." in root.parts or not any(root != storage and root.is_relative_to(storage) for storage in allowed_roots):
+            raise ValueError("Checkpoint root must be an absolute directory below /shared or /eos")
 
-    eos_checkpoints = bool(
-        checkpoint_root and Path(checkpoint_root).is_relative_to("/eos")
-    )
+    eos_checkpoints = bool(checkpoint_root and Path(checkpoint_root).is_relative_to("/eos"))
 
     def request_eos_mount(task):
         kubernetes.add_pod_label(task, "home", "eos")
@@ -265,14 +250,8 @@ def build_full_comparison(
         resume_state_run_id: str = "",
     ):
         if dataset_uri:
-            dataset = dsl.importer(
-                artifact_uri=dataset_uri, artifact_class=dsl.Dataset, reimport=True
-            ).output
-            ready = (
-                check_artifact_storage()
-                .set_cpu_request("100m")
-                .set_memory_request("256Mi")
-            )
+            dataset = dsl.importer(artifact_uri=dataset_uri, artifact_class=dsl.Dataset, reimport=True).output
+            ready = check_artifact_storage().set_cpu_request("100m").set_memory_request("256Mi")
             kubernetes.set_timeout(ready, 600)
         else:
             ready = prepare_cld_full().set_cpu_request("2").set_memory_request("4Gi")
@@ -300,9 +279,7 @@ def build_full_comparison(
                 task.set_retry(num_retries=2, backoff_duration="30s", backoff_factor=2)
                 if eos_checkpoints:
                     request_eos_mount(task)
-                kubernetes.use_field_path_as_env(
-                    task, "CLD_KFP_RUN_ID", "metadata.labels['pipeline/runid']"
-                )
+                kubernetes.use_field_path_as_env(task, "CLD_KFP_RUN_ID", "metadata.labels['pipeline/runid']")
 
         for mode, component in zip(MODES, train_components):
             inputs = dict(

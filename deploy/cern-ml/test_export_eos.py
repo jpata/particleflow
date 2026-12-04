@@ -37,9 +37,7 @@ def test_dated_export_verifies_files_and_does_not_replace_an_existing_version(tm
     html.write_text("<!doctype html><title>Different</title>")
     with pytest.raises(FileExistsError):
         export_report(*args, eos_mount=eos)
-    assert (
-        target / "comparison.html"
-    ).read_text() == "<!doctype html><title>CLD comparison</title>"
+    assert (target / "comparison.html").read_text() == "<!doctype html><title>CLD comparison</title>"
     with pytest.raises(ValueError, match="do not match"):
         export_report(html, history, root, RUN_ID, RUN_DATE, 4000, 8, eos_mount=eos)
 
@@ -50,16 +48,12 @@ def test_must_name_a_safe_eos_directory_and_source_run(tmp_path):
         with pytest.raises(ValueError, match="Report root"):
             report_destination(location, RUN_ID, RUN_DATE, 4000, 4, eos_mount=eos)
     with pytest.raises(ValueError):
-        report_destination(
-            eos / "reports", "../../invalid", RUN_DATE, 4000, 4, eos_mount=eos
-        )
+        report_destination(eos / "reports", "../../invalid", RUN_DATE, 4000, 4, eos_mount=eos)
 
 
 def test_cli_names_from_pod_label_and_report_timestamp(tmp_path, monkeypatch):
     history = tmp_path / "source.json"
-    history.write_text(
-        json.dumps({"report_created_at_utc": "2026-12-03T22:56:15+00:00"})
-    )
+    history.write_text(json.dumps({"report_created_at_utc": "2026-12-03T22:56:15+00:00"}))
     wanted = []
 
     def fake_export(*settings):

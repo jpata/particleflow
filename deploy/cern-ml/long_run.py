@@ -15,9 +15,7 @@ from smoke import REPO_ROOT, finish_training
 from validation_report import JET_METRICS, SAMPLES, jet_key, read_history, write_json
 
 
-def train_command(
-    data, config, experiment, batch, steps, seconds, validation_interval, *, trial=False
-):
+def train_command(data, config, experiment, batch, steps, seconds, validation_interval, *, trial=False):
     settings = {
         "data_config": config,
         "gpus": 1,
@@ -28,15 +26,11 @@ def train_command(
         "prefetch_factor": 1,
         "nvalid": 16 if trial else 64,
         "ntest": 32,
-        "validation_test_mode": "disabled"
-        if trial
-        else ("all" if seconds is None else "final"),
+        "validation_test_mode": "disabled" if trial else ("all" if seconds is None else "final"),
         "validation_particle_metrics": "false" if trial else "true",
         "num_steps": steps,
         "val_freq": validation_interval,
-        "checkpoint_freq": steps
-        if seconds is None and steps % validation_interval
-        else validation_interval,
+        "checkpoint_freq": steps if seconds is None and steps % validation_interval else validation_interval,
         "benchmark.enabled": "true",
         "benchmark.warmup_steps": 3,
         "benchmark.sample_interval_seconds": 1.0,
@@ -75,25 +69,16 @@ def performance(summary):
     included = {
         phase: sample
         for phase, sample in phases.items()
-        if phase in ("training_loop", "train_step")
-        and sample["time_weighted_gpu_busy_percent"] is not None
+        if phase in ("training_loop", "train_step") and sample["time_weighted_gpu_busy_percent"] is not None
     }
     coverage = sum(s["gpu_busy_covered_seconds"] for s in included.values())
     return {
         "events_per_second": summary["steady_events_per_training_second"],
         "events_processed": summary["events"],
         "optimizer_steps": summary["steps"],
-        "peak_reserved_bytes": (summary["framework_memory_bytes"] or {}).get(
-            "process_peak_reserved_bytes"
-        ),
+        "peak_reserved_bytes": (summary["framework_memory_bytes"] or {}).get("process_peak_reserved_bytes"),
         "gpu_busy_percent": (
-            sum(
-                s["time_weighted_gpu_busy_percent"] * s["gpu_busy_covered_seconds"]
-                for s in included.values()
-            )
-            / coverage
-            if coverage
-            else None
+            sum(s["time_weighted_gpu_busy_percent"] * s["gpu_busy_covered_seconds"] for s in included.values()) / coverage if coverage else None
         ),
         "gpu_busy_covered_seconds": coverage,
     }
@@ -172,20 +157,11 @@ def calibrate(args, data, config, calibration, gpu_memory):
 def verify_fixed_history(history, steps, interval):
     expected = sorted({*range(interval, steps + 1, interval), steps})
     if [step for step, _ in history] != expected:
-        raise RuntimeError(
-            f"Expected validation at steps {expected}, found {[step for step, _ in history]}"
-        )
+        raise RuntimeError(f"Expected validation at steps {expected}, found {[step for step, _ in history]}")
     for step, row in history:
-        missing = [
-            jet_key(sample, key)
-            for sample in SAMPLES.values()
-            for _, key in JET_METRICS
-            if jet_key(sample, key) not in row
-        ]
+        missing = [jet_key(sample, key) for sample in SAMPLES.values() for _, key in JET_METRICS if jet_key(sample, key) not in row]
         if missing:
-            raise RuntimeError(
-                f"Step {step} is missing jet evaluation metrics: {missing}"
-            )
+            raise RuntimeError(f"Step {step} is missing jet evaluation metrics: {missing}")
 
 
 def run(args, workdir):
@@ -211,17 +187,11 @@ def run(args, workdir):
         )
         remaining, trials, calibration_elapsed = None, [], 0.0
     else:
-        chosen, trials = calibrate(
-            args, data, config, workdir / "calibration", gpu.total_memory
-        )
+        chosen, trials = calibrate(args, data, config, workdir / "calibration", gpu.total_memory)
         calibration_elapsed = time.monotonic() - started
-        remaining = (
-            args.budget_seconds - calibration_elapsed - args.finalize_reserve_seconds
-        )
+        remaining = args.budget_seconds - calibration_elapsed - args.finalize_reserve_seconds
         if remaining <= 1:
-            raise RuntimeError(
-                "Not enough time remains after calibration and the final evaluation reserve"
-            )
+            raise RuntimeError("Not enough time remains after calibration and the final evaluation reserve")
         batch = chosen["batch"]
         steps_per_second = chosen["events_per_second"] / batch
         steps = max(1, math.ceil(remaining * steps_per_second * 1.2))
@@ -230,9 +200,7 @@ def run(args, workdir):
         json.dumps(
             {
                 "selected_batch": batch,
-                "training_budget_seconds": round(remaining, 1)
-                if remaining is not None
-                else None,
+                "training_budget_seconds": round(remaining, 1) if remaining is not None else None,
                 "steps": steps,
                 "validation_interval": val_interval,
             }
@@ -305,25 +273,14 @@ def main():
     parser.add_argument("--finalize-reserve-seconds", type=int, default=65)
     parser.add_argument("--validation-seconds", type=int, default=240)
     args = parser.parse_args()
-    if (
-        args.batch_size is not None
-        and min(args.batch_size, args.steps, args.validation_interval) <= 0
-    ):
+    if args.batch_size is not None and min(args.batch_size, args.steps, args.validation_interval) <= 0:
         parser.error("--batch-size, --steps and --validation-interval must be positive")
     if min(args.batch_sizes) < 1 or args.batch_sizes != sorted(set(args.batch_sizes)):
         parser.error("--batch-sizes must be positive, unique and increasing")
-    if (
-        min(args.trial_seconds, args.finalize_reserve_seconds, args.validation_seconds)
-        < 1
-        or args.calibration_max_seconds < args.trial_seconds
-    ):
-        parser.error(
-            "time intervals must be positive and calibration must allow one trial"
-        )
+    if min(args.trial_seconds, args.finalize_reserve_seconds, args.validation_seconds) < 1 or args.calibration_max_seconds < args.trial_seconds:
+        parser.error("time intervals must be positive and calibration must allow one trial")
     if args.budget_seconds <= args.trial_seconds + args.finalize_reserve_seconds:
-        parser.error(
-            "--budget-seconds must allow a calibration trial and final evaluation"
-        )
+        parser.error("--budget-seconds must allow a calibration trial and final evaluation")
     with tempfile.TemporaryDirectory(prefix="cld-a100-") as workdir:
         run(args, Path(workdir))
 

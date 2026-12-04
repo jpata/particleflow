@@ -10,9 +10,7 @@ from compile_full import build_full_comparison
 SMOKE = ["python", "/opt/particleflow/deploy/cern-ml/smoke.py"]
 
 
-def build_pipeline(
-    image: str, gpu_product: str, long_run: bool = False, fixed_run: bool = False
-):
+def build_pipeline(image: str, gpu_product: str, long_run: bool = False, fixed_run: bool = False):
     @dsl.container_component
     def prepare_cld(dataset: dsl.Output[dsl.Dataset]):
         return dsl.ContainerSpec(
@@ -31,14 +29,17 @@ def build_pipeline(
             task.set_env_variable("HOME", "/tmp")
 
     def mount_gpu_shm(train):
-        kubernetes.empty_dir_mount(
-            train, "dataloader-shm", "/dev/shm", medium="Memory", size_limit="4Gi"
-        )
+        kubernetes.empty_dir_mount(train, "dataloader-shm", "/dev/shm", medium="Memory", size_limit="4Gi")
+
+    def training_component(implementation):
+        # Preserve the compiled task name across the mutually exclusive variants.
+        implementation.__name__ = "train_cld"
+        return dsl.container_component(implementation)
 
     if fixed_run:
 
-        @dsl.container_component
-        def train_cld(
+        @training_component
+        def train_fixed(
             dataset: dsl.Input[dsl.Dataset],
             batch_size: int,
             steps: int,
@@ -75,11 +76,9 @@ def build_pipeline(
             name="particleflow-cld-tfds-a100-fixed",
             description="Train the standard CLD recipe for a fixed number of updates on one A100.",
         )
-        def fixed_pipeline(
-            batch_size: int = 128, steps: int = 10000, validation_interval: int = 2000
-        ):
+        def fixed_pipeline(batch_size: int = 128, steps: int = 10000, validation_interval: int = 2000):
             prepare = prepare_cld()
-            train = train_cld(
+            train = train_fixed(
                 dataset=prepare.outputs["dataset"],
                 batch_size=batch_size,
                 steps=steps,
@@ -93,8 +92,8 @@ def build_pipeline(
 
     if long_run:
 
-        @dsl.container_component
-        def train_cld(
+        @training_component
+        def train_time_budget(
             dataset: dsl.Input[dsl.Dataset],
             budget_seconds: int,
             result: dsl.Output[dsl.Artifact],
@@ -124,9 +123,7 @@ def build_pipeline(
         )
         def a100_pipeline(budget_seconds: int = 1800):
             prepare = prepare_cld()
-            train = train_cld(
-                dataset=prepare.outputs["dataset"], budget_seconds=budget_seconds
-            )
+            train = train_time_budget(dataset=prepare.outputs["dataset"], budget_seconds=budget_seconds)
             configure_tasks(prepare, train)
             mount_gpu_shm(train)
 

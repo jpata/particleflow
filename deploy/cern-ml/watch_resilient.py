@@ -22,9 +22,7 @@ TRANSIENT = re.compile(
 
 
 def argo_status(session, run_id):
-    response = session.get(
-        f"{HOST}/apis/v1beta1/runs/{run_id}", timeout=15, allow_redirects=False
-    )
+    response = session.get(f"{HOST}/apis/v1beta1/runs/{run_id}", timeout=15, allow_redirects=False)
     response.raise_for_status()
     payload = response.json()
     runtime = payload.get("pipeline_runtime") or payload.get("pipelineRuntime") or {}
@@ -36,11 +34,7 @@ def argo_status(session, run_id):
 
 
 def failure_reason(session, run_id, namespace, metadata, status, extra_reasons=()):
-    failed_pods = [
-        node
-        for node in status.get("nodes", {}).values()
-        if node.get("type") == "Pod" and node.get("phase") in {"Failed", "Error"}
-    ]
+    failed_pods = [node for node in status.get("nodes", {}).values() if node.get("type") == "Pod" and node.get("phase") in {"Failed", "Error"}]
     failed_pods.sort(key=lambda node: node.get("finishedAt", ""), reverse=True)
     for node in failed_pods:
         match = TRANSIENT.search(node.get("message") or "")
@@ -49,10 +43,7 @@ def failure_reason(session, run_id, namespace, metadata, status, extra_reasons=(
     if not metadata.get("name"):
         return None
     for node in failed_pods:
-        pod_name = (
-            node.get("podName")
-            or f"{metadata['name']}-{node['templateName']}-{node['id'].rsplit('-', 1)[-1]}"
-        )
+        pod_name = node.get("podName") or f"{metadata['name']}-{node['templateName']}-{node['id'].rsplit('-', 1)[-1]}"
         response = session.get(
             f"{HOST}/k8s/pod/logs",
             params={
@@ -83,17 +74,11 @@ def watch(run_id, namespace, max_retries, interval, extra_reasons, resume_packag
     from kfp import Client
 
     token = next(
-        (
-            os.environ[key].strip()
-            for key in ("KFP_TOKEN", "KUBEFLOW_TOKEN", "TOKEN")
-            if os.environ.get(key, "").strip()
-        ),
+        (os.environ[key].strip() for key in ("KFP_TOKEN", "KUBEFLOW_TOKEN", "TOKEN") if os.environ.get(key, "").strip()),
         "",
     ).removeprefix("Bearer ")
     if not token:
-        raise SystemExit(
-            "Source the CERN token into KFP_TOKEN before starting the watcher."
-        )
+        raise SystemExit("Source the CERN token into KFP_TOKEN before starting the watcher.")
     client = Client(host=HOST, existing_token=token, namespace=namespace)
     used = 0
     last_progress = None
@@ -104,9 +89,7 @@ def watch(run_id, namespace, max_retries, interval, extra_reasons, resume_packag
     with requests.Session() as session:
         session.headers.update(Authorization=f"Bearer {token}")
         # Confirm which namespace this run belongs to before allowing any retry.
-        namespace_check = session.get(
-            f"{HOST}/apis/v2beta1/runs/{run_id}", timeout=15, allow_redirects=False
-        )
+        namespace_check = session.get(f"{HOST}/apis/v2beta1/runs/{run_id}", timeout=15, allow_redirects=False)
         namespace_check.raise_for_status()
         actual_namespace = namespace_check.json().get("namespace")
         if actual_namespace and actual_namespace != namespace:
@@ -140,29 +123,20 @@ def watch(run_id, namespace, max_retries, interval, extra_reasons, resume_packag
                     sorted(
                         (node.get("id"), node.get("finishedAt", ""))
                         for node in status.get("nodes", {}).values()
-                        if node.get("type") == "Pod"
-                        and node.get("phase") in {"Error", "Failed"}
+                        if node.get("type") == "Pod" and node.get("phase") in {"Error", "Failed"}
                     )
                 ),
             )
             if last_failure == last_retried_failure:
                 if time.monotonic() - retry_at > 120:
-                    raise SystemExit(
-                        "The retry was accepted but no new attempt was visible within two minutes."
-                    )
+                    raise SystemExit("The retry was accepted but no new attempt was visible within two minutes.")
                 time.sleep(interval)
                 continue
             if used >= max_retries:
-                raise SystemExit(
-                    f"Retry budget exhausted ({used} retries) for {run_id}."
-                )
-            reason = failure_reason(
-                session, run_id, namespace, metadata, status, extra_reasons
-            )
+                raise SystemExit(f"Retry budget exhausted ({used} retries) for {run_id}.")
+            reason = failure_reason(session, run_id, namespace, metadata, status, extra_reasons)
             if not reason:
-                raise SystemExit(
-                    f"Failure was not identified as transient for {run_id}. Check the failed pod in Kubeflow."
-                )
+                raise SystemExit(f"Failure was not identified as transient for {run_id}. Check the failed pod in Kubeflow.")
             if resume_package:
                 params = dict(run.runtime_config.parameters or {})
                 state_id = state_id or params.get("resume_state_run_id") or run_id
@@ -180,8 +154,7 @@ def watch(run_id, namespace, max_retries, interval, extra_reasons, resume_packag
                 run_id = replacement.run_id
                 last_progress = None
                 print(
-                    f"Replacement {used}/{max_retries}: {run_id}, "
-                    f"state {state_id}. Matching diagnostic: {reason}",
+                    f"Replacement {used}/{max_retries}: {run_id}, " f"state {state_id}. Matching diagnostic: {reason}",
                     flush=True,
                 )
                 time.sleep(interval)
@@ -193,9 +166,7 @@ def watch(run_id, namespace, max_retries, interval, extra_reasons, resume_packag
             )
             response.raise_for_status()
             if not 200 <= response.status_code < 300:
-                raise SystemExit(
-                    f"Kubeflow did not accept the retry (HTTP {response.status_code})."
-                )
+                raise SystemExit(f"Kubeflow did not accept the retry (HTTP {response.status_code}).")
             used += 1
             last_retried_failure, retry_at = last_failure, time.monotonic()
             print(
@@ -208,9 +179,7 @@ def watch(run_id, namespace, max_retries, interval, extra_reasons, resume_packag
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("run_id", type=lambda raw: str(UUID(raw)))
-    parser.add_argument(
-        "--namespace", required=True, help="CERN Kubeflow profile namespace."
-    )
+    parser.add_argument("--namespace", required=True, help="CERN Kubeflow profile namespace.")
     parser.add_argument("--max-retries", type=int, default=2)
     parser.add_argument("--poll-interval", type=float, default=15)
     parser.add_argument(
@@ -225,14 +194,8 @@ def main():
         help="Additional explicit marker, for example in a fault-injection test.",
     )
     args = parser.parse_args()
-    if (
-        args.max_retries < 0
-        or args.poll_interval <= 0
-        or any(not marker for marker in args.retry_on_log_marker)
-    ):
-        parser.error(
-            "Use a nonnegative retry limit, a positive polling interval, and nonempty markers."
-        )
+    if args.max_retries < 0 or args.poll_interval <= 0 or any(not marker for marker in args.retry_on_log_marker):
+        parser.error("Use a nonnegative retry limit, a positive polling interval, and nonempty markers.")
     if args.resume_package and not args.resume_package.is_file():
         parser.error("--resume-package must be the existing pipeline YAML")
     sys.exit(

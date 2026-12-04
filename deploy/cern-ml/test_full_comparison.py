@@ -84,9 +84,7 @@ def test_comparison_rejects_mismatches_and_aligns_all_panels():
         assert list(axis.get_xticks()) == [0, *steps]
         assert len(axis.get_legend_handles_labels()[1]) == 3
     rows["tracks-clusters"]["protocol"]["seed"] = 0
-    with pytest.raises(
-        ValueError, match="dataset, protocol, input kind or validation schedule differs"
-    ):
+    with pytest.raises(ValueError, match="dataset, protocol, input kind or validation schedule differs"):
         check_comparability(rows)
 
 
@@ -147,9 +145,7 @@ def test_missing_gpu_samples_use_none_instead_of_fabricating_zero(tmp_path):
     session = tmp_path / "benchmark" / "single"
     session.mkdir(parents=True)
     (session / "summary.json").write_text(json.dumps({"worker_elapsed_seconds": 3}))
-    (session / "telemetry.jsonl").write_text(
-        json.dumps({"elapsed_seconds": 1, "gpu": None}) + "\n"
-    )
+    (session / "telemetry.jsonl").write_text(json.dumps({"elapsed_seconds": 1, "gpu": None}) + "\n")
     gpu = read_gpu_measurements(tmp_path)
     assert gpu["sampled_vram_peak_gib"] is gpu["overall_busy_percent"] is None
     payload = {"points": [{"step": 4000, "jets": {}}], "gpu": gpu}
@@ -206,15 +202,10 @@ def test_gpu_attempts_keep_interrupted_measurements_and_do_not_bridge(tmp_path):
             + "\n"
             for elapsed in (0, 1)
         )
-        (directory / "telemetry.jsonl").write_text(
-            telemetry + ('{"interrupted":' if index == 1 else "")
-        )
+        (directory / "telemetry.jsonl").write_text(telemetry + ('{"interrupted":' if index == 1 else ""))
     gpu = read_gpu_measurements(tmp_path)
     assert gpu["attempts"] == 2
     assert gpu["profiled_seconds"] == 2
     assert gpu["busy_covered_seconds"] == 2
     assert gpu["overall_busy_percent"] == 30
-    assert any(
-        point["elapsed_seconds"] == 1 and point["busy_percent"] is None
-        for point in gpu["bins"]
-    )
+    assert any(point["elapsed_seconds"] == 1 and point["busy_percent"] is None for point in gpu["bins"])

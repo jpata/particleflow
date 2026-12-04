@@ -68,14 +68,8 @@ def verify_dataset(data_dir):
         for split in ("train", "test"):
             events = builder.as_data_source(split=split)
             event = events[0]
-            if not len(event["ytarget_particles"]) or not all(
-                len(event[f"X_{kind}"])
-                for elements, _ in MODES.values()
-                for kind in elements
-            ):
-                raise ValueError(
-                    f"{sample}/{split} did not decode all four detector input kinds"
-                )
+            if not len(event["ytarget_particles"]) or not all(len(event[f"X_{kind}"]) for elements, _ in MODES.values() for kind in elements):
+                raise ValueError(f"{sample}/{split} did not decode all four detector input kinds")
             counts[sample][split] = len(events)
     return {
         "hub_repo": HF_REPO,
@@ -100,10 +94,7 @@ def prepare(args):
             token=False,
             local_dir=root,
             max_workers=4,
-            allow_patterns=[
-                f"{DATA_SUBDIR}/{sample}/{CONFIG}/{VERSION}/*"
-                for sample in SAMPLES.values()
-            ],
+            allow_patterns=[f"{DATA_SUBDIR}/{sample}/{CONFIG}/{VERSION}/*" for sample in SAMPLES.values()],
         )
         manifest = verify_dataset(root / DATA_SUBDIR)
         write_json(root / "dataset.json", manifest)
@@ -158,9 +149,7 @@ def train_command(args, data_dir, experiment, extra=None):
 def extract_measurements(history, steps, interval):
     expected = sorted({*range(interval, steps + 1, interval), steps})
     if [step for step, _ in history] != expected:
-        raise ValueError(
-            f"Expected validation at steps {expected}, found {[step for step, _ in history]}"
-        )
+        raise ValueError(f"Expected validation at steps {expected}, found {[step for step, _ in history]}")
     compact = []
     for step, row in history:
         valid = row["valid"]
@@ -171,23 +160,15 @@ def extract_measurements(history, steps, interval):
             "target_count": valid[TARGET_COUNT],
         }
         if not all(finite_value(v) == v for v in point.values()):
-            raise ValueError(
-                f"Missing or non-finite validation metric at step {step}: {point}"
-            )
+            raise ValueError(f"Missing or non-finite validation metric at step {step}: {point}")
         jets = {}
         for sample in SAMPLES.values():
             values = {}
             for label, key in JET_METRICS:
                 if jet_key(sample, key) not in row:
-                    raise ValueError(
-                        f"Missing jet evaluation for {sample} at step {step}: {key}"
-                    )
+                    raise ValueError(f"Missing jet evaluation for {sample} at step {step}: {key}")
                 value = jet_value(row, sample, key)
-                values[label] = (
-                    value
-                    if value is not None and finite_value(value) == value
-                    else None
-                )
+                values[label] = value if value is not None and finite_value(value) == value else None
             jets[sample] = values
         compact.append({**point, "jets": jets})
     return compact
@@ -229,9 +210,7 @@ def summarize_gpu(samples, summary, device):
             sampled_peak = vram if sampled_peak is None else max(sampled_peak, vram)
 
     duration = summary.get("worker_elapsed_seconds")
-    reserved = (summary.get("framework_memory_bytes") or {}).get(
-        "process_peak_reserved_bytes"
-    )
+    reserved = (summary.get("framework_memory_bytes") or {}).get("process_peak_reserved_bytes")
     bins = []
     if buckets:
         for index in range(max(buckets) + 1):
@@ -247,9 +226,7 @@ def summarize_gpu(samples, summary, device):
     return {
         "device": device.get("name"),
         "capacity_gib": capacity / GIB if capacity else None,
-        "sampled_vram_peak_gib": sampled_peak / GIB
-        if sampled_peak is not None
-        else None,
+        "sampled_vram_peak_gib": sampled_peak / GIB if sampled_peak is not None else None,
         "pytorch_reserved_peak_gib": reserved / GIB if reserved is not None else None,
         "overall_busy_percent": busy_area / covered if covered else None,
         "busy_covered_seconds": covered,
@@ -261,21 +238,13 @@ def summarize_gpu(samples, summary, device):
 
 def _read_gpu_attempt(directory):
     metadata = directory / "metadata.json"
-    device = (
-        (json.loads(metadata.read_text()).get("device") or {})
-        if metadata.is_file()
-        else {}
-    )
+    device = (json.loads(metadata.read_text()).get("device") or {}) if metadata.is_file() else {}
     summary_path = directory / "summary.json"
     summary = json.loads(summary_path.read_text()) if summary_path.is_file() else {}
     telemetry = directory / "telemetry.jsonl"
     # An interrupted pod may leave a partially written final line.
     samples = (
-        [
-            json.loads(line)
-            for line in telemetry.read_text().splitlines(keepends=True)
-            if line.endswith("\n") and line.strip()
-        ]
+        [json.loads(line) for line in telemetry.read_text().splitlines(keepends=True) if line.endswith("\n") and line.strip()]
         if telemetry.is_file()
         else []
     )
@@ -301,22 +270,15 @@ def read_gpu_measurements(experiment):
     for gpu in all_gpu:
         duration = gpu["profiled_seconds"] or 0
         if bins and gpu["bins"]:
-            bins.append(
-                {"elapsed_seconds": offset, "busy_percent": None, "vram_peak_gib": None}
-            )
-        bins.extend(
-            {**row, "elapsed_seconds": offset + row["elapsed_seconds"]}
-            for row in gpu["bins"]
-        )
+            bins.append({"elapsed_seconds": offset, "busy_percent": None, "vram_peak_gib": None})
+        bins.extend({**row, "elapsed_seconds": offset + row["elapsed_seconds"]} for row in gpu["bins"])
         offset += duration
         if gpu["overall_busy_percent"] is not None:
             covered += gpu["busy_covered_seconds"]
             weighted += gpu["busy_covered_seconds"] * gpu["overall_busy_percent"]
     result = dict(all_gpu[-1])
     for key in ("sampled_vram_peak_gib", "pytorch_reserved_peak_gib"):
-        result[key] = max(
-            (gpu[key] for gpu in all_gpu if gpu[key] is not None), default=None
-        )
+        result[key] = max((gpu[key] for gpu in all_gpu if gpu[key] is not None), default=None)
     return {
         **result,
         "bins": bins,
@@ -330,13 +292,9 @@ def read_gpu_measurements(experiment):
 def latest_checkpoint(state, validation_interval):
     import torch
 
-    for checkpoint in sorted(
-        (state / "checkpoints").glob("checkpoint-*.pth"), reverse=True
-    ):
+    for checkpoint in sorted((state / "checkpoints").glob("checkpoint-*.pth"), reverse=True):
         try:
-            extra = torch.load(checkpoint, map_location="cpu", weights_only=True)[
-                "extra_state"
-            ]
+            extra = torch.load(checkpoint, map_location="cpu", weights_only=True)["extra_state"]
             step = int(checkpoint.stem.split("-")[-1])
             if step != extra["step"]:
                 raise ValueError("step in checkpoint differs from its filename")
@@ -373,17 +331,13 @@ def training_protocol(args):
 
 def scoped_checkpoint_directory(root, run_id, mountinfo=Path("/proc/self/mountinfo")):
     if root.is_relative_to("/shared"):
-        if not any(
-            row.split()[4] == "/shared" for row in mountinfo.read_text().splitlines()
-        ):
+        if not any(row.split()[4] == "/shared" for row in mountinfo.read_text().splitlines()):
             raise RuntimeError("The CERN /shared mount is not available")
     elif root.is_relative_to("/eos"):
         if not Path("/eos").is_dir():
             raise RuntimeError("The CERN EOS mount is not available")
     else:
-        raise ValueError(
-            "Run-scoped checkpoints require a directory below /shared or /eos"
-        )
+        raise ValueError("Run-scoped checkpoints require a directory below /shared or /eos")
     return root / str(UUID(run_id))
 
 
@@ -393,9 +347,7 @@ def train(args):
     if not torch.cuda.is_available():
         raise RuntimeError("The full CLD training task requires a GPU")
     if args.scope_state_to_run:
-        args.state_dir = scoped_checkpoint_directory(
-            args.state_dir, args.resume_state_run_id or os.environ["CLD_KFP_RUN_ID"]
-        )
+        args.state_dir = scoped_checkpoint_directory(args.state_dir, args.resume_state_run_id or os.environ["CLD_KFP_RUN_ID"])
         args.state_dir.mkdir(parents=True, exist_ok=True)
         # Leave HOME to admission while the pod is being configured, but keep
         # plotting and library caches off the checkpoint filesystem.
@@ -414,7 +366,9 @@ def train(args):
             HF_REVISION,
             CONFIG,
             VERSION,
-        ) or set(dataset["split_counts"]) != set(SAMPLES.values()):
+        ) or set(
+            dataset["split_counts"]
+        ) != set(SAMPLES.values()):
             raise ValueError(f"Unexpected CLD training manifest: {dataset}")
         experiment = root / "training"
         experiment.mkdir()
@@ -427,9 +381,7 @@ def train(args):
                 "dataset": dataset,
                 "mode": args.mode,
                 "protocol": protocol,
-                "recipe_sha256": sha256(
-                    (REPO_ROOT / "particleflow_spec.yaml").read_bytes()
-                ).hexdigest(),
+                "recipe_sha256": sha256((REPO_ROOT / "particleflow_spec.yaml").read_bytes()).hexdigest(),
             }
             if manifest.is_file():
                 if json.loads(manifest.read_text()) != identity:
@@ -441,13 +393,8 @@ def train(args):
                 pending.replace(manifest)
             stop = args.stop_at or args.steps
             if args.segments:
-                if (
-                    args.steps % args.segments
-                    or (args.steps // args.segments) % args.validation_interval
-                ):
-                    raise ValueError(
-                        "Segments must divide total steps and end on validation boundaries"
-                    )
+                if args.steps % args.segments or (args.steps // args.segments) % args.validation_interval:
+                    raise ValueError("Segments must divide total steps and end on validation boundaries")
                 stop = args.steps // args.segments * args.segment_index
             if stop > args.steps:
                 raise ValueError("Segment cannot exceed scheduled training steps")
@@ -472,13 +419,9 @@ def train(args):
                 print(f"Durable segment complete at step {step}", flush=True)
                 return
         else:
-            subprocess.run(
-                train_command(args, data_dir, experiment), cwd=REPO_ROOT, check=True
-            )
+            subprocess.run(train_command(args, data_dir, experiment), cwd=REPO_ROOT, check=True)
             checkpoint = experiment / "checkpoints" / f"checkpoint-{args.steps:02d}.pth"
-        points = extract_measurements(
-            read_history(source / "history"), args.steps, args.validation_interval
-        )
+        points = extract_measurements(read_history(source / "history"), args.steps, args.validation_interval)
         saved = torch.load(checkpoint, map_location="cpu", weights_only=True)
         if saved["extra_state"]["step"] != args.steps or not saved["model_state_dict"]:
             raise ValueError("Invalid final checkpoint")
@@ -498,9 +441,7 @@ def train(args):
             json.dumps(
                 {
                     **payload,
-                    "gpu": {
-                        k: v for k, v in (payload["gpu"] or {}).items() if k != "bins"
-                    },
+                    "gpu": {k: v for k, v in (payload["gpu"] or {}).items() if k != "bins"},
                 }
             ),
             flush=True,
@@ -514,13 +455,7 @@ def final_scalars(payload):
     metrics = {k: v for k, v in row.items() if k != "jets"}
     for sample, values in row["jets"].items():
         short = sample.removeprefix("cld_edm_").removesuffix("_full")
-        metrics.update(
-            {
-                f"{short}_{key}": value
-                for key, value in values.items()
-                if value is not None
-            }
-        )
+        metrics.update({f"{short}_{key}": value for key, value in values.items() if value is not None})
     gpu = payload.get("gpu") or {}
     for key in (
         "capacity_gib",
@@ -533,17 +468,13 @@ def final_scalars(payload):
         if math.isfinite(finite_value(gpu.get(key))):
             metrics[f"gpu_{key}"] = gpu[key]
     if gpu.get("profiled_seconds") and gpu.get("busy_covered_seconds") is not None:
-        metrics["gpu_busy_coverage_percent"] = min(
-            100.0, 100 * gpu["busy_covered_seconds"] / gpu["profiled_seconds"]
-        )
+        metrics["gpu_busy_coverage_percent"] = min(100.0, 100 * gpu["busy_covered_seconds"] / gpu["profiled_seconds"])
     return metrics
 
 
 def check_comparability(histories):
     if set(histories) != set(MODES):
-        raise ValueError(
-            f"Expected exactly the three CLD input modes, got {sorted(histories)}"
-        )
+        raise ValueError(f"Expected exactly the three CLD input modes, got {sorted(histories)}")
     all_runs = list(histories.values())
     reference = all_runs[0]
     settings = reference["protocol"]
@@ -564,9 +495,7 @@ def check_comparability(histories):
             or payload["elements"] != list(MODES[mode][0])
             or [p["step"] for p in payload["points"]] != steps
         ):
-            raise ValueError(
-                f"Cannot compare {mode}: dataset, protocol, input kind or validation schedule differs"
-            )
+            raise ValueError(f"Cannot compare {mode}: dataset, protocol, input kind or validation schedule differs")
     return steps, settings
 
 
@@ -578,9 +507,7 @@ def comparison_figure(histories, steps):
     axes = fig.subplots(3, 3, sharex=True)
 
     def panel(ax, title, getter, *, fraction=False, response=False):
-        for (mode, (_, label)), color, marker in zip(
-            MODES.items(), MODE_COLORS, ("o", "s", "^")
-        ):
+        for (mode, (_, label)), color, marker in zip(MODES.items(), MODE_COLORS, ("o", "s", "^")):
             ys = [finite_value(getter(row)) for row in histories[mode]["points"]]
             ax.plot(
                 steps,
@@ -603,9 +530,7 @@ def comparison_figure(histories, steps):
             ax.spines[spine].set_visible(False)
 
     panel(axes[0, 0], "Validation loss", lambda p: p["validation_loss"])
-    panel(
-        axes[0, 1], "Validation particle F1", lambda p: p["particle_f1"], fraction=True
-    )
+    panel(axes[0, 1], "Validation particle F1", lambda p: p["particle_f1"], fraction=True)
     panel(axes[0, 2], "Target particles per event", lambda p: p["target_count"])
     for index, (label, sample) in enumerate(SAMPLES.items()):
         panel(
@@ -703,9 +628,7 @@ def gpu_html(histories, gpu_png):
         return f"{value:.1f}{suffix}" if math.isfinite(finite_value(value)) else "—"
 
     if not any(payload.get("gpu") for payload in histories.values()):
-        return (
-            "<h2>GPU telemetry</h2><p>No GPU telemetry was retained for this run.</p>"
-        )
+        return "<h2>GPU telemetry</h2><p>No GPU telemetry was retained for this run.</p>"
     rows = []
     for mode, (_, label) in MODES.items():
         values = final_scalars(histories[mode])
@@ -716,11 +639,7 @@ def gpu_html(histories, gpu_png):
             display(values.get("gpu_pytorch_reserved_peak_gib")),
             display(values.get("gpu_capacity_gib")),
         )
-        rows.append(
-            f"<tr><th scope='row'>{html.escape(label)}</th>"
-            + "".join(f"<td>{cell}</td>" for cell in cells)
-            + "</tr>"
-        )
+        rows.append(f"<tr><th scope='row'>{html.escape(label)}</th>" + "".join(f"<td>{cell}</td>" for cell in cells) + "</tr>")
     plot = (
         ""
         if gpu_png is None
@@ -746,11 +665,7 @@ def compare(args):
     steps, settings = check_comparability(histories)
     with rc_context(rc=rcParamsDefault):
         png = figure_png(comparison_figure(histories, steps))
-        gpu_png = (
-            figure_png(gpu_figure(histories))
-            if any((entry.get("gpu") or {}).get("bins") for entry in entries)
-            else None
-        )
+        gpu_png = figure_png(gpu_figure(histories)) if any((entry.get("gpu") or {}).get("bins") for entry in entries) else None
     encoded = base64.b64encode(png).decode("ascii")
     revision = next(iter(histories.values()))["dataset"]["hub_revision"]
     report = f"""<!doctype html>
@@ -790,11 +705,7 @@ and {settings["test_events_per_sample"]} jet inference events. They are training
     if args.kfp_executor_input:
         write_kfp_metrics(
             args.kfp_executor_input,
-            {
-                f"{mode.replace('-', '_')}_{key}": value
-                for mode, payload in histories.items()
-                for key, value in final_scalars(payload).items()
-            },
+            {f"{mode.replace('-', '_')}_{key}": value for mode, payload in histories.items() for key, value in final_scalars(payload).items()},
         )
 
 
@@ -819,9 +730,7 @@ def main():
     train_cli.add_argument("--steps", type=positive_int, default=10000)
     train_cli.add_argument("--validation-interval", type=positive_int, default=2000)
     train_cli.add_argument("--batch-size", type=positive_int, default=BATCH_SIZE)
-    train_cli.add_argument(
-        "--validation-events", type=positive_int, default=VALIDATION_EVENTS
-    )
+    train_cli.add_argument("--validation-events", type=positive_int, default=VALIDATION_EVENTS)
     train_cli.add_argument("--test-events", type=positive_int, default=TEST_EVENTS)
     train_cli.add_argument("--history-output", type=Path)
     train_cli.add_argument("--checkpoint-output", type=Path)
@@ -845,23 +754,15 @@ def main():
     compare_cli.set_defaults(action=compare)
     args = parser.parse_args()
     if args.command == "train":
-        if bool(args.segments) != bool(args.segment_index) or (
-            args.segments and (args.stop_at or args.segment_index > args.segments)
-        ):
+        if bool(args.segments) != bool(args.segment_index) or (args.segments and (args.stop_at or args.segment_index > args.segments)):
             parser.error("Set a segment index within --segments, or use --stop-at")
-        if (
-            args.stop_at or args.segments or args.scope_state_to_run
-        ) and not args.state_dir:
+        if (args.stop_at or args.segments or args.scope_state_to_run) and not args.state_dir:
             parser.error("Segment training requires --state-dir")
         if args.resume_state_run_id and not args.scope_state_to_run:
             parser.error("--resume-state-run-id requires --scope-state-to-run")
-        intermediate = (args.stop_at and args.stop_at < args.steps) or (
-            args.segments and args.segment_index < args.segments
-        )
+        intermediate = (args.stop_at and args.stop_at < args.steps) or (args.segments and args.segment_index < args.segments)
         if not intermediate and (not args.history_output or not args.checkpoint_output):
-            parser.error(
-                "Final training requires --history-output and --checkpoint-output"
-            )
+            parser.error("Final training requires --history-output and --checkpoint-output")
     args.action(args)
 
 

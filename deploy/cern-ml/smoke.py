@@ -50,9 +50,7 @@ def prepare(args):
         repo_id=HF_REPO,
         repo_type="dataset",
         revision=HF_REVISION,
-        allow_patterns=[
-            f"{DATA_SUBDIR}/{name}/{TFDS_CONFIG}/{TFDS_VERSION}/*" for name in DATASETS
-        ],
+        allow_patterns=[f"{DATA_SUBDIR}/{name}/{TFDS_CONFIG}/{TFDS_VERSION}/*" for name in DATASETS],
         local_dir=downloaded,
         token=False,
         max_workers=4,
@@ -110,9 +108,7 @@ def train_from_manifest(args, manifest):
     if args.validation_interval < 1:
         raise ValueError("--validation-interval must be positive")
     if args.gpus and not torch.cuda.is_available():
-        raise RuntimeError(
-            "The training task requested a GPU, but PyTorch cannot see CUDA"
-        )
+        raise RuntimeError("The training task requested a GPU, but PyTorch cannot see CUDA")
     device = torch.cuda.get_device_name(0) if args.gpus else "cpu"
     print(f"Training device: {device} (PyTorch {torch.__version__})", flush=True)
 
@@ -167,9 +163,7 @@ def train_from_manifest(args, manifest):
         "--checkpoint_freq",
         str(args.steps),
     ]
-    subprocess.run(
-        command, cwd=REPO_ROOT, env={**os.environ, "KERAS_BACKEND": "torch"}, check=True
-    )
+    subprocess.run(command, cwd=REPO_ROOT, env={**os.environ, "KERAS_BACKEND": "torch"}, check=True)
 
     finish_training(args, manifest, experiment, device, args.steps)
 
@@ -241,9 +235,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     subparsers = parser.add_subparsers(dest="command", required=True)
     prep = subparsers.add_parser("prepare")
-    prep.add_argument(
-        "--runs-root", type=Path, default=Path(tempfile.gettempdir()) / "cld-tfds"
-    )
+    prep.add_argument("--runs-root", type=Path, default=Path(tempfile.gettempdir()) / "cld-tfds")
     prep.add_argument(
         "--manifest-output",
         type=Path,
@@ -290,14 +282,8 @@ def main():
     training.set_defaults(run=train)
 
     args = parser.parse_args()
-    if (
-        args.command == "train"
-        and args.dataset_input
-        and (not args.result_output or args.report_output)
-    ):
-        training.error(
-            "--dataset-input requires --result-output and cannot be used with --report-output"
-        )
+    if args.command == "train" and args.dataset_input and (not args.result_output or args.report_output):
+        training.error("--dataset-input requires --result-output and cannot be used with --report-output")
     args.run(args)
 
 

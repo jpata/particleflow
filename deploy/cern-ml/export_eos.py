@@ -9,19 +9,10 @@ from pathlib import Path
 from uuid import UUID, uuid4
 
 
-def report_destination(
-    root, run_id, run_date, steps, batch_size, *, eos_mount=Path("/eos")
-):
+def report_destination(root, run_id, run_date, steps, batch_size, *, eos_mount=Path("/eos")):
     # Validate lexical containment before accessing the mount.
-    if (
-        not root.is_absolute()
-        or not root.is_relative_to(eos_mount)
-        or root == eos_mount
-        or ".." in root.parts
-    ):
-        raise ValueError(
-            f"Report root must be an absolute directory below {eos_mount}: {root}"
-        )
+    if not root.is_absolute() or not root.is_relative_to(eos_mount) or root == eos_mount or ".." in root.parts:
+        raise ValueError(f"Report root must be an absolute directory below {eos_mount}: {root}")
     if steps < 1 or batch_size < 1:
         raise ValueError("Steps and batch size must be positive")
     version = f"{steps // 1000}k" if steps % 1000 == 0 else str(steps)
@@ -31,9 +22,7 @@ def report_destination(
 def write_once(path, content):
     if path.exists():
         if path.read_bytes() != content:
-            raise FileExistsError(
-                f"Refusing to overwrite different report content at {path}"
-            )
+            raise FileExistsError(f"Refusing to overwrite different report content at {path}")
         return
     # Publish only a complete file. Stage it in the target directory so the rename stays on EOS.
     temp = path.with_name(f".{path.name}.{uuid4().hex}")
@@ -42,9 +31,7 @@ def write_once(path, content):
             staged.write(content)
         if path.exists():
             if path.read_bytes() != content:
-                raise FileExistsError(
-                    f"Refusing to overwrite different report content at {path}"
-                )
+                raise FileExistsError(f"Refusing to overwrite different report content at {path}")
         else:
             temp.replace(path)
     finally:
@@ -64,30 +51,21 @@ def export_report(
     *,
     eos_mount=Path("/eos"),
 ):
-    target = report_destination(
-        root, run_id, run_date, steps, batch_size, eos_mount=eos_mount
-    )
+    target = report_destination(root, run_id, run_date, steps, batch_size, eos_mount=eos_mount)
     if not eos_mount.is_dir():
         raise FileNotFoundError(f"EOS mount is not available at {eos_mount}")
     html, history = html_path.read_bytes(), history_path.read_bytes()
     combined = json.loads(history)
     if not html.lstrip().startswith(b"<!doctype html>") or not combined.get("modes"):
         raise ValueError("Empty or invalid comparison artifacts")
-    if combined["validation_steps"][-1] != steps or any(
-        data["protocol"]["batch_size"] != batch_size
-        for data in combined["modes"].values()
-    ):
-        raise ValueError(
-            "The source artifacts do not match the requested export version"
-        )
+    if combined["validation_steps"][-1] != steps or any(data["protocol"]["batch_size"] != batch_size for data in combined["modes"].values()):
+        raise ValueError("The source artifacts do not match the requested export version")
     target.mkdir(parents=True, exist_ok=True)
     # Check both existing destinations before writing either one.
     files = {"comparison.json": history, "comparison.html": html}
     for name, content in files.items():
         if (target / name).exists() and (target / name).read_bytes() != content:
-            raise FileExistsError(
-                f"Different report content already exists at {target / name}"
-            )
+            raise FileExistsError(f"Different report content already exists at {target / name}")
     for name, content in files.items():
         write_once(target / name, content)
     return {
@@ -116,18 +94,10 @@ def main():
     args = parser.parse_args()
     run_id = os.environ.get("CLD_KFP_RUN_ID") if args.run_id == "auto" else args.run_id
     if not run_id:
-        parser.error(
-            "The export needs the source run's UUID (via --run-id or CLD_KFP_RUN_ID)"
-        )
-    timestamp = (
-        json.loads(args.history.read_text()).get("report_created_at_utc")
-        if args.run_date == "auto"
-        else args.run_date
-    )
+        parser.error("The export needs the source run's UUID (via --run-id or CLD_KFP_RUN_ID)")
+    timestamp = json.loads(args.history.read_text()).get("report_created_at_utc") if args.run_date == "auto" else args.run_date
     if not timestamp:
-        parser.error(
-            "Use --run-date for a comparison history without a report creation timestamp"
-        )
+        parser.error("Use --run-date for a comparison history without a report creation timestamp")
     run_date = date.fromisoformat(timestamp[:10])
     print(
         json.dumps(
