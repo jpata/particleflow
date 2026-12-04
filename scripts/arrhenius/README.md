@@ -46,3 +46,43 @@ sbatch -A "$ARRHENIUS_GPU_ACCOUNT" \
 Experiments and checkpoints are stored under `$ARRHENIUS_WORK_DIR/experiments`.
 See the [Arrhenius Quick Start](https://user.naiss.se/arrhenius_hpc/quickstart/)
 for cluster access, storage and job management.
+
+## GPU energy
+
+The launcher records the allocated GPU's NVML cumulative energy counter before
+training, every five seconds, and on normal exit. In
+`$ARRHENIUS_WORK_DIR/energy/gpu-energy-*.csv`, the last
+`cumulative_gpu_energy_j` value is the measured GPU energy in joules.
+If the job is killed before cleanup, the last flushed row is a partial total.
+This does not measure CPU or whole-node energy. An observer attached after
+training starts uses scope `attached` and measures only from its first sample.
+
+## Equal-exposure CLD hit benchmark
+
+Stage configuration 1, version 1.0.0, for the three 365 GeV CLD
+`*_full` samples (ttbar, inclusive qq, and fully hadronic WW). The 91 GeV
+Z samples are excluded from both training and validation. Keep the same
+data revision for all variants. Preview or submit from the login node:
+
+```bash
+bash scripts/arrhenius/submit_cld_benchmark.sh --dry-run
+bash scripts/arrhenius/submit_cld_benchmark.sh --submit
+```
+
+The jobs use 1, 2, and 4 GPUs, eight events per GPU, and 10,000, 5,000, and
+2,500 updates, respectively. Each sees 80,000 event presentations. Peak
+learning rates are 0.001, 0.002, and 0.004. The submitter requests 64 GiB
+of host RAM for two GPUs and 128 GiB for four GPUs, matching the successful
+pilots. The one-GPU job uses the partition default.
+
+Validation runs only at the end. Recovery checkpoints are written at
+40,000 and 80,000 event presentations without adding a validation pass.
+Particle-level metrics and the additional test-inference pass are disabled.
+Report final unweighted validation loss as the main quality metric and
+weighted loss as a secondary metric from `history/step_*.json`, since
+task weights are calibrated separately in each run.
+
+The benchmark recorder excludes the first 100 steps from steady-state
+throughput. Report aggregate events/s and hits/s separately from end-to-end
+wall time, which includes startup and final validation. For a multi-GPU energy log, the
+last `all_gpus` row contains the sum across the allocated GPUs.

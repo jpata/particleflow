@@ -35,5 +35,28 @@ if ! "$dry_run" && [[ ! -r "$MLPF_CLD_DATA_DIR/cld_edm_ttbar_full/1/1.0.0/datase
   exit 1
 fi
 
-exec python3 scripts/training/run_scenario.py \
+if ! "$dry_run"; then
+  mkdir -p "$ARRHENIUS_WORK_DIR/energy"
+  energy_csv="$ARRHENIUS_WORK_DIR/energy/gpu-energy-${SLURM_JOB_ID:-interactive}-$(date -u +%Y%m%dT%H%M%S)-$$.csv"
+  python3 scripts/arrhenius/gpu_energy.py --scope training "$energy_csv" &
+  energy_pid=$!
+  stop_energy() {
+    kill -TERM "$energy_pid" 2>/dev/null || true
+    wait "$energy_pid" || echo "GPU energy logging did not exit cleanly." >&2
+  }
+  trap stop_energy EXIT
+  for ((attempt=0; attempt<100; attempt++)); do
+    if [[ -s $energy_csv ]] || ! kill -0 "$energy_pid" 2>/dev/null; then break; fi
+    sleep 0.1
+  done
+  if [[ -s $energy_csv ]]; then
+    echo "GPU energy log: $energy_csv"
+  else
+    echo "GPU energy baseline was not recorded before training." >&2
+    stop_energy
+    trap - EXIT
+  fi
+fi
+
+python3 scripts/training/run_scenario.py \
   --scenario "$scenario" --platform configs/training/platforms/arrhenius_gh200.yaml "$@"
