@@ -18,8 +18,13 @@ if [[ $backbone == both ]]; then backbones=(heptv2 attention); fi
 export ARRHENIUS_WORK_DIR
 export MLPF_CLD_DATA_DIR="${MLPF_CLD_DATA_DIR:-$ARRHENIUS_WORK_DIR/tfds}"
 export ARRHENIUS_SCENARIO=configs/training/scenarios/cld_arrhenius_equal_events.yaml
+export ARRHENIUS_IMAGE="${ARRHENIUS_IMAGE:-$ARRHENIUS_WORK_DIR/images/particleflow-gh200-cu128.sif}"
 
 if "$submit"; then
+  if [[ ! -r $ARRHENIUS_IMAGE ]]; then
+    echo "Missing Arrhenius training image: $ARRHENIUS_IMAGE" >&2
+    exit 1
+  fi
   python3 - "$MLPF_CLD_DATA_DIR" <<'PYTHON'
 import json
 from pathlib import Path

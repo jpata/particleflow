@@ -12,12 +12,11 @@ interactive -A "$ARRHENIUS_GPU_ACCOUNT" -p gpu --gpus 1 -n 1 -c 8 -t 01:00:00
 ```
 
 On the GPU node, confirm `uname -m` reports `aarch64` and `nvidia-smi` shows
-the allocated GH200. Install from the existing ARM lockfile. The validated
-stack uses Python 3.11 and PyTorch 2.11.0+cu128; no host CUDA compiler was needed.
-
-```bash
-MLPF_GH200_ENV="$ARRHENIUS_WORK_DIR/venv" bash scripts/empireai/setup_env.sh
-```
+the allocated GH200. The launcher uses the
+[Apptainer image](#apptainer-image-for-the-locked-arm-environment) by default,
+without a host virtual environment. Set `ARRHENIUS_IMAGE` to use a different
+ARM64 SIF. The default image is
+`$ARRHENIUS_WORK_DIR/images/particleflow-gh200-cu128.sif`.
 
 Place the complete [CLD ttbar full TFDS configuration 1](https://huggingface.co/datasets/jpata/particleflow/tree/main/tensorflow_datasets/cld/cld_edm_ttbar_full/1/1.0.0)
 under `$ARRHENIUS_WORK_DIR/tfds/cld_edm_ttbar_full/1/1.0.0/`, including train
@@ -101,3 +100,32 @@ Pilot the attention variants at eight events per GPU before a full run. Flash
 attention avoids materializing dense attention scores, but global attention
 still does quadratic work in the number of hits. HEPTv2 pilot results do not
 establish attention throughput or memory fit.
+
+## Apptainer image for the locked ARM environment
+
+The [GH200 definition](gh200-training.def) packages the existing
+`envs/empireai-gh200/uv.lock` with Python 3.11.18 and PyTorch 2.11.0+cu128.
+Build on an Arrhenius GPU node and keep the output on project storage. The
+build uses node-local scratch for unpacked files and the Apptainer cache.
+The published image is `$ARRHENIUS_WORK_DIR/images/particleflow-gh200-cu128.sif`.
+
+From the repository root, submit the build and the optional two-GPU check
+with the same exported account and work directory used above:
+
+```bash
+mkdir -p "$ARRHENIUS_WORK_DIR/images"
+image_build=$(sbatch --parsable -A "$ARRHENIUS_GPU_ACCOUNT" \
+  --output="$ARRHENIUS_WORK_DIR/images/build-gh200-%j.log" \
+  scripts/arrhenius/build_gh200_image.sbatch)
+sbatch -A "$ARRHENIUS_GPU_ACCOUNT" --dependency="afterok:$image_build" \
+  --kill-on-invalid-dep=yes --output="$ARRHENIUS_WORK_DIR/images/smoke-gh200-ddp-%j.log" \
+  scripts/arrhenius/smoke_gh200_image_ddp.sbatch
+```
+
+The build script verifies CUDA and runs two real-data CLD training steps and
+final validation with each backbone before publishing the image. The DDP
+check repeats both recipes on two GH200s. The smoke jobs bind the checkout
+and TFDS data from project storage, preserve Slurm's GPU visibility, and
+place transient runtime caches on node-local disk. They do not use or
+delete the host virtual environment. For a containerized execution example
+with explicit GPU and cache settings, see the smoke scripts.
