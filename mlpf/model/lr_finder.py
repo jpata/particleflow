@@ -30,6 +30,7 @@ from torch.utils.tensorboard import SummaryWriter
 from mlpf.conf import LRFinderConfig, MLPFConfig
 from mlpf.logger import _logger
 from mlpf.model.training import UNIT_REGRESSION_WEIGHTS, UNWEIGHTED_TOTAL, train_step
+from mlpf.model.utils import rank_device
 
 MIN_STEPS_BEFORE_STOP = 10  # the bias-corrected EMA is still noisy over the first few steps
 SAVE_FREQ = 50  # steps between intermediate result dumps (kept if a later step crashes)
@@ -218,7 +219,7 @@ def lr_range_test(
         # all_reduce only guards against any rank disagreeing
         stop = tracker.record(lr, losses)
         if world_size > 1:
-            flag = torch.tensor(float(stop), device=rank)
+            flag = torch.tensor(float(stop), device=rank_device(rank))
             dist.all_reduce(flag, op=dist.ReduceOp.MAX)
             stop = bool(flag.item())
 
