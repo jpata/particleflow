@@ -9,7 +9,7 @@ data_dir:
   ild: /mnt/ceph/users/jpata/mlpf/ild/tfds
   colliderml: /mnt/ceph/users/ewulff/tensorflow_datasets/colliderml/
   cld_granularity: /mnt/ceph/users/jpata/mlpf/cld/granularity_scan_2025-05-29
-experiments_dir: /mnt/home/${USER}/particleflow/experiments
+experiments_dir: /mnt/ceph/users/${USER}/particleflow/experiments
 runtime_overrides:
   dtype: bfloat16
   num_workers: 6
