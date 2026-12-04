@@ -21,7 +21,7 @@ runtime_overrides:
 slurm:
   partition: standard-g
   account: project_465001293
-  time: "06:00:00"
+  time: "12:00:00"
   nodes: 1
   tasks_per_node: 1
   cpus_per_task: 56

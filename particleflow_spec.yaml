@@ -1181,7 +1181,7 @@ models:
       type: heptv2
       input_encoding: split
       output_mode: set
-      heptv2:
+      heptv2: &pyg_cld_hits_heptv2_set_encoder
         num_convs: 6
         embedding_dim: 256
         width: 256
@@ -1234,19 +1234,44 @@ models:
 
   # Matched CLD benchmark: retain the hit inputs, features and set decoder,
   # changing only the shared six-layer backbone to packed global attention.
-  pyg-cld-hits-attention-set-v1:
+  pyg-cld-hits-attention-set-v1: &pyg_cld_hits_attention_set_v1
     <<: *pyg_cld_hits_heptv2_set_v1
-    architecture:
+    architecture: &pyg_cld_hits_attention_set_architecture
       <<: *pyg_cld_hits_heptv2_set_architecture
       type: attention
       heptv2: null
-      attention:
+      attention: &pyg_cld_hits_attention_set_encoder
         attention_type: flash
         use_jagged_attention: true
         num_convs: 6
         num_heads: 16
         head_dim: 16
         dropout_ff: 0.0
+
+  # Parameter-matched benchmark backbones: six layers, 16 heads of width 32.
+  # HEPTv2 keeps its learned positional MLP and a narrower gated FFN; Attention
+  # uses a conventional 4x FFN. The input encoder and set decoder are unchanged
+  # between these two models.
+  pyg-cld-hits-heptv2-set-matched512:
+    <<: *pyg_cld_hits_heptv2_set_v1
+    architecture:
+      <<: *pyg_cld_hits_heptv2_set_architecture
+      heptv2:
+        <<: *pyg_cld_hits_heptv2_set_encoder
+        embedding_dim: 512
+        width: 512
+        num_heads: 16
+        mlp_ratio: 1.33
+
+  pyg-cld-hits-attention-set-matched512:
+    <<: *pyg_cld_hits_attention_set_v1
+    architecture:
+      <<: *pyg_cld_hits_attention_set_architecture
+      attention:
+        <<: *pyg_cld_hits_attention_set_encoder
+        head_dim: 32
+        num_heads: 16
+        mlp_ratio: 4.0
 
   # HEPTv2 with phi-sectorized decoder attention (three backbone layers, two decoder layers).
   pyg-cld-hits-heptv2-sector-set-v1:

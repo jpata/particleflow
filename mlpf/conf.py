@@ -1121,6 +1121,7 @@ class AttentionConfig(BaseModel):
     layernorm: bool = True
     num_heads: int = 16
     head_dim: int = 16
+    mlp_ratio: float = Field(default=1.0, gt=0, allow_inf_nan=False)
     attention_type: AttentionType = AttentionType.FLASH
     dropout_conv_reg_mha: float = 0.0
     dropout_conv_reg_ff: float = 0.0

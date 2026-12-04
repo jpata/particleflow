@@ -1,45 +1,45 @@
-# 80,000 event presentations per variant, eight events per GPU per update.
-name: cld_hits_equal_exposure
+# 160,000 event presentations per variant, eight events per GPU per update.
+name: cld_hits_equal_exposure_matched512_full10_160k
 spec_file: particleflow_spec.yaml
 production_name: cld
 variants:
   gpu_1:
-    model_name: pyg-cld-hits-heptv2-set-v1
+    model_name: pyg-cld-hits-heptv2-set-matched512
     gpus: 1
     global_batch_size: 8
-    overrides: &schedule_1 {lr: 0.001, num_steps: 10000, val_freq: 10000, checkpoint_freq: 5000}
+    overrides: &schedule_1 {lr: 0.001, num_steps: 20000, val_freq: 20000, checkpoint_freq: 10000}
   gpu_2:
-    model_name: pyg-cld-hits-heptv2-set-v1
+    model_name: pyg-cld-hits-heptv2-set-matched512
     gpus: 2
     global_batch_size: 16
-    overrides: &schedule_2 {lr: 0.002, num_steps: 5000, val_freq: 5000, checkpoint_freq: 2500}
+    overrides: &schedule_2 {lr: 0.002, num_steps: 10000, val_freq: 10000, checkpoint_freq: 5000}
   gpu_4:
-    model_name: pyg-cld-hits-heptv2-set-v1
+    model_name: pyg-cld-hits-heptv2-set-matched512
     gpus: 4
     global_batch_size: 32
-    overrides: &schedule_4 {lr: 0.004, num_steps: 2500, val_freq: 2500, checkpoint_freq: 1250}
+    overrides: &schedule_4 {lr: 0.004, num_steps: 5000, val_freq: 5000, checkpoint_freq: 2500}
   gpu_8:
-    model_name: pyg-cld-hits-heptv2-set-v1
+    model_name: pyg-cld-hits-heptv2-set-matched512
     gpus: 8
     global_batch_size: 64
-    overrides: &schedule_8 {lr: 0.008, num_steps: 1250, val_freq: 1250, checkpoint_freq: 625}
+    overrides: &schedule_8 {lr: 0.008, num_steps: 2500, val_freq: 2500, checkpoint_freq: 1250}
   attention_gpu_1:
-    model_name: pyg-cld-hits-attention-set-v1
+    model_name: pyg-cld-hits-attention-set-matched512
     gpus: 1
     global_batch_size: 8
     overrides: *schedule_1
   attention_gpu_2:
-    model_name: pyg-cld-hits-attention-set-v1
+    model_name: pyg-cld-hits-attention-set-matched512
     gpus: 2
     global_batch_size: 16
     overrides: *schedule_2
   attention_gpu_4:
-    model_name: pyg-cld-hits-attention-set-v1
+    model_name: pyg-cld-hits-attention-set-matched512
     gpus: 4
     global_batch_size: 32
     overrides: *schedule_4
   attention_gpu_8:
-    model_name: pyg-cld-hits-attention-set-v1
+    model_name: pyg-cld-hits-attention-set-matched512
     gpus: 8
     global_batch_size: 64
     overrides: *schedule_8
@@ -55,15 +55,16 @@ training:
     sampler_mode: interleaved-shards
     pad_to_multiple_elements: 128
     make_plots: false
+    nvalid: null  # Evaluate all 15,000 held-out events at the final step.
     validation_particle_metrics: false
     tensorboard_step_freq: 100
     benchmark.enabled: true
     benchmark.warmup_steps: 100
 common_overrides:
   train_dataset.cld_hits.physical.samples: &samples
-    cld_edm_ttbar_full: {version: "1.0.0", splits: ["1"]}
-    cld_edm_qq_full: {version: "1.0.0", splits: ["1"]}
-    cld_edm_ww_fullhad_full: {version: "1.0.0", splits: ["1"]}
+    cld_edm_ttbar_full: {version: "1.0.0", splits: &cld_configs ["1", "2", "3", "4", "5", "6", "7", "8", "9", "10"]}
+    cld_edm_qq_full: {version: "1.0.0", splits: *cld_configs}
+    cld_edm_ww_fullhad_full: {version: "1.0.0", splits: *cld_configs}
   valid_dataset.cld_hits.physical.samples: *samples
   test_dataset: {}
 allowed_variant_differences: [lr, num_steps, val_freq, checkpoint_freq, conv_type, model.type, model.attention, model.heptv2]
