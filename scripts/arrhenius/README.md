@@ -86,3 +86,18 @@ The benchmark recorder excludes the first 100 steps from steady-state
 throughput. Report aggregate events/s and hits/s separately from end-to-end
 wall time, which includes startup and final validation. For a multi-GPU energy log, the
 last `all_gpus` row contains the sum across the allocated GPUs.
+
+The equal-exposure scenario includes paired HEPTv2 and packed global attention
+backbones. Both use six 256-wide layers and the same set decoder, hit features,
+batch and learning-rate schedule. The submitter defaults to HEPTv2 for backward
+compatibility; select `attention` to avoid resubmitting those jobs or `both`
+for the complete comparison:
+
+```bash
+bash scripts/arrhenius/submit_cld_benchmark.sh --dry-run attention
+```
+
+Pilot the attention variants at eight events per GPU before a full run. Flash
+attention avoids materializing dense attention scores, but global attention
+still does quadratic work in the number of hits. HEPTv2 pilot results do not
+establish attention throughput or memory fit.

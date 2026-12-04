@@ -7,17 +7,32 @@ variants:
     model_name: pyg-cld-hits-heptv2-set-v1
     gpus: 1
     global_batch_size: 8
-    overrides: {lr: 0.001, num_steps: 10000, val_freq: 10000, checkpoint_freq: 5000}
+    overrides: &schedule_1 {lr: 0.001, num_steps: 10000, val_freq: 10000, checkpoint_freq: 5000}
   gh200_2:
     model_name: pyg-cld-hits-heptv2-set-v1
     gpus: 2
     global_batch_size: 16
-    overrides: {lr: 0.002, num_steps: 5000, val_freq: 5000, checkpoint_freq: 2500}
+    overrides: &schedule_2 {lr: 0.002, num_steps: 5000, val_freq: 5000, checkpoint_freq: 2500}
   gh200_4:
     model_name: pyg-cld-hits-heptv2-set-v1
     gpus: 4
     global_batch_size: 32
-    overrides: {lr: 0.004, num_steps: 2500, val_freq: 2500, checkpoint_freq: 1250}
+    overrides: &schedule_4 {lr: 0.004, num_steps: 2500, val_freq: 2500, checkpoint_freq: 1250}
+  attention_gh200_1:
+    model_name: pyg-cld-hits-attention-set-v1
+    gpus: 1
+    global_batch_size: 8
+    overrides: *schedule_1
+  attention_gh200_2:
+    model_name: pyg-cld-hits-attention-set-v1
+    gpus: 2
+    global_batch_size: 16
+    overrides: *schedule_2
+  attention_gh200_4:
+    model_name: pyg-cld-hits-attention-set-v1
+    gpus: 4
+    global_batch_size: 32
+    overrides: *schedule_4
 seeds: [12345]
 training:
   global_batch_size: 8
@@ -37,4 +52,4 @@ common_overrides:
     cld_edm_ww_fullhad_full: {version: "1.0.0", splits: ["1"]}
   valid_dataset.cld_hits.physical.samples: *samples
   test_dataset: {}
-allowed_variant_differences: [lr, num_steps, val_freq, checkpoint_freq]
+allowed_variant_differences: [lr, num_steps, val_freq, checkpoint_freq, conv_type, model.type, model.attention, model.heptv2]
