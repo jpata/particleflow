@@ -5,7 +5,6 @@ from torch import nn
 
 from mlpf.conf import Dataset, EDM4HEP, HIT_TYPE_DATASETS
 
-
 _HIT_COLUMNS = EDM4HEP.HitFeatures.get_names()
 HIT_TYPE_COLUMN = _HIT_COLUMNS.index("type")
 _SUBDETECTOR_COLUMN = _HIT_COLUMNS.index("subdetector")

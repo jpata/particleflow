@@ -7,7 +7,6 @@ from mlpf.conf import Dataset, MLPFConfig
 from mlpf.model.hit_type_encoding import HIT_TYPE_COLUMN, HIT_TYPE_DATASETS, HIT_TYPE_FEATURES, HitTypeEncoding
 from mlpf.model.mlpf import MLPF
 
-
 _INDEX = {name: index for index, name in enumerate(HIT_TYPE_FEATURES)}
 _SPEC = Path(__file__).resolve().parents[1] / "particleflow_spec.yaml"
 
@@ -157,15 +156,24 @@ def _hit_recipe(backbone, elements, *overrides):
         "pyg-cld-hits-heptv2-set-v1",
         "cld",
         extra_args=[
-            "--model.type", backbone,
-            "--full_elements", str(list(elements)),
-            "--model.backbone.num_convs", "1",
-            "--model.attention", '{"attention_type":"math","num_heads":2,"head_dim":8}',
-            "--model.heptv2", '{"num_heads":2,"embedding_dim":16,"width":16,"block_size":8}',
-            "--model.hit_feature_engineering.enabled", "false",
-            "--model.set_decoder.num_slots", "4",
-            "--model.set_decoder.num_heads", "2",
-            "--model.set_decoder.num_layers", "1",
+            "--model.type",
+            backbone,
+            "--full_elements",
+            str(list(elements)),
+            "--model.backbone.num_convs",
+            "1",
+            "--model.attention",
+            '{"attention_type":"math","num_heads":2,"head_dim":8}',
+            "--model.heptv2",
+            '{"num_heads":2,"embedding_dim":16,"width":16,"block_size":8}',
+            "--model.hit_feature_engineering.enabled",
+            "false",
+            "--model.set_decoder.num_slots",
+            "4",
+            "--model.set_decoder.num_heads",
+            "2",
+            "--model.set_decoder.num_layers",
+            "1",
             *overrides,
         ],
     )

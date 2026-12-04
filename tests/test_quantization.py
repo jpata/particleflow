@@ -10,7 +10,6 @@ from mlpf.model.utils import unpack_predictions, unpack_target
 from tests.test_set_prediction import make_config, make_target_tensor
 from mlpf.model.PFDataset import PFBatch
 
-
 DEVICES = [
     "cpu",
     pytest.param("cuda", marks=pytest.mark.skipif(not torch.cuda.is_available() or torch.version.hip is not None, reason="requires NVIDIA CUDA")),
