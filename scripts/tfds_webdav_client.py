@@ -4,6 +4,7 @@ import base64
 import hashlib
 import os
 import re
+import subprocess
 import threading
 import time
 import xml.etree.ElementTree as ET
@@ -159,6 +160,40 @@ def file_digest(path, algorithm, check_running=None):
         return digest_blocks(blocks(), algorithm)
 
 
+def put_with_curl(client, url, source, *, max_rate=None):
+    """Let XRootD redirect the PUT before sending its body, using trusted HTTPS hosts."""
+    ca = client.capath
+    if ca is True:
+        ca = os.environ.get("REQUESTS_CA_BUNDLE") or os.environ.get("CURL_CA_BUNDLE") or requests.certs.where()
+    ca_flag = "--capath" if Path(ca).is_dir() else "--cacert"
+    command = [
+        "curl", "--disable", "--silent", "--show-error", "--proto", "=https", "--http1.1",
+        "--connect-timeout", str(client.timeout[0]), "--speed-limit", "1", "--speed-time", str(client.timeout[1]),
+        "--cert", str(client.proxy), ca_flag, ca, "--header", "Expect: 100-continue", "--upload-file", str(source),
+        "--output", os.devnull, "--write-out", "%{http_code}\n%{redirect_url}\n",
+    ]
+    if max_rate:
+        command.extend(["--limit-rate", max_rate])
+    address = url
+    for _ in range(9):
+        response = subprocess.run(command + ["--url", address], check=False, capture_output=True, text=True)
+        if response.returncode:
+            retryable = response.returncode in {5, 6, 7, 18, 28, 52, 55, 56}
+            raise WebDAVError(f"PUT {url}: {response.stderr.strip()}", retryable=retryable)
+        code, _, location = response.stdout.partition("\n")
+        status = int(code)
+        if status in (200, 201, 204):
+            return
+        if status not in (307, 308):
+            hint = ". Check the Grid proxy and permissions." if status in (401, 403) else ""
+            raise WebDAVError(f"PUT {url}: HTTP {status}{hint}", status)
+        target = urljoin(address, location.strip()) if location.strip() else ""
+        if not client.trusted_redirect(target):
+            raise WebDAVError(f"PUT {url}: redirect to an untrusted HTTPS host")
+        address = target
+    raise WebDAVError(f"PUT {url}: too many redirects")
+
+
 class WebDAV:
     def __init__(self, root, *, proxy=None, capath=None, timeout=120, attempts=5, redirect_hosts=()):
         self.root = https_url(root)
@@ -288,15 +323,17 @@ class WebDAV:
             raise WebDAVError(f"cannot create collection {url}: HTTP {status}", status)
 
     def put(self, url, path, size):
-        with path.open("rb") as stream:
-            with self.request(
+        with (
+            path.open("rb") as stream,
+            self.request(
                 "PUT",
                 url,
                 (200, 201, 204),
                 data=UploadBody(stream, size, self.check_running) if size else b"",
                 headers={"Content-Length": str(size), "Content-Type": "application/octet-stream"},
-            ):
-                pass
+            ),
+        ):
+            pass
 
     def blocks(self, response, url):
         try:

@@ -78,7 +78,7 @@ class MemoryWebDAV(requests.adapters.BaseAdapter):
             else:
                 response.status_code = 409
         elif method == "PUT":
-            payload = request.body.read(1024) if hasattr(request.body, "read") else request.body or b""
+            payload = request.body.read(-1) if hasattr(request.body, "read") else request.body or b""
             assert request.headers["Content-Length"] == str(len(payload))
             self.files[path] = payload
             response.status_code = 201

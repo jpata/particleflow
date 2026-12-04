@@ -3,11 +3,12 @@ from pathlib import Path
 
 plan = json.loads(Path(config["plan"]).read_text())
 chunks = config.get("chunks", {})
+packs = config.get("packs", {})
 
 
 rule wave:
     input:
-        expand("chunks/{start}", start=chunks)
+        expand("packs/{pack}.json", pack=packs) if packs else expand("chunks/{start}", start=chunks)
 
 
 rule produce_chunk:
@@ -30,6 +31,28 @@ rule produce_chunk:
         "{input:q} {wildcards.start} {params.stop} {output:q}"
 
 
+rule produce_pack:
+    input:
+        config["plan"]
+    output:
+        "packs/{pack}.json"
+    params:
+        python=config["python"],
+        members=lambda wildcards: json.dumps(packs[wildcards.pack])
+    threads:
+        lambda wildcards: len(packs[wildcards.pack])
+    resources:
+        mem_mb=lambda wildcards: len(packs[wildcards.pack]) * plan["chunk_memory"],
+        runtime=plan["chunk_runtime"],
+        slurm_partition=plan["slurm_partition"],
+        slurm_account=plan["slurm_account"]
+    wildcard_constraints:
+        pack=r"[0-9]+-[0-9]+"
+    shell:
+        "{params.python:q} -m mlpf.snakemake.key4hep_tfds pack "
+        "{input:q} {params.members:q} {output:q} {threads}"
+
+
 rule finalize_sample:
     input:
         plan=config["plan"],
@@ -41,8 +64,8 @@ rule finalize_sample:
         python=config["python"]
     resources:
         mem_mb=plan["publish_memory"],
-        runtime=2880,
-        slurm_partition=plan["slurm_partition"],
+        runtime=plan.get("publish_runtime", 2880),
+        slurm_partition=plan.get("publish_partition", plan["slurm_partition"]),
         slurm_account=plan["slurm_account"]
     shell:
         "{params.python:q} -m mlpf.snakemake.key4hep_tfds publish "

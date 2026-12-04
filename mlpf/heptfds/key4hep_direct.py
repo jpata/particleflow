@@ -1,19 +1,19 @@
 """Encode a Key4hep ROOT chunk into paired ArrayRecord files and publish a sample."""
 
 import argparse
-from collections import defaultdict
-from contextlib import ExitStack, contextmanager, redirect_stdout
 import importlib
 import json
 import os
-from pathlib import Path
 import random
 import shutil
+from collections import defaultdict
+from contextlib import ExitStack, contextmanager, nullcontext, redirect_stdout
+from pathlib import Path
 from tempfile import TemporaryDirectory
 
-from array_record.python.array_record_module import ArrayRecordReader, ArrayRecordWriter
 import tensorflow_datasets as tfds
 import uproot
+from array_record.python.array_record_module import ArrayRecordReader, ArrayRecordWriter
 
 from mlpf.data.key4hep.postprocessing import events_to_record, read_events
 from mlpf.heptfds.edm4hep_utils.utils_idea import SPLIT_SEED, prepare_idea_events
@@ -226,50 +226,62 @@ def publish_sample(plan, chunks, output_root):
     for interrupted in output_root.glob(stage_prefix + "*"):
         shutil.rmtree(interrupted)
     published = {}
-    for view, mapping in plan["datasets"].items():
-        event_split = plan["detector"] == "idea" and view == "pf"
-        assigned = assign_splits(selected, mapping["config_ids"], legacy_splits(plan, view), event_split)
-        with TemporaryDirectory(prefix=stage_prefix, dir=output_root) as stage, ExitStack() as stack:
-            builders = {config: builder_for(mapping, config, stage) for config in mapping["config_ids"]}
-            writers = {}
-            for config, builder in builders.items():
-                path = Path(builder.data_dir)
-                path.mkdir(parents=True)
-                for split in ("train", "test"):
-                    shards = Shards(path, split)
-                    stack.callback(shards.close)
-                    writers[config, split] = shards
-            for chunk, receipt in zip(chunks, receipts):
-                with record_reader(chunk / f"{view}.array_record") as reader:
-                    if reader.num_records() != len(receipt["events"]):
-                        raise ValueError(f"{chunk}/{view}: records do not match receipt")
-                    for event in receipt["events"]:
-                        key = assigned.get(tuple(event))
-                        if key is not None:
-                            writers[key].add(reader.read())
-                        else:
-                            break  # Only the last accepted chunk can be partially selected.
-                if receipt["events"] and tuple(receipt["events"][-1]) not in assigned:
-                    break
-            for config, builder in builders.items():
-                splits = [writers[config, split].finish(builder.name) for split in ("train", "test")]
-                builder.info.set_splits(tfds.core.SplitDict(splits))
-                builder.info.metadata["key4hep_run_id"] = plan["run_id"]
-                builder.info.write_to_directory(builder.data_dir)
-                staged = Path(builder.data_dir)
-                destination = output_root / staged.relative_to(stage)
-                loaded = tfds.builder_from_directory(destination if destination.exists() else staged)
-                if loaded.info.metadata is None or loaded.info.metadata.get("key4hep_run_id") != plan["run_id"]:
-                    raise FileExistsError(f"Another production already owns {destination}")
-                for split in splits:
-                    source = loaded.as_data_source(split=split.name)
-                    if len(source) != split.num_examples:
-                        raise ValueError(f"{destination}/{split.name}: unexpected record count")
-                    source[0]
-                if not destination.exists():
-                    destination.parent.mkdir(parents=True, exist_ok=True)
-                    staged.rename(destination)
-                published[str(destination)] = {split.name: split.num_examples for split in splits}
+    with ExitStack() as stack:
+        client = cache = None
+        if "webdav" in plan:
+            from mlpf.heptfds.key4hep_webdav import cached_record
+            from scripts.tfds_webdav_client import WebDAV
+
+            client = stack.enter_context(WebDAV(plan["webdav"]["chunks"]))
+            cache = stack.enter_context(TemporaryDirectory(prefix="mlpf-key4hep-readback-", dir=plan["scratch"]))
+        for view, mapping in plan["datasets"].items():
+            event_split = plan["detector"] == "idea" and view == "pf"
+            assigned = assign_splits(selected, mapping["config_ids"], legacy_splits(plan, view), event_split)
+            with TemporaryDirectory(prefix=stage_prefix, dir=output_root) as stage, ExitStack() as writers_stack:
+                builders = {config: builder_for(mapping, config, stage) for config in mapping["config_ids"]}
+                writers = {}
+                for config, builder in builders.items():
+                    path = Path(builder.data_dir)
+                    path.mkdir(parents=True)
+                    for split in ("train", "test"):
+                        shards = Shards(path, split)
+                        writers_stack.callback(shards.close)
+                        writers[config, split] = shards
+                for chunk, receipt in zip(chunks, receipts):
+                    source = (
+                        cached_record(client, cache, plan, chunk, view, receipt)
+                        if client else nullcontext(chunk / f"{view}.array_record")
+                    )
+                    with source as path, record_reader(path) as reader:
+                        if reader.num_records() != len(receipt["events"]):
+                            raise ValueError(f"{chunk}/{view}: records do not match receipt")
+                        for event in receipt["events"]:
+                            key = assigned.get(tuple(event))
+                            if key is not None:
+                                writers[key].add(reader.read())
+                            else:
+                                break  # Only the last accepted chunk can be partially selected.
+                    if receipt["events"] and tuple(receipt["events"][-1]) not in assigned:
+                        break
+                for config, builder in builders.items():
+                    splits = [writers[config, split].finish(builder.name) for split in ("train", "test")]
+                    builder.info.set_splits(tfds.core.SplitDict(splits))
+                    builder.info.metadata["key4hep_run_id"] = plan["run_id"]
+                    builder.info.write_to_directory(builder.data_dir)
+                    staged = Path(builder.data_dir)
+                    destination = output_root / staged.relative_to(stage)
+                    loaded = tfds.builder_from_directory(destination if destination.exists() else staged)
+                    if loaded.info.metadata is None or loaded.info.metadata.get("key4hep_run_id") != plan["run_id"]:
+                        raise FileExistsError(f"Another production already owns {destination}")
+                    for split in splits:
+                        data = loaded.as_data_source(split=split.name)
+                        if len(data) != split.num_examples:
+                            raise ValueError(f"{destination}/{split.name}: unexpected record count")
+                        data[0]
+                    if not destination.exists():
+                        destination.parent.mkdir(parents=True, exist_ok=True)
+                        staged.rename(destination)
+                    published[str(destination)] = {split.name: split.num_examples for split in splits}
     return {
         "datasets": published,
         "events": selected,
