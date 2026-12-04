@@ -1,0 +1,35 @@
+name: lumi_mi250x_equal_exposure
+# Slurm and HIP count one 64 GB GCD as one GPU.
+gpus: 8
+python_command: [python3]
+data_dir:
+  cld: ${MLPF_CLD_DATA_DIR}
+experiments_dir: /scratch/project_465001293/${USER}/particleflow/experiments
+environment:
+  MLPF_SHARING_STRATEGY: file_descriptor
+  MIOPEN_USER_DB_PATH: /tmp/${USER}-${SLURM_JOB_ID}-miopen-cache
+  MIOPEN_CUSTOM_CACHE_DIR: /tmp/${USER}-${SLURM_JOB_ID}-miopen-cache
+  ROCM_PATH: /opt/rocm
+  KERAS_BACKEND: torch
+  OMP_NUM_THREADS: "1"
+  PYTHONUNBUFFERED: "1"
+  NCCL_SOCKET_IFNAME: hsn
+  NCCL_NET_GDR_LEVEL: "3"
+runtime_overrides:
+  # ROCm uses FlashAttention for packed attention rather than NVIDIA native varlen.
+  model.attention.use_flash_attn_varlen: true
+slurm:
+  partition: standard-g
+  account: project_465001293
+  time: "06:00:00"
+  nodes: 1
+  tasks_per_node: 1
+  cpus_per_task: 56
+  gpu_request: gpus-per-task
+  memory: 480G
+  no_requeue: true
+  partial_node:
+    partition: small-g
+    cpus_per_gpu: 7
+    memory: null
+    memory_per_gpu: 60G
