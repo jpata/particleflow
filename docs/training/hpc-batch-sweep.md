@@ -113,3 +113,55 @@ git history). New runs default to the HEPTv2-only `cld_hits_heptv2_benchmark`.
 Local shell tests use stubs for Slurm, modules and containers. They verify argument
 forwarding and visibility preservation, not remote runtime availability. Qualify
 the HEPTv2 hit model on each site using the final source commit before a full sweep.
+
+## Equal-exposure CLD hit scaling on LUMI and Flatiron
+
+The [portable scenario](../../configs/training/scenarios/cld_hits_equal_exposure.yaml)
+matches the Arrhenius run on the 365 GeV CLD ttbar, inclusive qq and fully hadronic
+WW samples. All runs use BF16, tracker and calorimeter hits, eight events and
+four loader workers **per rank**, prefetch factor two, and seed 12345. Each
+variant processes 80,000 event presentations with a checkpoint halfway through
+and validation only at the end. Use configuration 1, version 1.0.0, with
+both train and test splits from the [Arrhenius data revision](https://huggingface.co/datasets/jpata/particleflow/tree/199a0e38fcf51bb364b9e8c6f161536a1173208e/tensorflow_datasets/cld).
+Set `MLPF_CLD_DATA_DIR` to the local TFDS root containing the three sample
+directories. See [Source and data](#source-and-data) for inventory verification.
+
+| Variant | GCDs or GPUs | Global batch | Updates | Peak LR |
+| --- | ---: | ---: | ---: | ---: |
+| `gpu_1` | 1 | 8 | 10,000 | 0.001 |
+| `gpu_2` | 2 | 16 | 5,000 | 0.002 |
+| `gpu_4` | 4 | 32 | 2,500 | 0.004 |
+| `gpu_8` | 8 | 64 | 1,250 | 0.008 |
+
+After preparing the site's Python environment, preview the Slurm commands:
+
+```bash
+bash scripts/lumi/train_scenario.sh cld_hits_equal_exposure \
+  configs/training/platforms/lumi_mi250x_equal_exposure.yaml --dry-run
+
+bash scripts/flatiron/train_scenario.sh cld_hits_equal_exposure \
+  configs/training/platforms/flatiron_h100_equal_exposure.yaml \
+  --variant gpu_1 --variant gpu_2 --variant gpu_4 \
+  --variant attention_gpu_1 --variant attention_gpu_2 --variant attention_gpu_4 --dry-run
+```
+
+Each GPU count has a HEPTv2 variant (`gpu_N`) and a matched packed global
+attention variant (`attention_gpu_N`). Both use six 256-wide layers and the
+same set decoder and training schedule. Use the variant filters to preview
+or run only one backbone. Global attention has a different cost as hit
+multiplicity grows, so pilot it separately from HEPTv2.
+
+On LUMI, the profile uses `small-g` for 1, 2 and 4 GCDs and `standard-g` for
+a full 8-GCD node. Each GCD has 64 GB HBM. The 60 GB-per-GCD Slurm request on
+`small-g` is **host RAM**, not HBM. On Flatiron, keep the explicit variant
+filters so the shared scenario's eight-device run is not submitted there.
+Both launchers start one Slurm task per node and let ParticleFlow spawn one
+worker process per accelerator. Site-specific kernels and host CPU allocations
+are intentionally retained.
+
+Qualify batch 8 with short pilots on the target hardware before removing
+`--dry-run` for the full benchmark. Arrhenius memory measurements do not
+guarantee the ROCm path fits in 64 GB HBM. Collect aggregate steady-state
+events/s and hits/s from the benchmark recorder; report unweighted final
+validation loss as the main quality metric. Record wall time, device
+memory peaks and the exact code and data revisions alongside each result.

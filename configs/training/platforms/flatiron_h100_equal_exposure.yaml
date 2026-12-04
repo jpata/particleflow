@@ -1,0 +1,21 @@
+name: flatiron_h100_equal_exposure
+# Select gpu_1, gpu_2 and gpu_4 when using the portable scenario.
+gpus: 4
+python_command: [python3]
+data_dir:
+  cld: ${MLPF_CLD_DATA_DIR}
+experiments_dir: /mnt/home/${USER}/particleflow/experiments
+environment:
+  OMP_NUM_THREADS: "4"
+  MKL_NUM_THREADS: "4"
+runtime_overrides:
+  model.attention.use_flash_attn_varlen: false
+slurm:
+  partition: gpu
+  constraint: h100
+  time: "06:00:00"
+  nodes: 1
+  tasks_per_node: 1
+  cpus_per_gpu: 24
+  gpu_request: gpus-per-task
+  memory: 128G
