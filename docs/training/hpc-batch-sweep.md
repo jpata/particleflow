@@ -141,8 +141,15 @@ bash scripts/lumi/train_scenario.sh cld_hits_equal_exposure \
 
 bash scripts/flatiron/train_scenario.sh cld_hits_equal_exposure \
   configs/training/platforms/flatiron_h100_equal_exposure.yaml \
-  --variant gpu_1 --variant gpu_2 --variant gpu_4 --dry-run
+  --variant gpu_1 --variant gpu_2 --variant gpu_4 \
+  --variant attention_gpu_1 --variant attention_gpu_2 --variant attention_gpu_4 --dry-run
 ```
+
+Each GPU count has a HEPTv2 variant (`gpu_N`) and a matched packed global
+attention variant (`attention_gpu_N`). Both use six 256-wide layers and the
+same set decoder and training schedule. Use the variant filters to preview
+or run only one backbone. Global attention has a different cost as hit
+multiplicity grows, so pilot it separately from HEPTv2.
 
 On LUMI, the profile uses `small-g` for 1, 2 and 4 GCDs and `standard-g` for
 a full 8-GCD node. Each GCD has 64 GB HBM. The 60 GB-per-GCD Slurm request on
