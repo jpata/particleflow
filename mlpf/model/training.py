@@ -1336,6 +1336,7 @@ def _run_validation_cycle(
     valid_sampler,
     train_sampler,
     losses_train_group,
+    final_validation=False,
 ):
     """Run the validation, testing, and plotting cycle. losses_train_group goes to the step history."""
 
@@ -1441,10 +1442,13 @@ def _run_validation_cycle(
         tensorboard_writer_valid.flush()
 
     # Run inference and plotting on test datasets for this step
+    early_stop = stale_steps > 0 and stale_steps >= config.patience
+    should_test = config.validation_test_mode == "all" or (config.validation_test_mode == "final" and (final_validation or early_stop))
+    test_samples = config.enabled_test_datasets if should_test else []
     testdir_name = f"_step_{step}"
     testing_start = time.perf_counter()
     log_memory("run_test_start", rank, tensorboard_writer_valid, step)
-    for sample in config.enabled_test_datasets:
+    for sample in test_samples:
         run_test(rank, world_size, config, outdir, model, sample, testdir_name, dtype)
     log_memory("run_test_end", rank, tensorboard_writer_valid, step)
     testing_time = time.perf_counter() - testing_start
@@ -1453,7 +1457,7 @@ def _run_validation_cycle(
     plotting_start = time.perf_counter()
     if (rank == 0) or (rank == "cpu"):
         log_memory("make_plots_start", rank, tensorboard_writer_valid, step)
-        for sample in config.enabled_test_datasets:
+        for sample in test_samples:
             with benchmark_phase("plotting", sample=sample):
                 plot_metrics = make_plots(outdir, sample, dataset_for_sample(sample, config.dataset), testdir_name, config.ntest)
             plot_metrics_sample[sample] = plot_metrics
@@ -1531,6 +1535,40 @@ def _run_validation_cycle(
     return best_val_loss, stale_steps
 
 
+def _commit_training_segment(
+    root, outdir, step, validated, rank, model, optimizer, lr_schedule, train_loader, valid_loader, scaler, best_val_loss, stale_steps
+):
+    root = Path(root)
+    if validated:
+        history = root / "history"
+        history.mkdir(parents=True, exist_ok=True)
+        source = Path(outdir) / "history" / f"step_{step}.json"
+        target = history / source.name
+        temporary = target.with_suffix(".tmp")
+        temporary.write_bytes(source.read_bytes())
+        temporary.replace(target)
+
+    rng = np.random.get_state()
+    state = {
+        "step": step,
+        "lr_schedule_state_dict": lr_schedule.state_dict(),
+        "train_loader_state_dict": train_loader.state_dict(),
+        "valid_loader_state_dict": valid_loader.state_dict(),
+        "scaler_state": scaler.state_dict(),
+        "best_val_loss": best_val_loss,
+        "stale_steps": stale_steps,
+        "python_rng_state": random.getstate(),
+        "numpy_rng_state": (rng[0], rng[1].tolist(), *rng[2:]),
+        "cuda_rng_state": torch.cuda.get_rng_state(rank) if rank != "cpu" else None,
+    }
+    directory = root / "checkpoints"
+    directory.mkdir(parents=True, exist_ok=True)
+    save_checkpoint(directory / f"checkpoint-{step:08d}.pth", model, optimizer, state)
+    _logger.info(f"Committed durable checkpoint at step {step}")
+    for old in sorted(directory.glob("checkpoint-*.pth"))[:-2]:
+        old.unlink()
+
+
 @record_benchmark("training_loop")
 def train_all_steps(
     rank,
@@ -1554,8 +1592,18 @@ def train_all_steps(
     checkpoint_dir: str = "",
     train_sampler=None,
     valid_sampler=None,
+    resume_state=None,
 ):
     """Main training loop that handles all steps and validation"""
+    max_training_seconds = config.max_training_seconds
+    if max_training_seconds is not None and world_size != 1:
+        raise ValueError("max_training_seconds requires single-rank training")
+    durable = getattr(config, "durable_training_dir", None)
+    segment_end = getattr(config, "stop_after_step", None) or num_steps
+    if segment_end > num_steps or (segment_end != num_steps and not durable):
+        raise ValueError("Segment ends require durable checkpointing and cannot exceed num_steps")
+    if durable and (world_size != 1 or use_ray or max_training_seconds is not None):
+        raise ValueError("Durable segments require a single worker without a soft training timeout")
     _logger.info(f"Starting training from step {start_step} to {num_steps} on rank {rank} of {world_size}")
     assert len(train_loader) > 0
 
@@ -1572,19 +1620,29 @@ def train_all_steps(
 
     device_type = "cuda" if isinstance(rank, int) else "cpu"
     t0_initial = time.time()
+    deadline = None if max_training_seconds is None else time.monotonic() + max_training_seconds
 
     # Early stopping setup
-    stale_steps = 0
-    best_val_loss = float("inf")
+    state = (resume_state or {}) if durable else {}
+    stale_steps = state.get("stale_steps", 0)
+    best_val_loss = state.get("best_val_loss", float("inf"))
 
     scaler = torch.amp.GradScaler()
+    if "python_rng_state" in state:
+        random.setstate(state["python_rng_state"])
+        rng = state["numpy_rng_state"]
+        np.random.set_state((rng[0], np.asarray(rng[1], dtype=np.uint32), *rng[2:]))
+        torch.set_rng_state(state["rng_state"].cpu())
+        if rank != "cpu" and state["cuda_rng_state"] is not None:
+            torch.cuda.set_rng_state(state["cuda_rng_state"].cpu(), rank)
+        scaler.load_state_dict(state["scaler_state"])
     _logger.info("Creating train_iterator")
     train_iterator = iter(train_loader)
     _logger.info("Created train_iterator")
 
     # Use tqdm for progress bar only on the main process in an interactive session
     is_interactive = ((world_size <= 1) or (rank == 0)) and sys.stdout.isatty()
-    iterator = range(start_step, num_steps + 1)
+    iterator = range(start_step, segment_end + 1)
     if is_interactive:
         iterator = tqdm.tqdm(
             iterator,
@@ -1684,7 +1742,9 @@ def train_all_steps(
         if benchmark is not None:
             benchmark.end_step(benchmark_step, data_load_time, step_diagnostics, losses_train)
 
-        # Log training info and save periodic checkpoint immediately after training
+        deadline_reached = deadline is not None and time.monotonic() >= deadline
+        final_step = step == num_steps or deadline_reached
+        # A time-bounded run also needs a reloadable checkpoint at its actual final step.
         _log_and_checkpoint_step(
             rank,
             world_size,
@@ -1696,7 +1756,7 @@ def train_all_steps(
             task_loss_diagnostics,
             tensorboard_writer_train,
             comet_experiment,
-            checkpoint_freq,
+            None if durable else (1 if deadline is not None and final_step else checkpoint_freq),
             checkpoint_dir,
             train_loader,
             valid_loader,
@@ -1709,7 +1769,8 @@ def train_all_steps(
         )
 
         # Run validation, testing, and plotting cycle at specified frequency, or at the last step
-        if (step % val_freq == 0) or (step == num_steps):
+        validated = (step % val_freq == 0) or final_step
+        if validated:
             best_val_loss, stale_steps = _run_validation_cycle(
                 rank,
                 world_size,
@@ -1736,7 +1797,18 @@ def train_all_steps(
                 valid_sampler,
                 train_sampler,
                 losses_train_group=losses_train_group,
+                final_validation=final_step,
             )
+
+        if durable and (validated or step == segment_end or (checkpoint_freq and step % checkpoint_freq == 0)):
+            _commit_training_segment(
+                durable, outdir, step, validated, rank, model, optimizer, lr_schedule, train_loader, valid_loader, scaler, best_val_loss, stale_steps
+            )
+
+        if validated:
+            if deadline_reached:
+                _logger.info(f"Reached training time budget after step {step}; saved the final checkpoint and validation.")
+                break
 
             # Patience counts consecutive validation cycles without improvement.
             if stale_steps > 0 and stale_steps >= patience:
@@ -2088,6 +2160,7 @@ def run(
             checkpoint_dir=str(checkpoint_dir),
             train_sampler=samplers["train"],
             valid_sampler=samplers["valid"],
+            resume_state=checkpoint["extra_state"] if checkpoint and not config.load_weights_only else None,
         )
 
     if not config.train and config.test:

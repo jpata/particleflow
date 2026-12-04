@@ -259,7 +259,7 @@ def test_validation_history_uses_cycle_duration_not_elapsed_training(tmp_path, m
         best_val_loss=10,
         stale_steps=0,
         outdir=str(tmp_path),
-        config=SimpleNamespace(enabled_test_datasets=[]),
+        config=SimpleNamespace(enabled_test_datasets=[], patience=10, validation_test_mode="all"),
         device_type="cpu",
         dtype=torch.float32,
         tensorboard_writer_valid=Mock(),

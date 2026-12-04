@@ -738,7 +738,7 @@ def record_benchmark(scope):
             rank = bound["rank"]
             if rank != "cpu":
                 torch.cuda.set_device(rank)
-            recorder = BenchmarkRecorder(bound["outdir"], config, rank, bound["world_size"], scope)
+            recorder = BenchmarkRecorder(getattr(config, "durable_training_dir", None) or bound["outdir"], config, rank, bound["world_size"], scope)
             token = _active.set(recorder)
             status, error = "completed", None
             try:
