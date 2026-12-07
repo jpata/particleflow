@@ -121,6 +121,8 @@ def make_plan(args, spec):
             "initial_wave_seeds": pack_size * plan["seeds_per_job"],
             "evict_local_tfds": args.evict_local_tfds,
         }
+    if getattr(args, "import_grid_run", None):
+        plan["grid_import"] = args.import_grid_run
     return plan
 
 
@@ -129,7 +131,7 @@ def apptainer(plan, image, *extra_binds):
     return ["apptainer", "exec", *[argument for path in binds for argument in ("--bind", path)], image]
 
 
-def worker_command(plan, *paths, webdav=False):
+def worker_command(plan, *paths, webdav=False, module="mlpf.heptfds.key4hep_direct"):
     if plan["local_python"]:
         prefix = [plan["local_python"]]
     elif plan.get("lumi"):
@@ -143,11 +145,12 @@ def worker_command(plan, *paths, webdav=False):
             environment.append("X509_USER_PROXY=/key4hep-proxy.pem")
         prefix = [
             *lumi_container("exec", "/repo", binds, *environment),
-            plan["mlpf_image"], "/opt/pf-python/bin/python3.11",
+            plan["mlpf_image"],
+            "/opt/pf-python/bin/python3.11",
         ]
     else:
         prefix = [*apptainer(plan, plan["mlpf_image"], *paths), "python3"]
-    return [*prefix, "-m", "mlpf.heptfds.key4hep_direct"]
+    return [*prefix, "-m", module]
 
 
 def run_worker(plan, plan_path, command, inputs, output):
@@ -159,10 +162,29 @@ def run_worker(plan, plan_path, command, inputs, output):
 
 
 def lumi_container(action, cwd, binds, *extra_env):
-    env = ["PYTHONDONTWRITEBYTECODE=1", "PYTHONUNBUFFERED=1", "OMP_NUM_THREADS=1", "OPENBLAS_NUM_THREADS=1",
-           "MKL_NUM_THREADS=1", "NUMEXPR_NUM_THREADS=1", "TF_NUM_INTRAOP_THREADS=1", "TF_NUM_INTEROP_THREADS=1"]
-    return ["singularity", action, "--cleanenv", "--containall", "--no-mount", "hostfs,bind-paths,cwd", "--pwd", cwd,
-            *[arg for bind in binds for arg in ("--bind", bind)], "--env", ",".join([*env, *extra_env])]
+    env = [
+        "PYTHONDONTWRITEBYTECODE=1",
+        "PYTHONUNBUFFERED=1",
+        "OMP_NUM_THREADS=1",
+        "OPENBLAS_NUM_THREADS=1",
+        "MKL_NUM_THREADS=1",
+        "NUMEXPR_NUM_THREADS=1",
+        "TF_NUM_INTRAOP_THREADS=1",
+        "TF_NUM_INTEROP_THREADS=1",
+    ]
+    return [
+        "singularity",
+        action,
+        "--cleanenv",
+        "--containall",
+        "--no-mount",
+        "hostfs,bind-paths,cwd",
+        "--pwd",
+        cwd,
+        *[arg for bind in binds for arg in ("--bind", bind)],
+        "--env",
+        ",".join([*env, *extra_env]),
+    ]
 
 
 def generate_seed(plan, seed, scratch, name):
@@ -173,7 +195,13 @@ def generate_seed(plan, seed, scratch, name):
         if plan.get("lumi"):
             command = [
                 *lumi_container("run", "/", [f"{scratch}:/job"], "WORK_ROOT=/job/work"),
-                plan["gen_image"], "generate", plan["detector"], plan["process"], str(seed), "/job/root", str(plan["events_per_seed"]),
+                plan["gen_image"],
+                "generate",
+                plan["detector"],
+                plan["process"],
+                str(seed),
+                "/job/root",
+                str(plan["events_per_seed"]),
             ]
         else:
             work.mkdir()
@@ -226,10 +254,13 @@ def generate_chunk(plan, plan_path, start, stop, output):
         subprocess.run([*command, "encode", str(plan_path), str(inputs), str(output)], cwd=REPO, check=True)
         if plan.get("lumi"):
             receipt = json.loads((output / "receipt.json").read_text())
-            print(f"Chunk {start}:{stop}: {len(receipt['events'])} paired events, "
-                  f"generation/input {encode_start - began:.1f}s, encoding {monotonic() - encode_start:.1f}s, "
-                  f"ROOT {sum(Path(path).stat().st_size for _, path in roots)} bytes, "
-                  f"ArrayRecord {sum(path.stat().st_size for path in output.glob('*.array_record'))} bytes", flush=True)
+            print(
+                f"Chunk {start}:{stop}: {len(receipt['events'])} paired events, "
+                f"generation/input {encode_start - began:.1f}s, encoding {monotonic() - encode_start:.1f}s, "
+                f"ROOT {sum(Path(path).stat().st_size for _, path in roots)} bytes, "
+                f"ArrayRecord {sum(path.stat().st_size for path in output.glob('*.array_record'))} bytes",
+                flush=True,
+            )
 
 
 def run_chunk(plan_path, start, stop, output):
@@ -276,9 +307,7 @@ def run_pack(plan_path, chunks, output, workers):
     """Use the cores of a single Slurm job step for independent chunk workers."""
     workspace = plan_path.parent
     pending = [
-        (int(start), stop, workspace / "chunks" / start)
-        for start, stop in chunks
-        if not (workspace / "chunks" / start / "receipt.json").is_file()
+        (int(start), stop, workspace / "chunks" / start) for start, stop in chunks if not (workspace / "chunks" / start / "receipt.json").is_file()
     ]
     failed = []
     with ThreadPoolExecutor(max_workers=workers) as pool:
@@ -313,10 +342,7 @@ def run_canary(plan):
 def snakemake(args, plan, plan_path, config, target):
     configuration = plan_path.parent / "snakemake.json"
     jobs = args.jobs or (20 if args.detector == "idea" else 300)
-    packed = (
-        plan.get("lumi") and args.executor == "slurm" and target == "wave"
-        and (plan["slurm_partition"] == "standard" or "webdav" in plan)
-    )
+    packed = plan.get("lumi") and args.executor == "slurm" and target == "wave" and (plan["slurm_partition"] == "standard" or "webdav" in plan)
     if packed:
         node_width = LUMI_CHUNKS_PER_NODE if plan["slurm_partition"] == "standard" else LUMI_SHARED_PACK_SIZE
         width = min(jobs, node_width)
@@ -452,6 +478,15 @@ def run_sample(args, plan, work):
         print(json.dumps(outputs, indent=2))
         return
 
+    if "grid_import" in plan and not args.dry_run and not (work / "grid_import.json").exists():
+        from scripts.tfds_webdav_client import default_proxy
+
+        proxy = default_proxy().resolve()
+        if not proxy.is_file():
+            raise ValueError("Set X509_USER_PROXY to a readable Grid proxy before the job starts")
+        command = worker_command(plan, work, proxy, module="mlpf.heptfds.key4hep_import")
+        subprocess.run([*command, str(plan_path)], cwd=REPO, check=True)
+
     seed, legacy_stop = plan["seed_range"]
     stop = legacy_stop if plan["legacy_only"] else seed + SEEDS_PER_BLOCK
     reserve = seed + 1_000_000
@@ -520,12 +555,11 @@ def publish(plan_path, committed, output_path):
     if not remote or not local_receipt.exists():
         if remote:
             Path(settings["scratch"]).mkdir(parents=True, exist_ok=True)
-        command = worker_command(
-            settings, plan_path.parent, settings["output_root"], settings["scratch"], webdav=remote
-        )
+        command = worker_command(settings, plan_path.parent, settings["output_root"], settings["scratch"], webdav=remote)
         subprocess.run(
             [*command, "publish", str(plan_path), committed, settings["output_root"], "--receipt", str(local_receipt)],
-            cwd=REPO, check=True,
+            cwd=REPO,
+            check=True,
         )
     if remote:
         from mlpf.heptfds.key4hep_webdav import upload_datasets
@@ -533,6 +567,36 @@ def publish(plan_path, committed, output_path):
         published = json.loads(local_receipt.read_text())
         published["webdav_datasets"] = upload_datasets(settings, published)
         write_json(output_path, published)
+
+
+def validate_grid_options(parser, args):
+    if args.import_grid_run:
+        from scripts.tfds_webdav_client import https_url
+
+        if args.lumi or args.legacy_only or args.canary or args.wave_seeds:
+            parser.error("--import-grid-run requires a local-site production with default waves")
+        try:
+            args.import_grid_run = https_url(args.import_grid_run)
+        except ValueError as error:
+            parser.error(str(error))
+    if args.evict_local_tfds and not (args.webdav_chunks and args.webdav_tfds):
+        parser.error("--evict-local-tfds requires a WebDAV production")
+    if args.webdav_chunks or args.webdav_tfds:
+        from scripts.tfds_webdav_client import default_proxy, https_url
+
+        if not (args.webdav_chunks and args.webdav_tfds and args.lumi and not args.canary and args.detector == "cld"):
+            parser.error("WebDAV offload requires both URLs and a CLD --lumi production")
+        try:
+            args.webdav_chunks = https_url(args.webdav_chunks)
+            args.webdav_tfds = https_url(args.webdav_tfds)
+        except ValueError as error:
+            parser.error(str(error))
+        if args.webdav_chunks == args.webdav_tfds:
+            parser.error("Use separate WebDAV collections for intermediate and final files")
+        if not args.dry_run and not default_proxy().is_file():
+            parser.error("Set X509_USER_PROXY to a readable Grid proxy before the job starts")
+        if not args.dry_run and not os.environ.get("SLURM_JOB_ID"):
+            parser.error("Start the WebDAV production driver in a Slurm allocation")
 
 
 def main(argv=None):
@@ -579,25 +643,9 @@ def main(argv=None):
     parser.add_argument("--webdav-chunks", help="WebDAV collection for verified intermediate ArrayRecords")
     parser.add_argument("--webdav-tfds", help="WebDAV collection for the final TFDS datasets")
     parser.add_argument("--evict-local-tfds", action="store_true", help="Release local TFDS after verifying final WebDAV files")
+    parser.add_argument("--import-grid-run", help="Import complete pairs from an earlier Grid ArrayRecord run before local generation")
     args = parser.parse_args(argv)
-    if args.evict_local_tfds and not (args.webdav_chunks and args.webdav_tfds):
-        parser.error("--evict-local-tfds requires a WebDAV production")
-    if args.webdav_chunks or args.webdav_tfds:
-        from scripts.tfds_webdav_client import default_proxy, https_url
-
-        if not (args.webdav_chunks and args.webdav_tfds and args.lumi and not args.canary and args.detector == "cld"):
-            parser.error("WebDAV offload requires both URLs and a CLD --lumi production")
-        try:
-            args.webdav_chunks = https_url(args.webdav_chunks)
-            args.webdav_tfds = https_url(args.webdav_tfds)
-        except ValueError as error:
-            parser.error(str(error))
-        if args.webdav_chunks == args.webdav_tfds:
-            parser.error("Use separate WebDAV collections for intermediate and final files")
-        if not args.dry_run and not default_proxy().is_file():
-            parser.error("Set X509_USER_PROXY to a readable Grid proxy before the job starts")
-        if not args.dry_run and not os.environ.get("SLURM_JOB_ID"):
-            parser.error("Start the WebDAV production driver in a Slurm allocation")
+    validate_grid_options(parser, args)
     for option in ("events", "jobs", "seeds_per_job", "wave_seeds", "configs", "chunk_runtime"):
         value = getattr(args, option)
         if value is not None and value < 1:

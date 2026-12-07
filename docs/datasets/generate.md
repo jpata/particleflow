@@ -6,7 +6,9 @@ This guide covers the shared Pixi/Snakemake procedure. Read [CMS data production
 
 To reproduce the CLD, CLICdet, IDEA and ILD datasets of the Key4hep v1.4.0
 release, follow the [Key4hep v1.4.0 production](key4hep-50k.md) instead. It
-builds five samples per detector in one Slurm workflow.
+builds five samples per detector in one Slurm workflow. To extend one sample
+while keeping only the final TFDS files, use the
+[direct paired TFDS runbook](key4hep-50k.md#produce-paired-tfds-directly-on-tallinn).
 
 To budget a production, see [Estimate production cost](production-cost.md)
 for the compute time and storage per event and how to convert them into a
