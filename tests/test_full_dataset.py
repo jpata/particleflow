@@ -1,6 +1,7 @@
 """General (full) dataset: truth labels, TFDS conversion, loader selection and origin-aware grouping."""
 
 import copy
+from pathlib import Path
 from types import SimpleNamespace
 
 import awkward as ak
@@ -10,7 +11,7 @@ import pytest
 import tensorflow_datasets as tfds
 import torch
 
-from mlpf.conf import INPUT_TYPE_IDS, ParticleFeatures, dataset_for_sample, dataset_input_type_id, Dataset
+from mlpf.conf import EDM4HEP, INPUT_TYPE_IDS, MLPFConfig, ParticleFeatures, dataset_for_sample, dataset_input_type_id, Dataset
 from mlpf.data.full_targets import (
     BIT_DECAYED_IN_TRACKER,
     BIT_VERTEX_IS_NOT_ENDPOINT_OF_PARENT,
@@ -377,6 +378,62 @@ def test_mixed_selection_matches_hit_selection_on_hit_rows():
     b = mixed._engineer_input_features(X_mixed, torch.ones(X_mixed.shape[:2], dtype=torch.bool))
     # the same hits get the same engineered features whether or not tracks are present
     torch.testing.assert_close(b[0, 2:, 16:], a[0, :, 15:])
+
+
+@pytest.mark.parametrize(
+    "elements",
+    [("hit_tracker", "hit_calo"), ("track", "hit_calo", "cluster", "hit_tracker"), ("track", "cluster")],
+)
+def test_zero_hit_type_applies_only_to_hit_rows(elements):
+    from mlpf.model.mlpf import MLPF
+
+    config = full_model_config(elements).model_dump()
+    config["model"]["zero_hit_type"] = True
+    model = MLPF(MLPFConfig.model_validate(config)).eval()
+    example = materialize_full_example(convert_event(parquet_event()), elements)
+    inputs = torch.as_tensor(example["X"])[None]
+    inputs[..., 1] = inputs[..., 1].abs() + 0.1
+    inputs[..., 5] = inputs[..., 5].abs() + 0.1
+    inputs = torch.nn.functional.pad(inputs, (0, 0, 0, 16 - inputs.shape[1]))
+    mask = inputs[..., 0] != 0
+    hits = torch.zeros_like(mask)
+    for code, kind in enumerate(elements, 1):
+        if kind.startswith("hit_"):
+            hits |= inputs[..., 0] == code
+    column = EDM4HEP.HitFeatures.get_names().index("type")
+    inputs[..., column][mask] = 21
+    inputs[..., column][hits] = 431021
+    expected = inputs.clone()
+    expected[..., column][hits] = 0
+    decoder_features = []
+    with model.set_decoder.register_forward_pre_hook(lambda module, args: decoder_features.append(args[2])):
+        with torch.no_grad():
+            outputs = model(inputs, mask)
+            reference = model(expected, mask)
+    torch.testing.assert_close(decoder_features[0], expected, atol=0, rtol=0)
+    assert torch.all(inputs[..., column][hits] == 431021)  # The batch has not been mutated.
+    for got, want in zip(outputs, reference, strict=True):
+        torch.testing.assert_close(got, want, atol=0, rtol=0)
+
+
+@pytest.mark.parametrize(
+    "recipe,production,encoding",
+    [
+        ("pyg-cld-hits-heptv2-set-v1", "cld", "categorical"),
+        ("pyg-cld-hits-heptv2-sector-set-v1", "cld", "categorical"),
+        ("pyg-clic-hits-heptv2-set-v1", "clic", "categorical"),
+        ("pyg-idea-hits-heptv2-set-v1", "idea", "categorical"),
+        ("pyg-ild-hits-heptv2-set-v1", "ild", "categorical"),
+        ("pyg-maia-hits-heptv2-set-v1", "maia", "categorical"),
+        ("pyg-colliderml-hits-heptv2-set-v1", "colliderml", "categorical"),
+        ("pyg-cld-v1", "cld", "raw"),
+    ],
+)
+def test_hit_type_defaults_for_detector_recipes(recipe, production, encoding):
+    path = Path(__file__).resolve().parents[1] / "particleflow_spec.yaml"
+    config = MLPFConfig.from_spec(path, recipe, production)
+    assert config.model.hit_type_encoding == encoding
+    assert config.model.zero_hit_type is False
 
 
 def test_decay_rule_uses_species_and_vertex_groups():

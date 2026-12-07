@@ -798,8 +798,11 @@ def track_to_features(
     *,
     ecal_entry: bool = False,
     selection: Optional[np.ndarray] = None,
+    dedx: Optional[Tuple[np.ndarray, np.ndarray]] = None,
 ) -> awkward.Record:
-    """Features of the tracks in track_coll, or of the ones at the indices in selection."""
+    """Features of the tracks in track_coll, or of the ones at the indices in selection. dedx is
+    (dEdx, dEdxError) of every track in track_coll, see track_dedx_from_hits; without it they come from
+    the track_coll_dQdx collection, or are 0 if there is none."""
     track_arr = prop_data[track_coll][iev]
     # the following are needed since they are no longer defined under SiTracks_Refitted
     track_arr_trackStates = prop_data[f"_{track_coll}_trackStates"][iev]
@@ -807,7 +810,9 @@ def track_to_features(
     feats_from_track = ["type", "chi2", "ndf"]
     ret = {feat: track_arr[f"{track_coll}.{feat}"] for feat in feats_from_track}
 
-    if track_has_dqdx:
+    if dedx is not None:
+        ret["dEdx"], ret["dEdxError"] = (np.asarray(x, dtype=np.float32) for x in dedx)
+    elif track_has_dqdx:
         track_arr_dQdx = prop_data[f"{track_coll}_dQdx"][iev]
         ret["dEdx"] = track_arr_dQdx[f"{track_coll}_dQdx.dQdx.value"]
         ret["dEdxError"] = track_arr_dQdx[f"{track_coll}_dQdx.dQdx.error"]
@@ -905,6 +910,80 @@ def track_to_features(
     if selection is not None:
         ret = {k: awkward.to_numpy(v)[selection] for k, v in ret.items()}
     return awkward.Record(ret)
+
+
+# Fraction of a track's hits, lowest dE/dx first, averaged into its dE/dx: drops the Landau tail.
+DEDX_TRUNCATION = 0.7
+# Hits crossed at a smaller cosine to the sensor normal than this are left out: the path length, and the
+# straight-line approximation behind it, are unreliable for a track running along the sensor.
+DEDX_MIN_COS_INCIDENCE = 0.1
+
+
+def track_dedx_from_hits(
+    prop_data: Any,
+    hit_data: Dict[str, awkward.Array],
+    iev: int,
+    track_coll: str,
+    collectionIDs: Dict[str, int],
+    sensors: Dict[str, Tuple[float, str]],
+) -> Tuple[np.ndarray, np.ndarray]:
+    """dE/dx in MeV/cm of every track in track_coll from its tracker hits, and its error.
+
+    Each hit's energy deposit is divided by its path length through the sensor, thickness / cos(alpha), where
+    alpha is the angle between the track and the sensor normal: radial in the barrel, along z in the endcaps.
+    The track direction is that of the helix from the first (IP) track state: its polar angle, and in the
+    barrel the angle asin(r * omega / 2) at which a helix from the IP crosses radius r. dEdx is the mean of
+    the lowest DEDX_TRUNCATION of the hits and dEdxError its standard error. A track with no hit in the
+    sensors gets 0 for both, as a track without a measurement.
+
+    sensors maps the tracker hit collections to (sensor thickness in mm, "barrel" or "endcap").
+    """
+    track_arr = prop_data[track_coll][iev]
+    begin = np.asarray(track_arr[f"{track_coll}.trackerHits_begin"], dtype=np.int64)
+    end = np.asarray(track_arr[f"{track_coll}.trackerHits_end"], dtype=np.int64)
+    refs = f"_{track_coll}_trackerHits/_{track_coll}_trackerHits"
+    hit_index = np.asarray(prop_data[f"{refs}.index"][iev], dtype=np.int64)
+    hit_colid = np.asarray(prop_data[f"{refs}.collectionID"][iev], dtype=np.int64)
+
+    states = prop_data[f"_{track_coll}_trackStates"][iev]
+    first_state = np.asarray(track_arr[f"{track_coll}.trackStates_begin"], dtype=np.int64)
+    tan_lambda = np.asarray(states[f"_{track_coll}_trackStates.tanLambda"], dtype=np.float64)[first_state]
+    omega = np.abs(np.asarray(states[f"_{track_coll}_trackStates.omega"], dtype=np.float64)[first_state])
+    sin_theta = 1.0 / np.sqrt(1.0 + tan_lambda**2)
+    cos_theta = np.abs(tan_lambda) * sin_theta
+
+    # collection ID -> (eDep in GeV, transverse radius in mm, thickness in cm, is barrel) of its hits
+    sensor_hits = {}
+    for coll, (thickness, orientation) in sensors.items():
+        hits = hit_data[coll]
+        edep = np.asarray(hits[f"{coll}.eDep"][iev], dtype=np.float64)
+        radius = np.hypot(
+            np.asarray(hits[f"{coll}.position.x"][iev], dtype=np.float64), np.asarray(hits[f"{coll}.position.y"][iev], dtype=np.float64)
+        )
+        sensor_hits[collectionIDs[coll]] = (edep, radius, 0.1 * thickness, orientation == "barrel")
+
+    dedx = np.zeros(len(begin), dtype=np.float32)
+    dedx_error = np.zeros(len(begin), dtype=np.float32)
+    for itrack in range(len(begin)):
+        values = []
+        for iref in range(begin[itrack], end[itrack]):
+            sensor = sensor_hits.get(int(hit_colid[iref]))
+            if sensor is None:
+                continue
+            edep, radius, thickness_cm, barrel = sensor
+            ihit = hit_index[iref]
+            if barrel:
+                crossing = 0.5 * radius[ihit] * omega[itrack]
+                cos_alpha = sin_theta[itrack] * np.sqrt(max(1.0 - crossing**2, 0.0))
+            else:
+                cos_alpha = cos_theta[itrack]
+            if cos_alpha >= DEDX_MIN_COS_INCIDENCE:
+                values.append(1e3 * edep[ihit] * cos_alpha / thickness_cm)
+        if values:
+            kept = np.sort(values)[: max(1, int(round(DEDX_TRUNCATION * len(values))))]
+            dedx[itrack] = kept.mean()
+            dedx_error[itrack] = kept.std(ddof=1) / np.sqrt(len(kept)) if len(kept) > 1 else 0.0
+    return dedx, dedx_error
 
 
 # loop over status 1 particles and collect the links of all their descendants
@@ -1214,6 +1293,7 @@ def get_genparticles_and_adjacencies(
     cluster_angles_from_position: bool = False,
     mc_collection: Optional[str] = None,
     track_subset: str = "",
+    track_dedx_sensors: Optional[Dict[str, Tuple[float, str]]] = None,
 ) -> EventData:
     gen_features = gen_to_features(prop_data, iev, mc_collection)
     sim_info: Dict[str, Any] = {}
@@ -1233,7 +1313,10 @@ def get_genparticles_and_adjacencies(
     cluster_features = cluster_to_features(prop_data, hit_features, hit_to_cluster, iev, muon_collection_ids, cluster_angles_from_position)
     # with a subset, the track inputs are its tracks, and the truth links are renumbered to them
     selection, position = track_selection(prop_data, iev, track_collection, track_subset) if track_subset else (None, None)
-    track_features = track_to_features(prop_data, iev, b_field, track_collection, track_has_dqdx, ecal_entry=track_ecal_entry, selection=selection)
+    dedx = track_dedx_from_hits(prop_data, hit_data, iev, track_collection, collectionIDs, track_dedx_sensors) if track_dedx_sensors else None
+    track_features = track_to_features(
+        prop_data, iev, b_field, track_collection, track_has_dqdx, ecal_entry=track_ecal_entry, selection=selection, dedx=dedx
+    )
     genparticle_to_trk = genparticle_track_adj(sitrack_links, iev, position)
     if direct_track_truth:
         genparticle_to_trk = ild_track_truth(prop_data, tracker_links, iev, collectionIDs, tracker_relations, gen_features)
@@ -2339,7 +2422,8 @@ def process_one_file(
     if not detector_cfg.require_cellid_encoding and not cellid_encodings:
         print(f"{detector} has no CellIDEncoding metadata: tracker system/side/layer are unknown (zero).")
 
-    prop_data = _read_pf_properties(arrs, detector_cfg, detector == "ild")
+    # the track -> tracker hit references: ILD's truth, and dE/dx from hits
+    prop_data = _read_pf_properties(arrs, detector_cfg, detector == "ild" or bool(detector_cfg.track_dedx_sensors))
     calohit_links = arrs.arrays(
         [
             "CalohitMCTruthLink.weight",
@@ -2370,9 +2454,10 @@ def process_one_file(
     b_field = detector_cfg.b_field
     hit_collections = detector_cfg.hit_collections
     # a muon collection that is not read would leave the cluster muon features silently zero
-    unread_muon_collections = [c for c in detector_cfg.muon_collections if c not in hit_collections]
-    if unread_muon_collections:
-        raise ValueError(f"Muon collections {unread_muon_collections} are not among the hit collections read for {detector}")
+    # and dE/dx from hits would silently skip a sensor collection that is not read
+    unread_collections = [c for c in (*detector_cfg.muon_collections, *detector_cfg.track_dedx_sensors) if c not in hit_collections]
+    if unread_collections:
+        raise ValueError(f"Muon or dE/dx sensor collections {unread_collections} are not among the hit collections read for {detector}")
     muon_collection_ids = tuple(collectionIDs[c] for c in detector_cfg.muon_collections)
     for relation in detector_cfg.hit_truth_relations:
         calohit_links = append_relation_truth_links(calohit_links, arrs, relation, collectionIDs, mcp_id)
@@ -2481,6 +2566,7 @@ def process_one_file(
                 cluster_angles_from_position=detector_cfg.cluster_angles_from_position,
                 mc_collection=mc_coll,
                 track_subset=detector_cfg.track_subset,
+                track_dedx_sensors=detector_cfg.track_dedx_sensors,
             )
         except ValueError as e:
             if detector == "ild":

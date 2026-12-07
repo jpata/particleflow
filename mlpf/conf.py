@@ -33,6 +33,9 @@ class Dataset(Enum):
     COLLIDERML_HITS = "colliderml_hits"
 
 
+HIT_TYPE_DATASETS = frozenset({Dataset.CLD_HITS, Dataset.CLIC_HITS, Dataset.ILD_HITS, Dataset.MAIA_HITS, Dataset.IDEA_HITS, Dataset.COLLIDERML_HITS})
+
+
 class ModelType(Enum):
     ATTENTION = "attention"
     GNNLSH = "gnnlsh"
@@ -215,6 +218,13 @@ MAIA_V29_TRACKER_HITS = {
 # reconstructed ones, which are the same cells in the same order.
 MAIA_CALO_LINK_COLLECTIONS = {f"{calo}CollectionDigi": f"{calo}CollectionRec" for calo in ("EcalBarrel", "EcalEndcap", "HcalBarrel", "HcalEndcap")}
 MAIA_CALO_HITS = [f"{calo}CollectionRec" for calo in ("EcalBarrel", "EcalEndcap", "HcalBarrel", "HcalEndcap")]
+# MAIA v3.2 tracker hit collection -> (sensitive silicon thickness in mm, "barrel" or "endcap"), from k4geo
+# MuColl/MAIA/compact/MAIA_v0: 50 um in the vertex detector, 100 um in the inner and outer trackers.
+MAIA_DEDX_SENSORS = {
+    f"{system}{part}Hits": (thickness, part.lower())
+    for system, thickness in (("VXD", 0.05), ("IT", 0.1), ("OT", 0.1))
+    for part in ("Barrel", "Endcap")
+}
 
 
 class EDM4HEP:
@@ -324,6 +334,10 @@ class EDM4HEP:
         track_has_dqdx: bool = True
         # Collections CalohitMCTruthLink links from -> the index-aligned collections the clusters reference.
         calohit_link_collections: Dict[str, str] = field(default_factory=dict)
+        # Tracker hit collection -> (sensor thickness in mm, "barrel" or "endcap"). If set, dEdx and dEdxError
+        # are the truncated mean of the track's hit energy per path length through the sensor and its error,
+        # instead of a dQdx collection (see track_dedx_from_hits).
+        track_dedx_sensors: Dict[str, Tuple[float, str]] = field(default_factory=dict)
         # Reco -> SimCalorimeterHit relations to follow for hit collections that CalohitMCTruthLink
         # does not cover; the sim hits' CaloHitContributions name the MCParticles and their energies.
         hit_truth_relations: Tuple[str, ...] = ()
@@ -464,6 +478,8 @@ class EDM4HEP:
             track_has_dqdx=False,
             tracker_relations=dict(MAIA_TRACKER_HITS),
             calohit_link_collections=dict(MAIA_CALO_LINK_COLLECTIONS),
+            # no dQdx collection, so dEdx comes from the hits of each track
+            track_dedx_sensors=dict(MAIA_DEDX_SENSORS),
         ),
         # MuColl v2.9: Marlin reconstruction converted from LCIO, as in the datasets up to
         # maia_edm_ttbar_pf 1.2.0
@@ -1254,7 +1270,7 @@ class SetDecoderConfig(BaseModel):
     local_attention_radius: Optional[float] = Field(
         default=None, gt=0.0, description="Legacy name for the per-layer query reference update scale; attention remains unmasked."
     )
-    attention_mode: Literal["global-flash", "sectorized"] = "global-flash"
+    attention_mode: Literal["global-flash", "global-sdpa", "sectorized"] = "global-flash"
     num_sectors: int = Field(default=32, gt=0)
     sector_neighbors: int = Field(default=1, ge=0)
     tracker_query_fraction: float = Field(default=0.5, ge=0.0, le=1.0)
@@ -1351,6 +1367,10 @@ class ModelArchitectureConfig(BaseModel):
     set_decoder: Optional[SetDecoderConfig] = None
     input_normalization: bool = False
     feature_bag: bool = False
+    zero_hit_type: bool = False  # Mask the packed EDM4hep type column on hit rows only.
+    # Keep the legacy layout when reading a saved config that predates this field.
+    hit_type_encoding: Literal["raw", "categorical"] = "raw"
+    quantization: Literal["none", "int8"] = "none"
 
     # Nested configs
     gnnlsh: Optional[GNNLSHConfig] = None
@@ -1435,7 +1455,7 @@ _PIPELINE_DATASETS = {
     "cld": _PipelineDatasetOverride("physical", "cld_edm_ttbar_pf", "3.4.0", gpu_batch_multiplier=8),
     "clic": _PipelineDatasetOverride("physical", "clic_edm_ttbar_pf", "3.4.0"),
     "colliderml": _PipelineDatasetOverride("physical", "colliderml_ttbar_nopu_pf", "1.5.0", gpu_batch_multiplier=8),
-    "maia": _PipelineDatasetOverride("physical", "maia_edm_ttbar_pf", "1.3.0", gpu_batch_multiplier=1),
+    "maia": _PipelineDatasetOverride("physical", "maia_edm_ttbar_pf", "1.4.0", gpu_batch_multiplier=1),
     "colliderml_hits": _PipelineDatasetOverride("physical", "colliderml_ttbar_full", "1.0.0"),
     "cld_hits": _PipelineDatasetOverride("physical", "cld_edm_ttbar_full", "1.0.0"),
 }
@@ -1735,14 +1755,7 @@ class MLPFConfig(BaseModel):
             if self.elemtypes_nonzero is None:
                 self.elemtypes_nonzero = ELEM_TYPES_NONZERO[self.dataset.value]
         if self.model.output_mode == OutputMode.SET:
-            if self.dataset not in (
-                Dataset.CLD_HITS,
-                Dataset.CLIC_HITS,
-                Dataset.COLLIDERML_HITS,
-                Dataset.IDEA_HITS,
-                Dataset.ILD_HITS,
-                Dataset.MAIA_HITS,
-            ):
+            if self.dataset not in HIT_TYPE_DATASETS:
                 raise ValueError("model.output_mode='set' is supported only for the hit datasets (*_hits)")
             if self.model.set_decoder is None:
                 self.model.set_decoder = SetDecoderConfig()
@@ -1796,6 +1809,13 @@ class MLPFConfig(BaseModel):
     def uses_full_datasets(self):
         """True if any train/validation/test sample is a general *_full dataset."""
         return any(name.endswith("_full") for name, _ in self._samples())
+
+    def hit_element_codes(self) -> dict[int, int]:
+        """Map legacy tracker/calo hit codes to the selected input layout."""
+        if self.dataset not in HIT_TYPE_DATASETS:
+            return {}
+        elements = self.full_elements if self.uses_full_datasets() else ("hit_tracker", "hit_calo")
+        return {legacy: elements.index(kind) + 1 for legacy, kind in ((1, "hit_tracker"), (2, "hit_calo")) if kind in elements}
 
     def _samples(self):
         """{(name, version)} of the train, validation and test samples."""
@@ -1880,4 +1900,9 @@ class MLPFConfig(BaseModel):
         if getattr(args, "test_datasets", None):
             config_dict["enabled_test_datasets"] = args.test_datasets
         config_dict = _resolve_paths_recursive(config_dict, spec)
-        return MLPFConfig.model_validate(config_dict)
+        config = MLPFConfig.model_validate(config_dict)
+        # Fresh recipes choose the representation from the input layout, not the backbone.
+        # Saved configs are deserialized separately and retain their original widths.
+        if "hit_type_encoding" not in config.model.model_fields_set and not config.model.zero_hit_type and config.hit_element_codes():
+            config.model.hit_type_encoding = "categorical"
+        return config

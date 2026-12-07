@@ -204,7 +204,8 @@ def test_phi_sectors_wrap_at_periodic_boundary():
     assert sectors.tolist() == [0, 0, 0, 31]
 
 
-def test_global_set_attention_matches_unmasked_attention_without_dense_pairwise_mask(monkeypatch):
+@pytest.mark.parametrize("use_flash", [True, False])
+def test_global_set_attention_matches_unmasked_attention_without_dense_pairwise_mask(monkeypatch, use_flash):
     module = torch.nn.MultiheadAttention(16, 2, batch_first=True, dropout=0.0)
     queries = torch.randn(2, 5, 16, requires_grad=True)
     memory = torch.randn(2, 9, 16, requires_grad=True)
@@ -223,31 +224,33 @@ def test_global_set_attention_matches_unmasked_attention_without_dense_pairwise_
         raise AssertionError("Set decoder called dense MultiheadAttention.forward")
 
     monkeypatch.setattr(torch.nn.MultiheadAttention, "forward", reject_dense_attention)
-    actual = _flash_multihead_attention(module, queries, memory, mask)
+    actual = _flash_multihead_attention(module, queries, memory, mask, use_flash=use_flash)
     torch.testing.assert_close(actual, expected, rtol=1e-5, atol=1e-5)
     actual.sum().backward()
     assert queries.grad is not None and memory.grad is not None
 
 
-def test_global_set_attention_returns_zero_for_event_without_hits():
+@pytest.mark.parametrize("use_flash", [True, False])
+def test_global_set_attention_returns_zero_for_event_without_hits(use_flash):
     module = torch.nn.MultiheadAttention(16, 2, batch_first=True)
     queries = torch.randn(1, 5, 16)
     memory = torch.randn(1, 9, 16)
     mask = torch.zeros(1, 9, dtype=torch.bool)
 
-    output = _flash_multihead_attention(module, queries, memory, mask)
+    output = _flash_multihead_attention(module, queries, memory, mask, use_flash=use_flash)
 
     torch.testing.assert_close(output, torch.zeros_like(output))
 
 
 @pytest.mark.skipif(not torch.cuda.is_available() or torch.version.hip is not None, reason="requires NVIDIA CUDA")
 @pytest.mark.parametrize("dropout,training", [(0.0, True), (0.1, False)])
-def test_native_varlen_set_attention_matches_dense_outputs_and_gradients(monkeypatch, dropout, training):
+@pytest.mark.parametrize("use_flash", [True, False])
+def test_gpu_set_attention_matches_dense_outputs_and_gradients(monkeypatch, dropout, training, use_flash):
     from torch.nn.attention import SDPBackend, sdpa_kernel
 
     import mlpf.model.set_decoder as decoder
 
-    if decoder.torch_varlen_attn is None:
+    if use_flash and decoder.torch_varlen_attn is None:
         pytest.skip("requires PyTorch native varlen attention")
     monkeypatch.setattr(decoder, "flash_attn_varlen_func", None)
     torch.manual_seed(12345)
@@ -267,8 +270,8 @@ def test_native_varlen_set_attention_matches_dense_outputs_and_gradients(monkeyp
                 for i in range(3)
             ]
         )
-    with torch.autocast("cuda", dtype=torch.bfloat16):
-        actual = decoder._flash_multihead_attention(module, queries, memory, mask)
+    with torch.autocast("cuda", dtype=torch.bfloat16, enabled=use_flash):
+        actual = decoder._flash_multihead_attention(module, queries, memory, mask, use_flash=use_flash)
     torch.testing.assert_close(actual.float(), expected, rtol=0.03, atol=0.003)
     assert torch.count_nonzero(actual[2]) == 0
     inputs = (queries, memory, *module.parameters())

@@ -210,11 +210,11 @@ def telemetry_backend(rank):
     executable = shutil.which("rocm-smi" if vendor == "amd" else "nvidia-smi")
     if executable is None:
         return None
-    selector = device_selector(rank, vendor)
+    selector = device_selector(int(os.environ.get("LOCAL_RANK", rank)), vendor)
     if vendor == "nvidia":
         # CUDA and nvidia-smi ordinal ordering can differ. The caller binds the
         # device first; the CUDA UUID avoids selecting another rank's GPU.
-        device_uuid = getattr(torch.cuda.get_device_properties(int(rank)), "uuid", None)
+        device_uuid = getattr(torch.cuda.get_device_properties(int(os.environ.get("LOCAL_RANK", rank))), "uuid", None)
         selector = str(device_uuid) if device_uuid is not None else selector
         if device_uuid is not None and not selector.startswith(("GPU-", "MIG-")):
             selector = "GPU-" + selector
@@ -327,7 +327,7 @@ def provenance(config, rank, world_size, scope):
             packages[name] = None
     device = None
     if rank != "cpu":
-        props = torch.cuda.get_device_properties(int(rank))
+        props = torch.cuda.get_device_properties(int(os.environ.get("LOCAL_RANK", rank)))
         device = {
             "name": props.name,
             "total_memory_bytes": props.total_memory,
@@ -737,7 +737,7 @@ def record_benchmark(scope):
                     return function(*args, **kwargs)
             rank = bound["rank"]
             if rank != "cpu":
-                torch.cuda.set_device(rank)
+                torch.cuda.set_device(int(os.environ.get("LOCAL_RANK", rank)))
             recorder = BenchmarkRecorder(getattr(config, "durable_training_dir", None) or bound["outdir"], config, rank, bound["world_size"], scope)
             token = _active.set(recorder)
             status, error = "completed", None
