@@ -1,4 +1,5 @@
 import json
+import math
 import os
 import pickle as pkl
 from pathlib import Path
@@ -6,12 +7,14 @@ from tempfile import TemporaryDirectory
 
 import torch
 import torch.utils.data
-from torch.optim.lr_scheduler import OneCycleLR, CosineAnnealingLR, ConstantLR
+from torch.optim.lr_scheduler import OneCycleLR, CosineAnnealingLR, ConstantLR, LambdaLR
 import logging
 from mlpf.conf import (
     MLPFConfig,
     Y_FEATURES,
     LRSchedule,
+    WSDDecayShape,
+    WSDScheduleConfig,
 )
 
 
@@ -189,6 +192,26 @@ def load_lr_schedule(lr_schedule, checkpoint):
         raise KeyError("Couldn't find LR schedule state dict in checkpoint. extra_state contains: {}".format(checkpoint["extra_state"].keys()))
 
 
+WSD_DECAY_SHAPES = {
+    WSDDecayShape.LINEAR: lambda progress: 1.0 - progress,
+    WSDDecayShape.SQRT: lambda progress: 1.0 - math.sqrt(progress),
+    WSDDecayShape.COSINE: lambda progress: 0.5 * (1.0 + math.cos(math.pi * progress)),
+}
+
+
+def wsd_lr_factor(step: int, num_steps: int, wsd: WSDScheduleConfig) -> float:
+    """Multiplier of the peak LR for training step `step` (1, ..., num_steps) of the warmup-stable-decay schedule."""
+    decay_steps = wsd.num_decay_steps(num_steps)
+    decay_start = num_steps - decay_steps
+    if step <= wsd.warmup_steps:
+        return step / wsd.warmup_steps
+    if step <= decay_start:
+        return 1.0
+    # 1 on the last step; clipped because the scheduler is stepped once more after it
+    progress = min(1.0, (step - decay_start) / decay_steps)
+    return wsd.min_lr_ratio + (1.0 - wsd.min_lr_ratio) * WSD_DECAY_SHAPES[wsd.decay_shape](progress)
+
+
 def get_lr_schedule(config: MLPFConfig, opt, num_steps, last_batch=-1):
     if config.lr_schedule == LRSchedule.CONSTANT:
         lr_schedule = ConstantLR(opt, factor=1.0, total_iters=num_steps)
@@ -202,6 +225,11 @@ def get_lr_schedule(config: MLPFConfig, opt, num_steps, last_batch=-1):
         )
     elif config.lr_schedule == LRSchedule.COSINEDECAY:
         lr_schedule = CosineAnnealingLR(opt, T_max=num_steps, last_epoch=last_batch, eta_min=config.lr * 0.1)
+    elif config.lr_schedule == LRSchedule.WSD:
+        wsd = WSDScheduleConfig(**config.lr_schedule_config.get("wsd", {}))
+        # LambdaLR passes the number of steps taken so far, one less than the step the LR is for. It does not save the
+        # lambda in its state dict, so a resumed run follows the schedule of its own config.
+        lr_schedule = LambdaLR(opt, lambda steps_taken: wsd_lr_factor(steps_taken + 1, num_steps, wsd), last_epoch=last_batch)
     elif config.lr_schedule == LRSchedule.REDUCE_LR_ON_PLATEAU:
         lr_schedule = torch.optim.lr_scheduler.ReduceLROnPlateau(
             opt,

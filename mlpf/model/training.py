@@ -103,7 +103,7 @@ from mlpf.model.validation_metrics import (
     validation_particle_collections,
 )
 from mlpf.utils import create_comet_experiment
-from mlpf.conf import INPUT_TYPE_LABELS, MLPFConfig, OutputMode, SOURCE_LABELS, dataset_for_sample
+from mlpf.conf import INPUT_TYPE_LABELS, LRSchedule, MLPFConfig, OutputMode, SOURCE_LABELS, dataset_for_sample
 from mlpf.jet_utils import get_jet_config
 
 from mlpf.model.benchmarking import active_benchmark, benchmark_phase, record_benchmark, record_phase
@@ -1988,6 +1988,12 @@ def restore_checkpoint(checkpoint, model, optimizer, lr_schedule, config: MLPFCo
         _logger.warning(f"A resume continues the checkpoint's learning rate {ckpt_base_lrs[0]}, ignoring config lr {config.lr}", color="red")
     load_lr_schedule(lr_schedule, checkpoint)
     load_checkpoint(checkpoint, model, optimizer, strict)
+    if config.lr_schedule == LRSchedule.WSD:
+        # The optimizer holds the LR the checkpointed run scheduled for its next step. Recompute it from this run's
+        # schedule: they differ when a decay is branched off a longer run.
+        lr_schedule.last_epoch -= 1
+        lr_schedule.step()
+        _logger.info(f"WSD schedule: lr {lr_schedule.get_last_lr()[0]:.4g} for step {start_step}")
     return start_step
 
 

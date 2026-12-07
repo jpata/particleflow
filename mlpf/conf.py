@@ -167,6 +167,13 @@ class LRSchedule(Enum):
     ONECYCLE = "onecycle"
     COSINEDECAY = "cosinedecay"
     REDUCE_LR_ON_PLATEAU = "reduce_lr_on_plateau"
+    WSD = "wsd"
+
+
+class WSDDecayShape(Enum):
+    LINEAR = "linear"
+    SQRT = "sqrt"  # 1 - sqrt(progress)
+    COSINE = "cosine"
 
 
 class AttentionType(Enum):
@@ -1415,6 +1422,36 @@ class LRFinderConfig(BaseModel):
         return self
 
 
+class WSDScheduleConfig(BaseModel):
+    """Warmup-stable-decay LR schedule: `lr_schedule: wsd`, settings under `lr_schedule_config.wsd`.
+
+    The LR rises linearly to `lr` over the first warmup_steps steps, stays constant, and decays to min_lr_ratio * lr
+    over the last decay_steps (or decay_fraction * num_steps) steps of the run.
+
+    The decay always ends at num_steps. To branch a shorter run off a longer one, resume a checkpoint from its constant
+    phase at step S with num_steps = S + decay_steps.
+    """
+
+    model_config = ConfigDict(extra="forbid")
+
+    warmup_steps: int = Field(default=0, ge=0)
+    decay_steps: Optional[int] = Field(default=None, ge=1)
+    decay_fraction: Optional[float] = Field(default=None, gt=0.0, le=1.0)
+    decay_shape: WSDDecayShape = WSDDecayShape.SQRT
+    min_lr_ratio: float = Field(default=0.0, ge=0.0, le=1.0)
+
+    @model_validator(mode="after")
+    def validate_decay_length(self):
+        if (self.decay_steps is None) == (self.decay_fraction is None):
+            raise ValueError("lr_schedule_config.wsd needs exactly one of decay_steps and decay_fraction")
+        return self
+
+    def num_decay_steps(self, num_steps: int) -> int:
+        if self.decay_steps is not None:
+            return self.decay_steps
+        return max(1, round(self.decay_fraction * num_steps))
+
+
 class DatasetSample(BaseModel):
     model_config = ConfigDict(extra="forbid")
     version: str
@@ -1834,6 +1871,17 @@ class MLPFConfig(BaseModel):
             if version is not None and versions.setdefault(dataset, version) != version:
                 raise ValueError(f"{dataset} samples have versions {versions[dataset]} and {version}")
         return versions
+
+    @model_validator(mode="after")
+    def validate_wsd_schedule(self) -> "MLPFConfig":
+        if self.lr_schedule == LRSchedule.WSD:
+            wsd = WSDScheduleConfig(**self.lr_schedule_config.get("wsd", {}))
+            decay_steps = wsd.num_decay_steps(self.num_steps)
+            if self.num_steps - decay_steps < wsd.warmup_steps:
+                raise ValueError(
+                    f"the wsd warmup ({wsd.warmup_steps} steps) and decay ({decay_steps} steps) do not fit in num_steps={self.num_steps}"
+                )
+        return self
 
     @model_validator(mode="after")
     def validate_dataset_weights(self) -> "MLPFConfig":
