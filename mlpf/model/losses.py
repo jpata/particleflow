@@ -1,9 +1,9 @@
-from typing import Optional
+from typing import ClassVar, Optional
 
 import torch
 import torch.distributed as dist
-from torch.nn import functional as F
 from torch import Tensor, nn
+from torch.nn import functional as F
 
 from mlpf.logger import _logger
 
@@ -21,6 +21,8 @@ LOSS_TASKS = (
 
 class CalibratedTaskLossWeights(nn.Module):
     """Calibrate task weights from early losses once, then keep them fixed."""
+
+    method = "calibrated"
 
     def __init__(self, calibration_steps=100, epsilon=1e-8, min_weight=1e-2, max_weight=1e3):
         super().__init__()
@@ -99,8 +101,93 @@ class CalibratedTaskLossWeights(nn.Module):
         return sum(weighted_losses), diagnostics
 
 
+class FAMOTaskLossWeights(nn.Module):
+    """FAMO (Liu et al., NeurIPS 2023) on four particle reconstruction objectives.
+
+    The detached coefficients have the gradient of FAMO's normalized log-loss
+    surrogate. A constant fixed on the first batch preserves the initial scale
+    of the seven component objectives relative to the fixed regularizers.
+    """
+
+    method = "famo"
+    groups: ClassVar[dict[str, tuple[str, ...]]] = {
+        "presence": ("Classification_binary",),
+        "pid": ("Classification",),
+        "direction": ("Regression_eta", "Regression_sin_phi", "Regression_cos_phi"),
+        "momentum": ("Regression_pt", "Regression_energy"),
+    }
+
+    def __init__(self, epsilon=1e-8):
+        super().__init__()
+        self.epsilon = epsilon
+        for name in ("logits", "first_moment", "second_moment"):
+            self.register_buffer(name, torch.zeros(len(self.groups)))
+        self.register_buffer("group_weights", torch.ones(len(self.groups)))
+        self.register_buffer("scale", torch.tensor(0.0))
+        self.register_buffer("updates", torch.tensor(0, dtype=torch.long))
+        self.register_buffer("before", torch.zeros(len(self.groups)), persistent=False)
+
+    def group_losses(self, losses):
+        return torch.stack([torch.stack([losses[k].float() for k in keys]).mean() for keys in self.groups.values()])
+
+    @classmethod
+    def task_weights(cls, group_weights):
+        """Expand the applied group weights into coefficients for the raw losses."""
+        return {task: group_weights[group] / len(tasks) for group, tasks in cls.groups.items() for task in tasks}
+
+    @staticmethod
+    def _global_mean(values):
+        result = values.detach().clone()
+        if dist.is_available() and dist.is_initialized():
+            dist.all_reduce(result)
+            result.div_(dist.get_world_size())
+        return result
+
+    def _coefficients(self, means):
+        # A group without supervision should not absorb all the weight via 1/epsilon.
+        inverse = torch.where(means > 0, self.logits.softmax(0) / (means + self.epsilon), 0.0)
+        return inverse / inverse.sum().clamp_min(self.epsilon)
+
+    def forward(self, losses):
+        grouped = self.group_losses(losses)
+        if self.training:
+            means = self._global_mean(grouped)
+            coeff = self._coefficients(means)
+            sizes = means.new_tensor([len(keys) for keys in self.groups.values()])
+            initial_scale = means.dot(sizes) / coeff.dot(means).clamp_min(self.epsilon)
+            self.scale.copy_(torch.where(self.scale > 0, self.scale, initial_scale))
+            self.before.copy_(means)
+            self.group_weights.copy_(coeff * self.scale)
+        weights = self.group_weights.clone()
+        weighted = grouped * weights
+        diagnostics = {"weight": dict(zip(self.groups, weights)), "weighted_loss": dict(zip(self.groups, weighted.detach()))}
+        return weighted.sum(), diagnostics
+
+    @torch.no_grad()
+    def update(self, post_losses):
+        after = self._global_mean(self.group_losses(post_losses))
+        progress = (self.before + self.epsilon).log() - (after + self.epsilon).log()
+        z = self.logits.softmax(0)
+        # Softmax Jacobian times log-loss decrease, followed by Adam on logits
+        # with the reference implementation's coupled weight decay and defaults.
+        grad = z * (progress - z.dot(progress)) + 0.01 * self.logits
+        self.updates.add_(1)
+        self.first_moment.lerp_(grad, 0.1)
+        self.second_moment.mul_(0.999).addcmul_(grad, grad, value=0.001)
+        m = self.first_moment / (1 - 0.9 ** self.updates)
+        v = self.second_moment / (1 - 0.999 ** self.updates)
+        self.logits.addcdiv_(m, v.sqrt() + 1e-8, value=-0.025)
+        self.group_weights.copy_(self._coefficients(after) * self.scale)
+
+
 def make_task_loss_weighter(task_loss_weights):
-    return CalibratedTaskLossWeights(**task_loss_weights)
+    settings = dict(task_loss_weights)
+    method = settings.pop("method", "calibrated")
+    if method == "famo":
+        return FAMOTaskLossWeights(epsilon=settings.get("epsilon", 1e-8))
+    if method != "calibrated":
+        raise ValueError(f"Unknown task loss weighting method {method}")
+    return CalibratedTaskLossWeights(**settings)
 
 
 def _mask_no_target_regression(y, ypred):

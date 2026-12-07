@@ -277,6 +277,10 @@ def train_ray_trial(config, args, outdir=None):
     mlpf_config = MLPFConfig.model_validate(config)
     seed_everything(mlpf_config.seed)
     model = MLPF(mlpf_config)
+    if mlpf_config.task_loss_weights.method == "famo":
+        from mlpf.model.losses import make_task_loss_weighter
+
+        model.task_loss_weighter = make_task_loss_weighter(mlpf_config.task_loss_weights.model_dump())
 
     if world_size > 1:
         model = torch.nn.SyncBatchNorm.convert_sync_batchnorm(model)

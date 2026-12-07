@@ -1388,10 +1388,11 @@ class ModelArchitectureConfig(BaseModel):
 
 
 class TaskLossWeights(BaseModel):
-    """Configuration for one-time task-loss weight calibration."""
+    """Primary task weighting for the training objective."""
 
     model_config = ConfigDict(extra="forbid")
 
+    method: Literal["calibrated", "famo"] = "calibrated"
     calibration_steps: int = Field(default=100, ge=1)
     epsilon: float = Field(default=1e-8, gt=0.0)
     min_weight: float = Field(default=1e-2, gt=0.0)
