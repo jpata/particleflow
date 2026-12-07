@@ -215,6 +215,13 @@ MAIA_V29_TRACKER_HITS = {
 # reconstructed ones, which are the same cells in the same order.
 MAIA_CALO_LINK_COLLECTIONS = {f"{calo}CollectionDigi": f"{calo}CollectionRec" for calo in ("EcalBarrel", "EcalEndcap", "HcalBarrel", "HcalEndcap")}
 MAIA_CALO_HITS = [f"{calo}CollectionRec" for calo in ("EcalBarrel", "EcalEndcap", "HcalBarrel", "HcalEndcap")]
+# MAIA v3.2 tracker hit collection -> (sensitive silicon thickness in mm, "barrel" or "endcap"), from k4geo
+# MuColl/MAIA/compact/MAIA_v0: 50 um in the vertex detector, 100 um in the inner and outer trackers.
+MAIA_DEDX_SENSORS = {
+    f"{system}{part}Hits": (thickness, part.lower())
+    for system, thickness in (("VXD", 0.05), ("IT", 0.1), ("OT", 0.1))
+    for part in ("Barrel", "Endcap")
+}
 
 
 class EDM4HEP:
@@ -324,6 +331,10 @@ class EDM4HEP:
         track_has_dqdx: bool = True
         # Collections CalohitMCTruthLink links from -> the index-aligned collections the clusters reference.
         calohit_link_collections: Dict[str, str] = field(default_factory=dict)
+        # Tracker hit collection -> (sensor thickness in mm, "barrel" or "endcap"). If set, dEdx and dEdxError
+        # are the truncated mean of the track's hit energy per path length through the sensor and its error,
+        # instead of a dQdx collection (see track_dedx_from_hits).
+        track_dedx_sensors: Dict[str, Tuple[float, str]] = field(default_factory=dict)
         # Reco -> SimCalorimeterHit relations to follow for hit collections that CalohitMCTruthLink
         # does not cover; the sim hits' CaloHitContributions name the MCParticles and their energies.
         hit_truth_relations: Tuple[str, ...] = ()
@@ -464,6 +475,8 @@ class EDM4HEP:
             track_has_dqdx=False,
             tracker_relations=dict(MAIA_TRACKER_HITS),
             calohit_link_collections=dict(MAIA_CALO_LINK_COLLECTIONS),
+            # no dQdx collection, so dEdx comes from the hits of each track
+            track_dedx_sensors=dict(MAIA_DEDX_SENSORS),
         ),
         # MuColl v2.9: Marlin reconstruction converted from LCIO, as in the datasets up to
         # maia_edm_ttbar_pf 1.2.0
@@ -1435,7 +1448,7 @@ _PIPELINE_DATASETS = {
     "cld": _PipelineDatasetOverride("physical", "cld_edm_ttbar_pf", "3.4.0", gpu_batch_multiplier=8),
     "clic": _PipelineDatasetOverride("physical", "clic_edm_ttbar_pf", "3.4.0"),
     "colliderml": _PipelineDatasetOverride("physical", "colliderml_ttbar_nopu_pf", "1.5.0", gpu_batch_multiplier=8),
-    "maia": _PipelineDatasetOverride("physical", "maia_edm_ttbar_pf", "1.3.0", gpu_batch_multiplier=1),
+    "maia": _PipelineDatasetOverride("physical", "maia_edm_ttbar_pf", "1.4.0", gpu_batch_multiplier=1),
     "colliderml_hits": _PipelineDatasetOverride("physical", "colliderml_ttbar_full", "1.0.0"),
     "cld_hits": _PipelineDatasetOverride("physical", "cld_edm_ttbar_full", "1.0.0"),
 }
