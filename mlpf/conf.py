@@ -1417,7 +1417,7 @@ class WSDScheduleConfig(BaseModel):
     warmup_steps: int = Field(default=0, ge=0)
     decay_steps: Optional[int] = Field(default=None, ge=1)
     decay_fraction: Optional[float] = Field(default=None, gt=0.0, le=1.0)
-    decay_shape: WSDDecayShape = WSDDecayShape.LINEAR
+    decay_shape: WSDDecayShape = WSDDecayShape.SQRT
     min_lr_ratio: float = Field(default=0.0, ge=0.0, le=1.0)
 
     @model_validator(mode="after")

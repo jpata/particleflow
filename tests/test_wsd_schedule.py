@@ -52,7 +52,7 @@ def _train(model, optimizer, lr_schedule, steps):
 
 
 def test_wsd_phases():
-    lrs = _train(*_setup(_config(100, warmup_steps=10, decay_steps=20)), 100)
+    lrs = _train(*_setup(_config(100, warmup_steps=10, decay_steps=20, decay_shape="linear")), 100)
     assert lrs[:10] == pytest.approx([PEAK_LR * step / 10 for step in range(1, 11)])
     assert lrs[10:80] == pytest.approx([PEAK_LR] * 70)
     assert lrs[80:] == pytest.approx([PEAK_LR * (1 - step / 20) for step in range(1, 21)])
@@ -111,7 +111,7 @@ def constant_phase_checkpoint(tmp_path):
 
 
 def test_wsd_branch_matches_uninterrupted_run(constant_phase_checkpoint):
-    branch_config = _config(BRANCH_STEP + DECAY_STEPS, warmup_steps=WARMUP_STEPS, decay_steps=DECAY_STEPS)
+    branch_config = _config(BRANCH_STEP + DECAY_STEPS, warmup_steps=WARMUP_STEPS, decay_steps=DECAY_STEPS, decay_shape="linear")
 
     # Reference: one run straight through with the branch's config, same initial weights and data.
     ref_model, ref_optimizer, ref_lr_schedule = _setup(branch_config)
