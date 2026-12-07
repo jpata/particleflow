@@ -15,6 +15,14 @@ from mlpf.conf import (
 )
 
 
+def rank_device(rank):
+    """Device of a worker. rank is the global DDP rank (or "cpu"); the GPU is the local one,
+    LOCAL_RANK under torchrun (multi-node, where the global rank exceeds the GPUs of a node), else rank."""
+    if rank == "cpu":
+        return torch.device("cpu")
+    return torch.device("cuda", int(os.environ.get("LOCAL_RANK", rank)))
+
+
 def unpack_target(y, model):
     ret = {}
     ret["cls_id"] = y[..., 0].long()

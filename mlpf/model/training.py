@@ -66,6 +66,7 @@ from mlpf.model.utils import (
     get_lr_schedule,
     count_parameters,
     load_lr_schedule,
+    rank_device,
 )
 from mlpf.model.monitoring import (
     log_step_to_tensorboard,
@@ -344,7 +345,7 @@ class _GroupLossMeans:
     def reduce(self, loss_names, rank, world_size):
         """Sums over the ranks, as floats. One fixed-shape all_reduce, so the ranks cannot disagree on the keys even if a
         group had no batch on some rank."""
-        device = rank if isinstance(rank, int) else "cpu"
+        device = rank_device(rank)
         # one row per group: its summed losses, then its count
         packed = torch.zeros((len(self.names), len(loss_names) + 1), device=device, dtype=torch.float32)
         for igroup, group in enumerate(self.names):
@@ -507,7 +508,7 @@ def _collect_step_memory(rank, prefix, diagnostics):
     cpu_metrics = collect_process_memory_metrics()
     diagnostics["memory_cpu"].update({f"{prefix}_{key}": value for key, value in cpu_metrics.items()})
 
-    device = rank if isinstance(rank, int) else None
+    device = rank_device(rank) if isinstance(rank, int) else None
     cuda_metrics = collect_cuda_memory_metrics(device)
     diagnostics["memory_cuda"].update({f"{prefix}_{key}": value for key, value in cuda_metrics.items()})
 
@@ -532,7 +533,7 @@ def _summarize_distributed_diagnostics(local_diagnostics, rank, world_size):
         all_keys = sorted(set().union(*gathered_key_sets))
         local_values = torch.tensor(
             [values.get(key, 0.0) for key in all_keys],
-            device=rank,
+            device=rank_device(rank),
             dtype=torch.float64,
         )
         sum_values = local_values.clone()
@@ -672,7 +673,7 @@ def train_step(
         diagnostics["batch"]["valid_elements_max"] = float(batch.mask.sum(dim=1).detach().max().cpu().item())
 
     phase_start = time.perf_counter()
-    batch = batch.to(rank, non_blocking=True)
+    batch = batch.to(rank_device(rank), non_blocking=True)
     phase_start = _record_phase_time_if_enabled(diagnostics.get("time", {}), "batch_to_device", phase_start, device_type, log_this_step)
     if log_this_step:
         _collect_step_memory(rank, "after_batch_to_device", diagnostics)
@@ -758,7 +759,7 @@ def train_step(
         _record_phase_time(diagnostics["time"], "tensorboard_flush", phase_start, device_type)
 
     # Average losses across steps
-    num_steps = torch.tensor(1.0, device=rank, dtype=torch.float32)
+    num_steps = torch.tensor(1.0, device=rank_device(rank), dtype=torch.float32)
     if world_size > 1:
         phase_start = time.perf_counter()
         torch.distributed.all_reduce(num_steps)
@@ -1074,7 +1075,7 @@ def evaluate(
         )
 
     for ival, batch in iterator:
-        batch = batch.to(rank, non_blocking=True)
+        batch = batch.to(rank_device(rank), non_blocking=True)
         batch_size = batch.X.shape[0]
         metric_events = (
             list(range(batch_size)) if metric_event_indices is None else [i for i in range(batch_size) if event_offset + i in metric_event_indices]
@@ -1182,7 +1183,7 @@ def evaluate(
         group_losses.add(_last_group(valid_loader), loss)
 
     # Average losses across steps
-    num_steps = torch.tensor(float(len(valid_loader)), device=rank, dtype=torch.float32)
+    num_steps = torch.tensor(float(len(valid_loader)), device=rank_device(rank), dtype=torch.float32)
     if world_size > 1:
         torch.distributed.all_reduce(num_steps)
 
@@ -1195,11 +1196,11 @@ def evaluate(
 
     if probe is not None:
         for name, (total, count) in probe.finalize().items():
-            _add_accumulator(diagnostic_accum, name, torch.as_tensor(total, device=rank), count=count)
+            _add_accumulator(diagnostic_accum, name, torch.as_tensor(total, device=rank_device(rank)), count=count)
 
     for sample, totals in particle_totals.items():
         prefix = "metrics/particle" if sample is None else f"metrics/sample/{sample}/particle"
-        sums, counts = torch.tensor(list(totals.values()), device=rank, dtype=torch.float32).unbind(dim=1)
+        sums, counts = torch.tensor(list(totals.values()), device=rank_device(rank), dtype=torch.float32).unbind(dim=1)
         for name, total, count in zip(totals, sums, counts):
             diagnostic_accum[f"{prefix}/{name}"] = (total, count)
 
@@ -1951,18 +1952,19 @@ def run(
     _logger.info(f"configured dtype={dtype} for autocast")
 
     if world_size > 1:
-        os.environ["MASTER_ADDR"] = "localhost"
-        os.environ["MASTER_PORT"] = "12355"
-        # Bind each rank to its GPU so NCCL collectives and barriers use the
+        # torchrun (multi-node) provides the rendezvous address; mp.spawn (single node) uses localhost
+        os.environ.setdefault("MASTER_ADDR", "localhost")
+        os.environ.setdefault("MASTER_PORT", "12355")
+        # Bind each rank to its (node-local) GPU so NCCL collectives and barriers use the
         # correct device. Without device_id, barrier() falls back to the current
         # context device (0 on all ranks), which can create NCCL contexts on GPU 0.
-        torch.cuda.set_device(rank)
+        torch.cuda.set_device(rank_device(rank))
         dist.init_process_group(
             "nccl",
             rank=int(rank),
             world_size=world_size,
             timeout=timedelta(minutes=30),
-            device_id=torch.device(rank),  # (nccl should be faster than gloo)
+            device_id=rank_device(rank),  # (nccl should be faster than gloo)
         )
 
     checkpoint_dir = Path(outdir) / "checkpoints"
@@ -1980,7 +1982,7 @@ def run(
     _logger.info("Instantiated model")
 
     _logger.info(f"Moving model to device rank={rank}")
-    model = model.to(torch.device(rank))
+    model = model.to(rank_device(rank))
     _logger.info(f"Moved model to device rank={rank}")
 
     configure_model_trainable(model, config.model.trainable, True)
@@ -1989,7 +1991,7 @@ def run(
 
     if config.load:
         with benchmark_phase("checkpoint_load", path=str(config.load), bytes=Path(config.load).stat().st_size):
-            checkpoint = torch.load(config.load, map_location=torch.device(rank))
+            checkpoint = torch.load(config.load, map_location=rank_device(rank))
             start_step = restore_checkpoint(checkpoint, model, optimizer, lr_schedule, config, weights_only=config.load_weights_only)
         _logger.info(f"Loaded model weights from {config.load}", color="bold")
 
@@ -2000,7 +2002,7 @@ def run(
     if world_size > 1:
         model = torch.nn.SyncBatchNorm.convert_sync_batchnorm(model)
         _logger.info(f"Configured model for SyncBatchNorm rank={rank}")
-        model = torch.nn.parallel.DistributedDataParallel(model, device_ids=[rank])
+        model = torch.nn.parallel.DistributedDataParallel(model, device_ids=[rank_device(rank)])
         _logger.info(f"Configured model for DistributedDataParallel rank={rank}")
 
     seed_everything(config.seed + rank_index)
@@ -2113,6 +2115,19 @@ def device_agnostic_run(config: MLPFConfig, world_size, outdir, loglevel: int = 
         logfile = f"{outdir}/train.log"
     else:
         logfile = f"{outdir}/test.log"
+    if "LOCAL_RANK" in os.environ and int(os.environ["WORLD_SIZE"]) > 1:
+        # Launched by torchrun (one process per GPU, possibly over several nodes): this process is a single rank
+        # and the world size comes from torchrun, not from --gpus. Every rank logs to {logfile}.{rank}, rank 0 also to logfile.
+        rank, world_size = int(os.environ["RANK"]), int(os.environ["WORLD_SIZE"])
+        if rank == 0:
+            _configLogger("mlpf", 0, filename=logfile, loglevel=loglevel)
+        _logger.info(
+            f"torchrun: rank {rank}/{world_size} on {os.uname().nodename} gpu {os.environ['LOCAL_RANK']}",
+            color="purple",
+        )
+        run(rank, world_size, config, outdir, logfile, loglevel)
+        return
+
     _configLogger("mlpf", 0, filename=logfile, loglevel=loglevel)
 
     if config.gpus:
