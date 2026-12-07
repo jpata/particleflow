@@ -180,6 +180,8 @@ The recommended CLD hit research preset is `pyg-cld-hits-heptv2-set-v1`: a HEPTv
 
 `pyg-cld-hits-heptv2-sector-set-v1` is an experimental variant in which decoder slots attend only to hits in nearby azimuthal sectors (`model.set_decoder.num_sectors`, default 32, and `sector_neighbors`, default 1). It avoids dense slot-by-hit attention but is not the recommended default.
 
+For FP32 training with a global set decoder, set `model.set_decoder.attention_mode: global-sdpa`. It keeps the same model parameters and attention mask as `global-flash`, which requires BF16 or FP16 on modern NVIDIA GPUs. Use `global-sdpa` in every arm of a controlled precision comparison to keep the decoder backend policy fixed.
+
 HEPTv2 on GPU requires compiled `torch.nn.attention.flex_attention`; the explicit score calculation is used only on CPU. Pad hit counts to a multiple of the HEPTv2 block size. On an allocated GPU, check fused attention and checkpoint replay before a campaign:
 
 ```bash

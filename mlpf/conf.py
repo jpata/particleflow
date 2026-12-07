@@ -33,6 +33,9 @@ class Dataset(Enum):
     COLLIDERML_HITS = "colliderml_hits"
 
 
+HIT_TYPE_DATASETS = frozenset({Dataset.CLD_HITS, Dataset.CLIC_HITS, Dataset.ILD_HITS, Dataset.MAIA_HITS, Dataset.IDEA_HITS, Dataset.COLLIDERML_HITS})
+
+
 class ModelType(Enum):
     ATTENTION = "attention"
     GNNLSH = "gnnlsh"
@@ -1267,7 +1270,7 @@ class SetDecoderConfig(BaseModel):
     local_attention_radius: Optional[float] = Field(
         default=None, gt=0.0, description="Legacy name for the per-layer query reference update scale; attention remains unmasked."
     )
-    attention_mode: Literal["global-flash", "sectorized"] = "global-flash"
+    attention_mode: Literal["global-flash", "global-sdpa", "sectorized"] = "global-flash"
     num_sectors: int = Field(default=32, gt=0)
     sector_neighbors: int = Field(default=1, ge=0)
     tracker_query_fraction: float = Field(default=0.5, ge=0.0, le=1.0)
@@ -1364,6 +1367,10 @@ class ModelArchitectureConfig(BaseModel):
     set_decoder: Optional[SetDecoderConfig] = None
     input_normalization: bool = False
     feature_bag: bool = False
+    zero_hit_type: bool = False  # Mask the packed EDM4hep type column on hit rows only.
+    # Keep the legacy layout when reading a saved config that predates this field.
+    hit_type_encoding: Literal["raw", "categorical"] = "raw"
+    quantization: Literal["none", "int8"] = "none"
 
     # Nested configs
     gnnlsh: Optional[GNNLSHConfig] = None
@@ -1744,14 +1751,7 @@ class MLPFConfig(BaseModel):
             if self.elemtypes_nonzero is None:
                 self.elemtypes_nonzero = ELEM_TYPES_NONZERO[self.dataset.value]
         if self.model.output_mode == OutputMode.SET:
-            if self.dataset not in (
-                Dataset.CLD_HITS,
-                Dataset.CLIC_HITS,
-                Dataset.COLLIDERML_HITS,
-                Dataset.IDEA_HITS,
-                Dataset.ILD_HITS,
-                Dataset.MAIA_HITS,
-            ):
+            if self.dataset not in HIT_TYPE_DATASETS:
                 raise ValueError("model.output_mode='set' is supported only for the hit datasets (*_hits)")
             if self.model.set_decoder is None:
                 self.model.set_decoder = SetDecoderConfig()
@@ -1805,6 +1805,13 @@ class MLPFConfig(BaseModel):
     def uses_full_datasets(self):
         """True if any train/validation/test sample is a general *_full dataset."""
         return any(name.endswith("_full") for name, _ in self._samples())
+
+    def hit_element_codes(self) -> dict[int, int]:
+        """Map legacy tracker/calo hit codes to the selected input layout."""
+        if self.dataset not in HIT_TYPE_DATASETS:
+            return {}
+        elements = self.full_elements if self.uses_full_datasets() else ("hit_tracker", "hit_calo")
+        return {legacy: elements.index(kind) + 1 for legacy, kind in ((1, "hit_tracker"), (2, "hit_calo")) if kind in elements}
 
     def _samples(self):
         """{(name, version)} of the train, validation and test samples."""
@@ -1889,4 +1896,9 @@ class MLPFConfig(BaseModel):
         if getattr(args, "test_datasets", None):
             config_dict["enabled_test_datasets"] = args.test_datasets
         config_dict = _resolve_paths_recursive(config_dict, spec)
-        return MLPFConfig.model_validate(config_dict)
+        config = MLPFConfig.model_validate(config_dict)
+        # Fresh recipes choose the representation from the input layout, not the backbone.
+        # Saved configs are deserialized separately and retain their original widths.
+        if "hit_type_encoding" not in config.model.model_fields_set and not config.model.zero_hit_type and config.hit_element_codes():
+            config.model.hit_type_encoding = "categorical"
+        return config
