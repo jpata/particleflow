@@ -1,6 +1,7 @@
 import json
 import subprocess
 import threading
+from contextlib import nullcontext
 from types import SimpleNamespace
 from unittest.mock import Mock
 
@@ -222,6 +223,27 @@ def test_thread_shutdown_and_failure_summary(tmp_path, monkeypatch):
     assert not any(thread.name == "mlpf-benchmark" and thread.is_alive() for thread in threading.enumerate())
 
 
+@pytest.mark.parametrize("rank, world_size, durable", [(8, 16, False), (0, 1, True)])
+def test_recorder_uses_local_cuda_device_and_respects_output_location(tmp_path, monkeypatch, rank, world_size, durable):
+    set_device = Mock()
+    recorder = Mock(phase=Mock(return_value=nullcontext()))
+    make_recorder = Mock(return_value=recorder)
+    monkeypatch.setenv("LOCAL_RANK", "1")
+    monkeypatch.setattr(bm.torch.cuda, "set_device", set_device)
+    monkeypatch.setattr(bm, "BenchmarkRecorder", make_recorder)
+    config = SimpleNamespace(benchmark=BenchmarkConfig(enabled=True), durable_training_dir=tmp_path / "durable" if durable else None)
+    outdir = tmp_path / "scratch"
+
+    @bm.record_benchmark("worker")
+    def run(rank, world_size, config, outdir):
+        assert bm.active_benchmark() is recorder
+
+    run(rank, world_size, config, outdir)
+
+    set_device.assert_called_once_with(1)
+    make_recorder.assert_called_once_with(config.durable_training_dir or outdir, config, rank, world_size, "worker")
+
+
 @pytest.mark.parametrize("settings", [{}, {"enabled": False}])
 def test_disabled_recorder_creates_no_files(tmp_path, monkeypatch, settings):
     @bm.record_benchmark("worker")
@@ -259,7 +281,7 @@ def test_validation_history_uses_cycle_duration_not_elapsed_training(tmp_path, m
         best_val_loss=10,
         stale_steps=0,
         outdir=str(tmp_path),
-        config=SimpleNamespace(enabled_test_datasets=[]),
+        config=SimpleNamespace(enabled_test_datasets=[], patience=10, validation_test_mode="all"),
         device_type="cpu",
         dtype=torch.float32,
         tensorboard_writer_valid=Mock(),

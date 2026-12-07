@@ -1667,6 +1667,9 @@ class MLPFConfig(BaseModel):
     # Training parameters
     seed: int = Field(default=12345, ge=0)
     num_steps: int = 100000
+    stop_after_step: Optional[int] = Field(default=None, gt=0, description="Stop this segment at a global step without changing the LR schedule")
+    durable_training_dir: Optional[str] = None  # optional single-worker checkpoint and telemetry location
+    max_training_seconds: Optional[float] = Field(default=None, gt=0, description="Single-rank soft training deadline, followed by final validation")
     patience: int = Field(default=10000, ge=0, description="Consecutive validation cycles without loss improvement before early stopping")
     checkpoint_freq: int = 10000
     val_freq: int = 10000
@@ -1699,6 +1702,7 @@ class MLPFConfig(BaseModel):
     test: bool = False
     compile: bool = False
     make_plots: bool = True
+    validation_test_mode: Literal["all", "final", "disabled"] = "all"
     sort_data: bool = False
     sampler_mode: DatasetSamplerMode = DatasetSamplerMode.SHARD_CONSECUTIVE  # use interleaved-shards for groups of several samples
     load: Optional[str] = None  # path to model and optimizer checkpoint to load
