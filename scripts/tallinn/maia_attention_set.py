@@ -76,6 +76,18 @@ def report_training(run_dir, report_path):
     write_json(report_path, {"run_dir": str(run_dir), "validation_history": histories})
 
 
+def select_batch(records, capacity, steps, hours):
+    viable = [r for r in records if r["status"] == "completed" and r["peak_reserved_bytes"] <= 0.85 * capacity]
+    if not viable:
+        raise RuntimeError("No measured batch with 15% L40 memory headroom")
+    for record in viable:
+        record["estimated_training_hours"] = steps * record["batch"] / record["events_per_second"] / 3600
+    on_budget = [r for r in viable if r["estimated_training_hours"] <= 0.85 * hours]
+    if on_budget:
+        return max(on_budget, key=lambda record: record["events_per_second"])
+    return min(viable, key=lambda record: record["estimated_training_hours"])
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("scenario", type=Path)
@@ -101,17 +113,25 @@ def main():
     # Query capacity without creating a CUDA context in the launcher.
     memory_mib = subprocess.check_output(["nvidia-smi", "--query-gpu=memory.total", "--format=csv,noheader,nounits"], text=True).splitlines()
     capacity = min(map(int, memory_mib)) * 1024**2
-    records = []
-    for batch in CANDIDATES[variant]:
-        record = record_pilot(experiments / "batch-sweep.json", records, base, batch, experiments, steps=48)
-        if record["status"] != "completed" or record["peak_reserved_bytes"] > 0.85 * capacity:
-            break
-    viable = [r for r in records if r["status"] == "completed" and r["peak_reserved_bytes"] <= 0.85 * capacity]
-    if not viable:
-        raise RuntimeError(f"No measured batch for {variant} with 15% L40 memory headroom: {experiments}")
-    selected = max(viable, key=lambda record: record["events_per_second"])
+    steps = scenario.training.parameters["num_steps"]
+    h, m, s = map(int, platform.slurm.time.split(":"))
+    hours = h + m / 60 + s / 3600
+    sweep = experiments / "batch-sweep.json"
+    if previous := os.environ.get("MAIA_BATCH_SWEEP"):
+        records = json.loads(Path(previous).read_text())
+    else:
+        records = []
+        for batch in CANDIDATES[variant]:
+            record = record_pilot(sweep, records, base, batch, experiments, steps=48)
+            if record["status"] != "completed" or record["peak_reserved_bytes"] > 0.85 * capacity:
+                break
+            estimate = steps * batch / record["events_per_second"] / 3600
+            if estimate > 0.85 * hours and len(records) > 1:
+                break
+    selected = select_batch(records, capacity, steps, hours)
+    write_json(sweep, records)
     write_json(experiments / "selected-batch.json", selected)
-    print(f"Selected {variant} batch {selected['batch']} based on stable throughput with GPU memory headroom", flush=True)
+    print(f"Selected {variant} batch {selected['batch']} ({selected['estimated_training_hours']:.1f}h train-only estimate)", flush=True)
     output = experiments / "production"
     command = base + ["--global-batch-size", str(selected["batch"]), "--experiments-dir", str(output)]
     try:
