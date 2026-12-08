@@ -114,16 +114,45 @@ def _parquet_with_tag(path, tag):
     pq.write_table(table.replace_schema_metadata({b"mlpf.target_assignment": tag}), path)
 
 
-def test_pu200_builder_requires_the_deposit_assignment(tmp_path):
+def test_converter_defaults_and_tags():
+    from mlpf.data.colliderml.postprocessing import DEFAULT_ASSIGNMENT, DEFAULT_MERGE_POLICY, _assignment_tag
+
+    assert (DEFAULT_ASSIGNMENT, DEFAULT_MERGE_POLICY) == ("majority_deposit", "same_origin")
+    assert _assignment_tag(DEFAULT_ASSIGNMENT, DEFAULT_MERGE_POLICY) == b"majority_deposit+same_origin-v1"
+    # the any policy keeps the tags of the files written before merge policies existed
+    assert _assignment_tag("majority_energy", "any") == b"majority_energy-v1"
+    assert _assignment_tag("greedy", "any") == b"greedy-v1"
+
+
+def test_colliderml_builders_require_the_default_assignment(tmp_path):
     pytest.importorskip("tensorflow_datasets")
-    from mlpf.data.colliderml.postprocessing import _assignment_tag
-    from mlpf.heptfds.colliderml_pf.ttbar_pu200 import TARGET_ASSIGNMENT, check_target_assignment
+    from mlpf.data.colliderml.postprocessing import DEFAULT_ASSIGNMENT, DEFAULT_MERGE_POLICY, _assignment_tag
+    from mlpf.heptfds.colliderml_pf.ttbar import TARGET_ASSIGNMENT, check_target_assignment
 
     expected = TARGET_ASSIGNMENT["1.6.0"]
-    # the tag the builder expects is the one the converter writes for these settings
-    assert expected == _assignment_tag("majority_deposit", "same_origin")
+    # the tag the builders expect is the one the converter writes with its defaults
+    assert expected == _assignment_tag(DEFAULT_ASSIGNMENT, DEFAULT_MERGE_POLICY)
     _parquet_with_tag(tmp_path / "train-00000-of-01000.parquet", expected)
     check_target_assignment(tmp_path, expected)
-    _parquet_with_tag(tmp_path / "train-00001-of-01000.parquet", _assignment_tag("majority_energy"))
+    _parquet_with_tag(tmp_path / "train-00001-of-01000.parquet", _assignment_tag("majority_energy", "any"))
     with pytest.raises(ValueError, match="1 of 2 parquet files"):
         check_target_assignment(tmp_path, expected)
+
+
+def test_every_colliderml_clustered_builder_is_1_6_0_with_the_check(monkeypatch):
+    pytest.importorskip("tensorflow_datasets")
+    import importlib
+    import pkgutil
+
+    import mlpf.heptfds.colliderml_pf as pkg
+    from mlpf.heptfds.colliderml_pf.ttbar import CollidermlTtbarNopuPf
+
+    monkeypatch.delenv("TFDS_VERSION", raising=False)
+    builders = []
+    for mod in pkgutil.iter_modules(pkg.__path__):
+        m = importlib.import_module(f"{pkg.__name__}.{mod.name}")
+        builders += [c for c in vars(m).values() if isinstance(c, type) and issubclass(c, CollidermlTtbarNopuPf) and c.__module__ == m.__name__]
+    assert len(builders) >= 12
+    for cls in builders:
+        assert str(cls.VERSION) == "1.6.0", cls.__name__
+        assert cls._split_generators is CollidermlTtbarNopuPf._split_generators, cls.__name__

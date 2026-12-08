@@ -21,7 +21,7 @@
 #   sbatch scripts/flatiron/colliderml_convert.sh 0 64 pu0 /path/outdir  # custom output dir
 #
 #   sbatch scripts/flatiron/colliderml_convert.sh 0 1000 zee_pu200   # any Release-1 sample
-#   sbatch scripts/flatiron/colliderml_convert.sh 0 1000 pu200 /path/outdir majority_deposit same_origin
+#   sbatch scripts/flatiron/colliderml_convert.sh 0 1000 pu200 /path/outdir majority_energy any
 #                                                                # target assignment + merge policy
 #
 # Third arg is the sample, <process>_<pileup> (a bare pu0/pu200 means ttbar_<pileup>; default
@@ -49,10 +49,12 @@ PU="${SAMPLE##*_}"
 # COLLIDERML_OUT_DIR below never survives sbatch — it only helps direct/local runs.
 OUTDIR_ARG="${4:-}"
 # Optional 5th/6th positional args: the converter's --assignment and --merge-policy (defaults
-# majority_energy / any). Outputs record them in their metadata and resume reconverts a file
-# written with other settings, so give a non-default setting its own output dir.
-ASSIGNMENT="${5:-majority_energy}"
-MERGE_POLICY="${6:-any}"
+# majority_deposit / same_origin, the targets of colliderml_*_pf >= 1.6.0; majority_energy / any
+# gives the targets up to 1.5.0). Outputs record them in their metadata and resume reconverts a
+# file written with other settings in place, so give another setting its own output dir, and move
+# older outputs aside first if they should be kept.
+ASSIGNMENT="${5:-majority_deposit}"
+MERGE_POLICY="${6:-same_origin}"
 
 if [ -z "${SLURM_NTASKS:-}" ]; then
   echo "expected to run under sbatch --ntasks" >&2

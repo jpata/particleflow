@@ -59,12 +59,13 @@ jetdef = fastjet.JetDefinition(fastjet.antikt_algorithm, 0.4)
 jet_ptcut = 3.0
 
 # Target assignment rules (target_building.assign_genparticles_to_obj_and_merge). The parquet
-# metadata records the rule, so resume never mixes outputs of different rules.
+# metadata records the rule, so resume never mixes outputs of different rules. The default,
+# majority_deposit with same_origin merging, is what colliderml_*_pf >= 1.6.0 are built from.
 ASSIGNMENTS = ("majority_energy", "majority_deposit", "greedy")
-DEFAULT_ASSIGNMENT = "majority_energy"
+DEFAULT_ASSIGNMENT = "majority_deposit"
 # merge policy of the particles left without an input (assign_genparticles_to_obj_and_merge)
 MERGE_POLICIES = ("any", "same_origin")
-DEFAULT_MERGE_POLICY = "any"
+DEFAULT_MERGE_POLICY = "same_origin"
 
 particle_feature_order = [
     "PDG",
@@ -541,9 +542,10 @@ def _batch_arrow_arrays(events_batch: List[Dict[str, Any]]):
 
 
 def _assignment_tag(assignment: str, merge_policy: str = DEFAULT_MERGE_POLICY) -> bytes:
-    """Parquet metadata value recording the target assignment rule (and a non-default merge
-    policy) that wrote a file."""
-    rule = assignment if merge_policy == DEFAULT_MERGE_POLICY else f"{assignment}+{merge_policy}"
+    """Parquet metadata value recording the target assignment rule and merge policy that wrote a
+    file. The any policy keeps the plain rule tag of the files written before merge policies
+    existed (e.g. majority_energy-v1), independent of which setting is the default."""
+    rule = assignment if merge_policy == "any" else f"{assignment}+{merge_policy}"
     return f"{rule}-v1".encode()
 
 
@@ -799,18 +801,19 @@ def main():
         type=str,
         choices=ASSIGNMENTS,
         default=DEFAULT_ASSIGNMENT,
-        help="target assignment (target_building.assign_genparticles_to_obj_and_merge): majority_energy = majority-owned "
-        "tracks, then a bipartite cluster matching with the energy score (particle energy + shared deposit); "
-        "majority_deposit = majority-owned tracks, then clusters greedily by shared deposit; "
-        "greedy = the former energy-ordered rule",
+        help="target assignment (target_building.assign_genparticles_to_obj_and_merge): majority_deposit (default) = "
+        "majority-owned tracks, then clusters greedily by shared deposit; majority_energy = majority-owned tracks, then a "
+        "bipartite cluster matching with the energy score (particle energy + shared deposit), the rule up to "
+        "colliderml_*_pf 1.5.0; greedy = the former energy-ordered rule",
     )
     parser.add_argument(
         "--merge-policy",
         type=str,
         choices=MERGE_POLICIES,
         default=DEFAULT_MERGE_POLICY,
-        help="particles left without an input: any = merge into the target owning their largest-deposit cluster; "
-        "same_origin = merge only into a target of the same origin (hard scatter / pileup), drop otherwise",
+        help="particles left without an input: same_origin (default) = merge only into a target of the same origin "
+        "(hard scatter / pileup), drop otherwise; any = merge into the target owning their largest-deposit cluster, "
+        "the policy up to colliderml_*_pf 1.5.0",
     )
     parser.add_argument("--num-events", type=int, default=-1, help="cap number of events per shard (for tests)")
     args = parser.parse_args()
