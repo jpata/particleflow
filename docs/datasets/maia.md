@@ -56,6 +56,8 @@ test. Configs 1–5 each get eight train shards (3,200 events) and two test shar
 (800 events), identical for both views. The output's `manifest.json` and each
 config's TFDS metadata record the shard assignments. Use the campaign output
 directory as `data_dir`. The usual config-10 smoke workflow is unchanged.
+Use `--config 2 --config 4` to retry only those configs. A subsequent run with
+no `--config` verifies completed pairs and writes the campaign-wide manifest.
 
 ### Convert EDM4hep inputs
 

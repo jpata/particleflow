@@ -4,7 +4,7 @@
 import argparse
 import json
 import os
-from concurrent.futures import ProcessPoolExecutor
+from concurrent.futures import ProcessPoolExecutor, as_completed
 from contextlib import ExitStack
 from multiprocessing import get_context
 from pathlib import Path
@@ -45,7 +45,7 @@ def plan_shards(source):
 
 
 def paired_examples(path):
-    parquet = pq.ParquetFile(path, buffer_size=2 * 1024**2)
+    parquet = pq.ParquetFile(path)
     columns = REQUIRED | PF_FIELDS
     missing = columns - set(parquet.schema_arrow.names)
     if missing or parquet.metadata.num_rows != ROWS_PER_FILE:
@@ -181,19 +181,32 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--source", type=Path, required=True, help="Directory holding the 50 input Parquet shards")
     parser.add_argument("--output", type=Path, required=True, help="Campaign-specific TFDS data directory")
+    parser.add_argument("--config", choices=CONFIGS, action="append", help="Build selected configs only, repeat to select multiple")
     parser.add_argument("--workers", type=int, default=5, choices=range(1, 6))
     args = parser.parse_args()
     source, output = args.source.resolve(), args.output.resolve()
     if source == output:
         parser.error("--source and --output must be separate directories")
     plan = plan_shards(source)
+    selected = tuple(config for config in CONFIGS if not args.config or config in args.config)
     output.mkdir(parents=True, exist_ok=True)
-    with ProcessPoolExecutor(max_workers=args.workers, mp_context=get_context("spawn")) as pool:
-        jobs = {config: pool.submit(build_config, config, splits, output) for config, splits in plan.items()}
-        manifests = {config: future.result() for config, future in jobs.items()}
-    temp = output / f".manifest-{os.getpid()}.json"
-    temp.write_text(json.dumps({"configs": manifests}, indent=2) + "\n")
-    temp.replace(output / "manifest.json")
+    manifests, failures = {}, {}
+    with ProcessPoolExecutor(max_workers=min(args.workers, len(selected)), mp_context=get_context("spawn")) as pool:
+        jobs = {pool.submit(build_config, config, plan[config], output): config for config in selected}
+        for future in as_completed(jobs):
+            config = jobs[future]
+            try:
+                manifests[config] = future.result()
+            except Exception as error:
+                failures[config] = error
+                print(f"Config {config} failed: {error}", flush=True)
+    if failures:
+        config, error = next(iter(failures.items()))
+        raise RuntimeError(f"Failed configs {sorted(failures)}. First failure was config {config}: {error}") from error
+    if selected == CONFIGS:
+        temp = output / f".manifest-{os.getpid()}.json"
+        temp.write_text(json.dumps({"configs": manifests}, indent=2, sort_keys=True) + "\n")
+        temp.replace(output / "manifest.json")
     print(f"Verified both TFDS views in all {len(manifests)} configs at {output}", flush=True)
 
 
