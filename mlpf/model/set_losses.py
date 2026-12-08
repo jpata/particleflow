@@ -210,9 +210,7 @@ def set_decoder_losses(
         set_event_loss(targets, auxiliary, target_mask, regression_weights, matches=matches, **event_loss_kwargs)[0]
         for auxiliary in auxiliary_predictions
     ]
-    auxiliary_losses = {
-        name: auxiliary_loss_weight * torch.stack([layer[name] for layer in layer_losses]).mean() for name in layer_losses[0]
-    }
+    auxiliary_losses = {name: auxiliary_loss_weight * torch.stack([layer[name] for layer in layer_losses]).mean() for name in layer_losses[0]}
     return final_losses, auxiliary_losses, matches
 
 

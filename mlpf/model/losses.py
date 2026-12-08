@@ -174,8 +174,8 @@ class FAMOTaskLossWeights(nn.Module):
         self.updates.add_(1)
         self.first_moment.lerp_(grad, 0.1)
         self.second_moment.mul_(0.999).addcmul_(grad, grad, value=0.001)
-        m = self.first_moment / (1 - 0.9 ** self.updates)
-        v = self.second_moment / (1 - 0.999 ** self.updates)
+        m = self.first_moment / (1 - 0.9**self.updates)
+        v = self.second_moment / (1 - 0.999**self.updates)
         self.logits.addcdiv_(m, v.sqrt() + 1e-8, value=-0.025)
         self.group_weights.copy_(self._coefficients(after) * self.scale)
 

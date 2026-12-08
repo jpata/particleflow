@@ -388,9 +388,9 @@ def _set_decoder_task_loss_kwargs(model_module, raw_predictions):
     return {
         "matcher_weights": SetMatcherWeights(**config.matcher.model_dump()),
         "no_object_weight": config.no_object_weight,
-        "auxiliary_predictions": [unpack_predictions(prediction) for prediction in raw_predictions.auxiliary_predictions]
-        if config.auxiliary_loss_weight > 0
-        else None,
+        "auxiliary_predictions": (
+            [unpack_predictions(prediction) for prediction in raw_predictions.auxiliary_predictions] if config.auxiliary_loss_weight > 0 else None
+        ),
         "auxiliary_loss_weight": config.auxiliary_loss_weight,
         "momentum_loss": config.momentum_loss,
         "momentum_huber_delta": config.momentum_huber_delta,
@@ -646,7 +646,10 @@ def _famo_post_step(model, batch, target, rng_state, dtype):
                 losses = famo_set_task_losses(final, auxiliary)
             else:
                 losses = event_loss(
-                    target, predictions, batch, UNIT_REGRESSION_WEIGHTS,
+                    target,
+                    predictions,
+                    batch,
+                    UNIT_REGRESSION_WEIGHTS,
                     binary_focal_gamma=model.config.binary_classification_focal_gamma,
                 )
     model.task_loss_weighter.update(losses)

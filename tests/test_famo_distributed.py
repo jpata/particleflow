@@ -8,10 +8,7 @@ from mlpf.model.losses import FAMOTaskLossWeights, LOSS_TASKS
 
 
 def _rank_losses(rank, step):
-    return {
-        key: torch.tensor(float((i + 1) ** (rank + 1) + step * (rank + 1)))
-        for i, key in enumerate(LOSS_TASKS)
-    }
+    return {key: torch.tensor(float((i + 1) ** (rank + 1) + step * (rank + 1))) for i, key in enumerate(LOSS_TASKS)}
 
 
 def _check_rank(rank, rendezvous):

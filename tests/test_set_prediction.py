@@ -829,9 +829,7 @@ def test_famo_set_objective_balances_final_and_auxiliary_tasks_once(auxiliary_we
         **fixed_options,
     )
     final, matches = set_event_loss(targets, predictions, batch.target_mask, REGRESSION_WEIGHTS, **fixed_options)
-    layer_losses = [
-        set_event_loss(targets, layer, batch.target_mask, REGRESSION_WEIGHTS, matches=matches, **fixed_options)[0] for layer in auxiliary
-    ]
+    layer_losses = [set_event_loss(targets, layer, batch.target_mask, REGRESSION_WEIGHTS, matches=matches, **fixed_options)[0] for layer in auxiliary]
     auxiliary_means = {key: auxiliary_weight * (layer_losses[0][key] + layer_losses[1][key]) / 2 for key in layer_losses[0]}
     combined = {task: final[task] + auxiliary_means[task] for task in LOSS_TASKS}
     expected_groups = torch.stack([sum(combined[task] for task in keys) / len(keys) for keys in weighter.groups.values()])
@@ -1223,9 +1221,7 @@ def test_famo_remeasures_same_stochastic_set_objective_after_optimizer_step(auxi
     scaler = torch.amp.GradScaler("cpu", enabled=False)
 
     def update(step):
-        return train_step(
-            "cpu", 1, model, opt, batch, None, step, UNIT_REGRESSION_WEIGHTS, device_type="cpu", scaler=scaler
-        )
+        return train_step("cpu", 1, model, opt, batch, None, step, UNIT_REGRESSION_WEIGHTS, device_type="cpu", scaler=scaler)
 
     losses, _, _ = update(1)
     assert ("Auxiliary" in losses) == (auxiliary_weight > 0)
