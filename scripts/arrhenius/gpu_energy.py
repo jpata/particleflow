@@ -12,9 +12,7 @@ import time
 
 
 def energy_reader():
-    uuids = subprocess.check_output(
-        ["nvidia-smi", "--query-gpu=uuid", "--format=csv,noheader"]
-    ).splitlines()
+    uuids = subprocess.check_output(["nvidia-smi", "--query-gpu=uuid", "--format=csv,noheader"]).splitlines()
     expected = os.environ.get("SLURM_GPUS_ON_NODE")
     if not uuids or (expected and expected.isdecimal() and len(uuids) != int(expected)):
         raise RuntimeError(f"Expected {expected or 'at least one'} allocated GPUs, found {len(uuids)}")

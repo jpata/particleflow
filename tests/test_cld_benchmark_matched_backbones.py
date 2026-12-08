@@ -5,7 +5,6 @@ import pytest
 from mlpf.model.mlpf import MLPF
 from mlpf.training_scenarios import load_platform_profile, load_training_scenario, resolve_scenario_jobs
 
-
 ROOT = Path(__file__).resolve().parents[1]
 CONFIG = ROOT / "configs" / "training"
 
