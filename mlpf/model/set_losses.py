@@ -300,7 +300,14 @@ def set_mlpf_loss(
                 momentum_huber_delta=momentum_huber_delta,
                 matches=matches,
             )
-            auxiliary_losses.append(sum(layer_losses.values()))
+            if diagnostics is None:
+                auxiliary_losses.append(sum(layer_losses.values()))
+            else:
+                # Weight the intermediate layers like the final one, with this step's task weights.
+                layer_loss = sum(diagnostics["weight"][task] * layer_losses[task] for task in LOSS_TASKS)
+                if "Cardinality" in layer_losses:
+                    layer_loss = layer_loss + layer_losses["Cardinality"]
+                auxiliary_losses.append(layer_loss)
         losses["Auxiliary"] = auxiliary_loss_weight * torch.stack(auxiliary_losses).mean()
         loss_opt = loss_opt + losses["Auxiliary"]
 
