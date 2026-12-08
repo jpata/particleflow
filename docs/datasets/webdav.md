@@ -61,6 +61,23 @@ Use `--remote-url` to specify the collection directly above dataset directories 
 
 After downloading, see [Verify metadata and one event](download.md#verify-metadata-and-one-event) for a TFDS check.
 
+## Stream ArrayRecord training shards
+
+The experimental `sequential-stream` sampler reads the simple ArrayRecord
+chunks written by TFDS in order, without using the indexed reader. With
+`train_webdav_url` set to the HTTPS collection above the dataset names, it
+streams each training shard with a GET rather than staging it or using Range
+requests. It uses the same Grid proxy and TLS verification as the transfer CLI.
+TFDS metadata and validation shards still come from the local data root, whose
+training metadata must match the remote collection. Without
+`train_webdav_url`, the same sampler reads the local shards.
+
+Select whole TFDS configurations rather than using `ntrain` or
+`train_fraction`. Rank and worker assignment keeps whole shards disjoint and
+uses equal full-batch counts across workers. The reader stops at the record
+count in TFDS metadata rather than reading the ArrayRecord footer. It supports
+simple chunks and does not check Riegeli chunk hashes.
+
 ## Upload a campaign
 
 ```bash
