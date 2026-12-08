@@ -5,7 +5,8 @@ from mlpf.conf import DatasetSample, MLPFConfig, PhysicalDataset
 from mlpf.model.mlpf import MLPF
 from mlpf.model.PFDataset import PFBatch
 from mlpf.model.set_decoder import _flash_multihead_attention, _phi_sector
-from mlpf.model.set_losses import hit_grouping_loss, hungarian_match, set_event_loss
+from mlpf.model.losses import LOSS_TASKS, CalibratedTaskLossWeights
+from mlpf.model.set_losses import hit_grouping_loss, hungarian_match, set_event_loss, set_mlpf_loss
 from mlpf.model.utils import unpack_predictions, unpack_target
 
 REGRESSION_WEIGHTS = {feature: 1.0 for feature in ("pt", "eta", "sin_phi", "cos_phi", "energy")}
@@ -726,6 +727,53 @@ def test_cardinality_loss_penalizes_excess_present_slots():
     )
 
     assert calibrated_losses["Cardinality"] < excess_losses["Cardinality"]
+
+
+def test_auxiliary_loss_uses_calibrated_task_weights():
+    torch.manual_seed(5)
+    target_tensor = make_target_tensor(num_targets=2)
+    batch = PFBatch(X=torch.ones(1, 5, 15), ytarget_set=target_tensor)
+    targets = unpack_target(target_tensor, None)
+
+    def random_predictions():
+        return {
+            "cls_binary": torch.randn(1, 4, 2),
+            "cls_id_onehot": torch.randn(1, 4, 6),
+            **{feature: torch.randn(1, 4) for feature in REGRESSION_WEIGHTS},
+        }
+
+    predictions, auxiliary = random_predictions(), random_predictions()
+    weighter = CalibratedTaskLossWeights()
+    weighter.weights.copy_(torch.arange(1.0, len(LOSS_TASKS) + 1.0))
+    weighter.calibrated.fill_(True)
+
+    _, losses, diagnostics = set_mlpf_loss(
+        targets,
+        predictions,
+        batch,
+        REGRESSION_WEIGHTS,
+        task_loss_weighter=weighter,
+        cardinality_loss_weight=0.05,
+        auxiliary_predictions=[auxiliary],
+        auxiliary_loss_weight=0.25,
+    )
+
+    matches = hungarian_match(targets, predictions, batch.target_mask)
+    layer_losses, _ = set_event_loss(targets, auxiliary, batch.target_mask, REGRESSION_WEIGHTS, cardinality_loss_weight=0.05, matches=matches)
+    weighted = sum(weighter.weights[i] * layer_losses[task] for i, task in enumerate(LOSS_TASKS)) + layer_losses["Cardinality"]
+    torch.testing.assert_close(losses["Auxiliary"], 0.25 * weighted)
+    assert all(diagnostics["weight"][task] == weighter.weights[i] for i, task in enumerate(LOSS_TASKS))
+
+    _, unweighted_losses, _ = set_mlpf_loss(
+        targets,
+        predictions,
+        batch,
+        REGRESSION_WEIGHTS,
+        cardinality_loss_weight=0.05,
+        auxiliary_predictions=[auxiliary],
+        auxiliary_loss_weight=0.25,
+    )
+    torch.testing.assert_close(unweighted_losses["Auxiliary"], 0.25 * sum(layer_losses.values()))
 
 
 def test_predict_particles_restores_absolute_set_kinematics():
