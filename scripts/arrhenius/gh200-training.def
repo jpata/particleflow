@@ -1,0 +1,41 @@
+Bootstrap: docker
+From: ubuntu:24.04
+
+%labels
+    Description ParticleFlow ARM64 GH200 training dependencies
+    PythonVersion 3.11.18
+    TorchVersion 2.11.0+cu128
+    Lockfile envs/empireai-gh200/uv.lock
+
+%files
+    envs/empireai-gh200/pyproject.toml /opt/particleflow-lock/pyproject.toml
+    envs/empireai-gh200/uv.lock /opt/particleflow-lock/uv.lock
+
+%post
+    set -eu
+    test "$(uname -m)" = aarch64
+    export DEBIAN_FRONTEND=noninteractive
+    apt-get update
+    apt-get install -y --no-install-recommends \
+        ca-certificates build-essential git python3-venv \
+        libgomp1 libgfortran5 libnuma1 libglib2.0-0t64 libgl1
+    rm -rf /var/lib/apt/lists/*
+
+    python3 -m venv /tmp/particleflow-uv-bootstrap
+    /tmp/particleflow-uv-bootstrap/bin/pip install --no-cache-dir uv==0.13.6
+    export UV_PROJECT_ENVIRONMENT=/opt/particleflow-venv
+    export UV_PYTHON_INSTALL_DIR=/opt/particleflow-python
+    export UV_CACHE_DIR=/tmp/particleflow-uv-cache
+    export UV_LINK_MODE=copy
+    /tmp/particleflow-uv-bootstrap/bin/uv sync --project /opt/particleflow-lock \
+        --locked --python 3.11.18 --managed-python --no-progress
+    rm -rf /tmp/particleflow-uv-bootstrap /tmp/particleflow-uv-cache
+
+%environment
+    export PATH="/opt/particleflow-venv/bin:$PATH"
+    export PYTHONNOUSERSITE=1
+    export PYTHONDONTWRITEBYTECODE=1
+    export LC_ALL=C.UTF-8
+
+%test
+    /opt/particleflow-venv/bin/python -c 'import platform, torch, tensorflow_datasets; from torch.nn.attention.varlen import varlen_attn; assert platform.machine() == "aarch64"; assert platform.python_version() == "3.11.18"; assert torch.__version__ == "2.11.0+cu128"; assert torch.version.cuda == "12.8"; print(platform.python_version(), torch.__version__, torch.version.cuda)'

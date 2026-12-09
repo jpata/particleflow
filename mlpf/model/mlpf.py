@@ -1734,7 +1734,7 @@ class MLPF(nn.Module):
                 activation=activation,
                 embedding_dim=embedding_dim,
                 num_heads=num_heads,
-                width=width,
+                width=max(1, int(width * self.config.attention.mlp_ratio)),
                 dropout_mha=dropout_mha,
                 dropout_ff=layer_params.get("dropout_ff", dropout_ff),
                 attention_type=attention_type,

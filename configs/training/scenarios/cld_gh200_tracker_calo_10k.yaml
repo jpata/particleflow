@@ -1,0 +1,28 @@
+# Arrhenius CLD ttbar tracker and calorimeter hit training.
+name: cld_gh200_tracker_calo_10k
+spec_file: particleflow_spec.yaml
+production_name: cld
+variants:
+  heptv2:
+    model_name: pyg-cld-hits-heptv2-set-v1
+seeds: [12345]
+training:
+  global_batch_size: 2
+  parameters:
+    lr: 0.001
+    full_elements: [hit_tracker, hit_calo]
+    num_steps: 10000
+    checkpoint_freq: 2000
+    val_freq: 2000
+    task_loss_weights.calibration_steps: 2
+    sampler_mode: interleaved-shards
+    pad_to_multiple_elements: 128
+    make_plots: false
+    tensorboard_step_freq: 100
+common_overrides:
+  train_dataset.cld_hits.physical.samples: &samples
+    cld_edm_ttbar_full:
+      version: "1.0.0"
+      splits: ["1"]
+  valid_dataset.cld_hits.physical.samples: *samples
+  test_dataset: *samples
