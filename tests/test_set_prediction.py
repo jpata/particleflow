@@ -1211,3 +1211,40 @@ def test_famo_remeasures_same_stochastic_set_objective_after_optimizer_step(auxi
     update(2)
     assert model.task_loss_weighter.updates.item() == 2
     assert model.task_loss_weighter.logits.abs().max().item() > 0
+
+
+def test_full_shared_validation_metrics_ignore_view_filtering_and_charge_remapping(monkeypatch):
+    from mlpf.model.training import evaluate
+
+    config = make_config(num_slots=4)
+    config.make_plots = False
+    sample = "cld_edm_ttbar_full"
+    config.valid_dataset = {
+        config.dataset.value: {"cld": PhysicalDataset(batch_size=1, samples={sample: DatasetSample(version="1.0.0", splits=["1"])})}
+    }
+    model = MLPF(config)
+    full_log = make_target_tensor(num_targets=3)
+    full_log[0, 0, 1] = 1
+    full = full_log.clone()
+    full[..., [2, 6]] = full[..., [2, 6]].exp()
+    predictions = unpack_target(full[:, :2], None)
+    monkeypatch.setattr(model, "predict_particles", lambda *args, **kwargs: predictions)
+
+    filtered_view = full_log[:, :2].clone()
+    filtered_view[0, 0, 0] = 2  # trackless charged target becomes a neutral hadron
+    filtered_view[0, 0, 1] = 0
+    metrics_by_view = []
+    for view in (filtered_view, full_log):
+        batch = PFBatch(X=torch.ones(1, 5, config.input_dim), ytarget_set=view, ytarget_particles=full, sample_names=(sample,))
+        metrics_by_view.append(evaluate("cpu", 1, model, [batch], 1, config, device_type="cpu"))
+
+    filtered, complete = metrics_by_view
+    assert filtered["metrics/particle/matching/f1"] == pytest.approx(1.0)
+    assert filtered["metrics/particle/matched/pid_accuracy"] == pytest.approx(0.5)
+    assert complete["metrics/particle/matching/f1"] == pytest.approx(0.8)
+    for metrics in metrics_by_view:
+        for prefix in ("metrics/shared_truth/particle", f"metrics/shared_truth/sample/{sample}/particle"):
+            assert metrics[f"{prefix}/event_samples"] == 1
+            assert metrics[f"{prefix}/matching/f1"] == pytest.approx(0.8)
+            assert metrics[f"{prefix}/matched/pid_accuracy"] == pytest.approx(1.0)
+            assert metrics[f"{prefix}/event/scalar_pt_response_mean"] == pytest.approx(11.5 / 31.5)

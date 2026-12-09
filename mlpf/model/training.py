@@ -103,6 +103,7 @@ from mlpf.model.validation_metrics import (
     compute_set_slot_metrics,
     compute_validation_particle_metrics,
     empty_validation_particle_metrics,
+    shared_truth_particle_collections,
     validation_particle_collections,
 )
 from mlpf.utils import create_comet_experiment
@@ -426,13 +427,23 @@ def _format_task_diagnostic(task_diagnostic):
     return " | ".join(f"{name}: {value:.4f}" for name, value in sorted(task_diagnostic.items()))
 
 
-def _log_validation_results_to_tensorboard(tensorboard_writer, validation_results, step):
+def _log_validation_results_to_tensorboard(tensorboard_writer, validation_results, step, *, view_truth=False):
     for name, value in validation_results.items():
         if name.startswith("metrics/"):
             tag = f"validation/{name.removeprefix('metrics/')}"
         else:
             tag = f"step/loss_{name}"
         tensorboard_writer.add_scalar(tag, value, step)
+        if view_truth and name.startswith(("metrics/particle/", "metrics/sample/", "metrics/set_slot/", "metrics/hit_grouping/")):
+            tensorboard_writer.add_scalar(f"validation/view_truth/{name.removeprefix('metrics/')}", value, step)
+        if view_truth and name in ("Total", UNWEIGHTED_TOTAL, *LOSS_TASKS):
+            tensorboard_writer.add_scalar(f"validation/view_truth/loss/{name}", value, step)
+
+
+def _configured_sample_names(config, split):
+    dataset_config = getattr(config, f"{split}_dataset", None)
+    groups = dataset_config.get(config.dataset.value, {}) if dataset_config else {}
+    return sorted({sample for group in groups.values() for sample in group.samples})
 
 
 def _split_group_losses(losses):
@@ -1034,14 +1045,16 @@ def _prepare_validation_particle_metrics(valid_loader, config, rank):
     matched_events = num_events if metric_event_indices is None else len(metric_event_indices)
     _logger.info(f"Particle metrics on rank{rank}: sampling {matched_events}/{num_events} validation events")
 
-    groups = (config.valid_dataset or {}).get(config.dataset.value, {})
-    sample_names = sorted({sample for group in groups.values() for sample in group.samples})
+    return metric_event_indices, _empty_particle_totals(_configured_sample_names(config, "valid"), config)
+
+
+def _empty_particle_totals(sample_names, config):
     # Every rank reduces the same keys, including samples with zero selected events on that rank.
     particle_totals = {}
     for sample in [None, *sample_names]:
         particle_totals[sample] = empty_validation_particle_metrics(config.num_classes, detailed=config.validation_diagnostics_batches > 0)
         particle_totals[sample]["event_samples"] = [0.0, 0.0]
-    return metric_event_indices, particle_totals
+    return particle_totals
 
 
 def _accumulate_validation_particle_metrics(particle_totals, collections, metric_events, sample_names, num_classes, detailed):
@@ -1068,6 +1081,14 @@ def _accumulate_validation_particle_metrics(particle_totals, collections, metric
             for name, (total, count) in metrics.items():
                 totals[name][0] += total
                 totals[name][1] += count
+
+
+def _add_particle_diagnostics(diagnostic_accum, particle_totals, rank, namespace="metrics"):
+    for sample, totals in particle_totals.items():
+        prefix = f"{namespace}/particle" if sample is None else f"{namespace}/sample/{sample}/particle"
+        sums, counts = torch.tensor(list(totals.values()), device=rank_device(rank), dtype=torch.float32).unbind(dim=1)
+        for name, total, count in zip(totals, sums, counts):
+            diagnostic_accum[f"{prefix}/{name}"] = (total, count)
 
 
 @record_phase("validation")
@@ -1117,6 +1138,8 @@ def evaluate(
         probe = ValidationCaloProbe(config.validation_linear_probe_max_events)
     group_losses = _GroupLossMeans(getattr(valid_loader, "names", []))
     metric_event_indices, particle_totals = _prepare_validation_particle_metrics(valid_loader, config, rank)
+    full_samples = [sample for sample in particle_totals if sample is not None and sample.endswith("_full")]
+    shared_particle_totals = _empty_particle_totals(full_samples, config) if full_samples else {}
     event_offset = 0
 
     # Only show progress bar on rank 0
@@ -1165,6 +1188,15 @@ def evaluate(
                         num_classes=config.num_classes,
                         detailed=ival < config.validation_diagnostics_batches,
                     )
+                    if shared_particle_totals and batch.ytarget_particles is not None:
+                        _accumulate_validation_particle_metrics(
+                            shared_particle_totals,
+                            shared_truth_particle_collections(batch, ypred_particles),
+                            metric_events,
+                            batch.sample_names,
+                            num_classes=config.num_classes,
+                            detailed=ival < config.validation_diagnostics_batches,
+                        )
 
                 if model_module.output_mode == OutputMode.SET:
                     if ypred_raw.tracker_group_fit_valid is not None and ival < config.validation_diagnostics_batches:
@@ -1254,11 +1286,8 @@ def evaluate(
         for name, (total, count) in probe.finalize().items():
             _add_accumulator(diagnostic_accum, name, torch.as_tensor(total, device=rank_device(rank)), count=count)
 
-    for sample, totals in particle_totals.items():
-        prefix = "metrics/particle" if sample is None else f"metrics/sample/{sample}/particle"
-        sums, counts = torch.tensor(list(totals.values()), device=rank_device(rank), dtype=torch.float32).unbind(dim=1)
-        for name, total, count in zip(totals, sums, counts):
-            diagnostic_accum[f"{prefix}/{name}"] = (total, count)
+    _add_particle_diagnostics(diagnostic_accum, particle_totals, rank)
+    _add_particle_diagnostics(diagnostic_accum, shared_particle_totals, rank, namespace="metrics/shared_truth")
 
     eval_loss.update(_finalize_diagnostics(diagnostic_accum, world_size))
 
@@ -1295,6 +1324,7 @@ def _log_and_checkpoint_step(
     tensorboard_step_freq,
     losses_train_group,
     train_group,
+    view_truth=False,
 ):
     """Helper function to log training information and save periodic checkpoints.
 
@@ -1311,6 +1341,8 @@ def _log_and_checkpoint_step(
         # Log training losses
         for loss, value in losses_train.items():
             tensorboard_writer_train.add_scalar(f"step/loss_{loss}", value, step)
+            if view_truth:
+                tensorboard_writer_train.add_scalar(f"train/view_truth/loss/{loss}", value, step)
         if task_loss_diagnostics:
             for diagnostic_name, diagnostic_values in task_loss_diagnostics.items():
                 for task, value in diagnostic_values.items():
@@ -1364,6 +1396,19 @@ def _log_and_checkpoint_step(
 
     if log_this_step and ((rank == 0) or (rank == "cpu")):
         tensorboard_writer_train.flush()
+
+
+def _jet_validation_scalars(plot_metrics, sample):
+    """Keep the old keys and name the reference explicitly for full datasets."""
+    jet_ratios = plot_metrics["jet_ratio"]
+    view = jet_ratios["jet_ratio_target_to_pred_pt"]
+    values = {f"step/{sample}/jet_ratio/jet_ratio_target_to_pred_pt/{k}": view[k] for k in JET_VALIDATION_METRICS}
+    if sample.endswith("_full"):
+        values.update({f"validation/view_truth/sample/{sample}/jet/{k}": view[k] for k in JET_VALIDATION_METRICS})
+    if "jet_ratio_shared_truth_to_pred_pt" in jet_ratios:
+        shared = jet_ratios["jet_ratio_shared_truth_to_pred_pt"]
+        values.update({f"validation/shared_truth/sample/{sample}/jet/{k}": shared[k] for k in JET_VALIDATION_METRICS})
+    return values
 
 
 @record_phase("validation_cycle")
@@ -1457,7 +1502,8 @@ def _run_validation_cycle(
             )
 
         # Log validation losses to TensorBoard
-        _log_validation_results_to_tensorboard(tensorboard_writer_valid, losses_valid_combined, step)
+        view_truth = any(sample.endswith("_full") for sample in _configured_sample_names(config, "valid"))
+        _log_validation_results_to_tensorboard(tensorboard_writer_valid, losses_valid_combined, step, view_truth=view_truth)
         _log_group_losses_to_tensorboard(tensorboard_writer_valid, losses_valid_group, step)
 
         # Save step statistics to a JSON file
@@ -1519,19 +1565,17 @@ def _run_validation_cycle(
                 plot_metrics = make_plots(outdir, sample, dataset_for_sample(sample, config.dataset), testdir_name, config.ntest)
             plot_metrics_sample[sample] = plot_metrics
             # Log key jet metrics to TensorBoard and CometML
-            for k in JET_VALIDATION_METRICS:
-                metric_name = f"step/{sample}/jet_ratio/jet_ratio_target_to_pred_pt/{k}"
-                metric_value = plot_metrics["jet_ratio"]["jet_ratio_target_to_pred_pt"][k]
+            jet_scalars = _jet_validation_scalars(plot_metrics, sample)
+            for metric_name, metric_value in jet_scalars.items():
                 tensorboard_writer_valid.add_scalar(metric_name, metric_value, step)
                 if comet_experiment:
                     comet_experiment.log_metric(metric_name, metric_value, step=step)
-                # Add jet metrics to the JSON log file
-                with open(f"{history_path}/step_{step}.json", "r+") as f:
-                    data = json.load(f)
-                    data.update({metric_name: metric_value})
-                    f.seek(0)
-                    json.dump(data, f)
-                    f.truncate()
+            with open(f"{history_path}/step_{step}.json", "r+") as f:
+                data = json.load(f)
+                data.update(jet_scalars)
+                f.seek(0)
+                json.dump(data, f)
+                f.truncate()
         log_memory("make_plots_end", rank, tensorboard_writer_valid, step)
     plotting_time = time.perf_counter() - plotting_start
 
@@ -1678,6 +1722,7 @@ def train_all_steps(
     device_type = "cuda" if isinstance(rank, int) else "cpu"
     t0_initial = time.time()
     deadline = None if max_training_seconds is None else time.monotonic() + max_training_seconds
+    view_truth = any(sample.endswith("_full") for sample in _configured_sample_names(config, "train"))
 
     # Early stopping setup
     state = (resume_state or {}) if durable else {}
@@ -1823,6 +1868,7 @@ def train_all_steps(
             config.tensorboard_step_freq,
             losses_train_group=losses_train_group,
             train_group=train_group,
+            view_truth=view_truth,
         )
 
         # Run validation, testing, and plotting cycle at specified frequency, or at the last step
@@ -1888,6 +1934,7 @@ def run_test(rank, world_size, config: MLPFConfig, outdir, model, sample, testdi
 
     split_configs = config.test_dataset[sample].splits
     _logger.info(f"split_configs={split_configs}")
+    include_full_truth = sample.endswith("_full")
 
     dataset = []
 
@@ -1909,6 +1956,7 @@ def run_test(rank, world_size, config: MLPFConfig, outdir, model, sample, testdi
             max_open_readers=config.max_open_readers,
             build_target_set=config.model.output_mode == OutputMode.SET,
             full_elements=config.full_elements,
+            include_full_truth=include_full_truth,
         ).ds
         dataset.append(ds)
     ds = torch.utils.data.ConcatDataset(dataset)
@@ -1916,7 +1964,11 @@ def run_test(rank, world_size, config: MLPFConfig, outdir, model, sample, testdi
     if (rank == 0) or (rank == "cpu"):
         _logger.info(f"test_dataset: {sample}, {len(ds)}", color="blue")
 
-    if world_size > 1:
+    if world_size > 1 and include_full_truth:
+        # Inference forwards use the unwrapped model, so unequal shard lengths
+        # are safe. Score each reference event once, without sampler padding.
+        sampler = range(dist.get_rank(), len(ds), world_size)
+    elif world_size > 1:
         sampler = torch.utils.data.distributed.DistributedSampler(ds, shuffle=False, seed=config.seed)
     else:
         sampler = torch.utils.data.SequentialSampler(ds)
@@ -1925,6 +1977,8 @@ def run_test(rank, world_size, config: MLPFConfig, outdir, model, sample, testdi
     per_event_vals_for_test = ["genmet", "source_id"]
     if config.model.output_mode == OutputMode.SET:
         vals_for_test.append("ytarget_set")
+    if include_full_truth:
+        vals_for_test.append("ytarget_particles")
 
     # gen reference including pileup, where the dataset has one (ColliderML TFDS >= 1.4.0)
     # (with num_samples, PFDataset wraps its TFDSDataSource in a Subset)
