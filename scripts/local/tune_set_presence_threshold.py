@@ -10,10 +10,9 @@ import yaml
 from torch.utils.data import DataLoader, SequentialSampler
 
 from mlpf.conf import MLPFConfig
-from mlpf.model.losses import make_task_loss_weighter
 from mlpf.model.mlpf import MLPF
 from mlpf.model.PFDataset import Collater, PFDataset
-from mlpf.model.utils import unpack_predictions, unpack_target
+from mlpf.model.utils import load_model_weights, unpack_predictions, unpack_target
 from mlpf.model.validation_metrics import compute_validation_particle_metrics
 
 
@@ -55,15 +54,14 @@ def add_metrics(accumulator, batch_metrics):
 
 def main():
     args = parse_args()
-    config = MLPFConfig.model_validate(yaml.safe_load(args.config.read_text()))
+    config = MLPFConfig.from_saved(yaml.safe_load(args.config.read_text()))
     device = torch.device("cuda")
     if not torch.cuda.is_available():
         raise RuntimeError("CUDA GPU is required")
 
     model = MLPF(config)
-    model.task_loss_weighter = make_task_loss_weighter(config.task_loss_weights.model_dump())
     checkpoint = torch.load(args.checkpoint, map_location="cpu", weights_only=False)
-    model.load_state_dict(checkpoint["model_state_dict"])
+    load_model_weights(checkpoint, model, load_task_weights=False)
     model.to(device).eval()
 
     version = config.test_dataset[args.sample].version

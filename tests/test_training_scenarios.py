@@ -119,11 +119,11 @@ def test_dataset_overrides_survive_resolution_and_command_roundtrip(training_fil
 
 
 @pytest.mark.parametrize(
-    "weights_only,reset_weights,has_checkpoint",
-    [(True, True, True), (True, False, True), (False, False, True), (True, True, False)],
+    "weights_only,has_checkpoint",
+    [(True, True), (False, True), (True, False)],
 )
 def test_continuation_resumes_training_state_without_restarting_finetuning(
-    training_files, tmp_path, monkeypatch, capsys, weights_only, reset_weights, has_checkpoint
+    training_files, tmp_path, monkeypatch, capsys, weights_only, has_checkpoint
 ):
     import mlpf.training_scenarios as runner
     from unittest.mock import Mock
@@ -132,7 +132,7 @@ def test_continuation_resumes_training_state_without_restarting_finetuning(
     scenario = load_training_scenario(scenario_path)
     platform = load_platform_profile(platform_path)
     source = str(tmp_path / "source checkpoint.pth")
-    scenario.training.parameters.update(load=source, load_weights_only=weights_only, reset_task_loss_weights=reset_weights)
+    scenario.training.parameters.update(load=source, load_weights_only=weights_only)
     job = runner.resolve_scenario_job(scenario, platform, "first", scenario.seeds[0])
     experiment = tmp_path / scenario.name / "prior-run"
     platform.experiments_dir = str(tmp_path)
@@ -152,8 +152,7 @@ def test_continuation_resumes_training_state_without_restarting_finetuning(
 
     command = shlex.split(capsys.readouterr().out.strip())
     assert command[command.index("--load") + 1] == (str(checkpoint) if has_checkpoint else source)
-    for flag, initial in (("load_weights_only", weights_only), ("reset_task_loss_weights", reset_weights)):
-        assert command[command.index("--" + flag) + 1] == str(False if has_checkpoint else initial).lower()
+    assert command[command.index("--load_weights_only") + 1] == str(False if has_checkpoint else weights_only).lower()
     assert command[command.index("--experiment-dir") + 1] == str(experiment)
     run.assert_called_once()
     assert run.call_args.args[0] == command

@@ -8,7 +8,7 @@ from torch import nn
 from mlpf.conf import OutputMode, SetDecoderConfig, Y_FEATURES
 from mlpf.model import training
 from mlpf.model.accumulation import validate_accumulation_model
-from mlpf.model.losses import CalibratedTaskLossWeights, REGRESSION_FEATURES
+from mlpf.model.losses import FAMOTaskLossWeights, REGRESSION_FEATURES
 from mlpf.model.PFDataset import Collater, ResumableSampler, WeightedMixIterator
 from mlpf.training_scenarios import PlatformProfile, TrainingScenario, _microbatch_plan, resolve_scenario_job
 
@@ -34,7 +34,6 @@ class TinyParticleModel(nn.Module):
         )
         self.linear = nn.Linear(3, 10)
         self.slots = nn.Parameter(torch.rand(4, 3))
-        self.task_loss_weighter = CalibratedTaskLossWeights(calibration_steps=1)
 
     def forward(self, x, mask, source_id=None):
         if self.output_mode == OutputMode.SET:
@@ -95,17 +94,32 @@ def test_one_update_is_independent_of_microbatch_partition(monkeypatch, mode):
     torch.manual_seed(4)
     whole_model = TinyParticleModel(mode)
     split_model = copy.deepcopy(whole_model)
+    reference_model = copy.deepcopy(whole_model)
     events = list(_events())
     collate = Collater(["X", "ytarget", "ytarget_set"], [])
 
     whole, _ = _update(whole_model, [collate(events)])
     split, diagnostics = _update(split_model, [collate(events[:2]), collate(events[2:3]), collate(events[3:])])
+    reference_optimizer = torch.optim.SGD(reference_model.parameters(), lr=0.05)
+    loss, terms = training.model_step(collate(events), reference_model, training.mlpf_loss, training.UNIT_REGRESSION_WEIGHTS)[:2]
+    loss.backward()
+    reference_optimizer.step()
 
     assert diagnostics["batch"] == {"events_per_gpu": 4, "microbatches": 3}
     assert split == pytest.approx(whole, rel=2e-6, abs=1e-7)
-    for name, expected in whole_model.state_dict().items():
+    reference = {key: value.item() for key, value in terms.items()}
+    reference["Total_unweighted"] = sum(reference[task] for task in training.LOSS_TASKS)
+    assert whole == pytest.approx(reference, rel=2e-6, abs=1e-7)
+    for name, expected in reference_model.state_dict().items():
+        torch.testing.assert_close(whole_model.state_dict()[name], expected, rtol=2e-6, atol=1e-7)
         torch.testing.assert_close(split_model.state_dict()[name], expected, rtol=2e-6, atol=1e-7)
-    assert split_model.task_loss_weighter.calibration_count.item() == 1
+
+
+def test_accumulated_update_rejects_famo():
+    model = TinyParticleModel(OutputMode.SET)
+    model.task_loss_weighter = FAMOTaskLossWeights()
+    with pytest.raises(ValueError, match="FAMO does not support effective-batch accumulation"):
+        _update(model, [])
 
 
 def _distributed_update(rank, rendezvous, output):
@@ -121,7 +135,7 @@ def _distributed_update(rank, rendezvous, output):
         collate = Collater(["X", "ytarget", "ytarget_set"], [])
         losses, _ = _update(model, [collate([event]) for event in events], world_size=2)
         if rank == 0:
-            torch.save((losses, dict(model.module.named_parameters()), model.module.task_loss_weighter.weights), output)
+            torch.save((losses, dict(model.module.named_parameters())), output)
     finally:
         torch.distributed.destroy_process_group()
 
@@ -130,7 +144,7 @@ def _distributed_update(rank, rendezvous, output):
 def test_ddp_uses_global_loss_denominators(monkeypatch, tmp_path):
     output = tmp_path / "update.pt"
     torch.multiprocessing.spawn(_distributed_update, args=((tmp_path / "rendezvous").as_uri(), output), nprocs=2)
-    losses, parameters, weights = torch.load(output)
+    losses, parameters = torch.load(output)
 
     monkeypatch.setattr(training, "unpack_predictions", lambda raw: raw.values)
     monkeypatch.setattr(training, "unpack_target", _targets)
@@ -141,7 +155,6 @@ def test_ddp_uses_global_loss_denominators(monkeypatch, tmp_path):
     assert losses == pytest.approx(expected, rel=2e-6, abs=1e-7)
     for name, value in reference.named_parameters():
         torch.testing.assert_close(parameters[name], value, rtol=2e-6, atol=1e-7)
-    torch.testing.assert_close(weights, reference.task_loss_weighter.weights)
 
 
 def test_microbatches_stay_in_one_dataset_group_and_restore():

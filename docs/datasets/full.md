@@ -182,12 +182,25 @@ elementwise-output hit recipes.
 | `model.set_decoder.hit_grouping_excluded_as` | `ignore` | Excluded members get zero weight (`ignore`) or are supervised as background (`background`) |
 
 The default selection reproduces the legacy hit input layout: tracker hits are
-type 1, calorimeter hits type 2, 15 hit features, input type `hits`. The current
-hit recipes therefore train unchanged. Other selections pad each kind to the
+type 1, calorimeter hits type 2, 15 raw hit features, input type `hits`. Other selections pad each kind to the
 widest kind's feature count (`input_dim` and `elemtypes_nonzero` follow the
 selection), and the batch's `input_type_id` is `full`. In mixed selections the
 hit feature engineering runs only on hit rows; tracks and clusters keep their raw
 features. Batches expose the labels as `batch.ylabel`.
+
+### Categorical hit types
+
+New model recipes default to `model.hit_type_encoding: categorical` whenever they select tracker or calorimeter hits, regardless of the backbone. The model decodes and zeros the original `type` column on hit rows, then appends 27 bounded features to the encoder input. Track and cluster rows in mixed selections get zeros in the new columns and keep every original feature. Track-and-cluster-only selections do not add any columns. The raw TFDS format, decoder inputs other than the masked column, and original `subdetector`, `system`, `side`, and `layer` features stay unchanged.
+
+| Detector | What gets encoded |
+|---|---|
+| CLD, CLIC, ILD, MAIA | Packed calorimeter kind, subsystem, and layout as one-hot groups. Depth is `layer / (layer + 32)`, with a validity bit so that an absent depth differs from layer zero. Missing codes can use the calibrated view's ECAL/HCAL label, without inventing a layout or depth. ILD additionally decodes the tracker composite-space-point and one-dimensional flags. |
+| IDEA | Cherenkov and scintillation channels, plus the drift-chamber wire flag. |
+| ColliderML | ECAL or HCAL, barrel or endcap, and endcap side from the ODD region in `subdetector`. Its constant placeholder `type` does not provide a depth. |
+
+Keep the raw input batch in FP32 before autocast. The categorical indicators are already 0/1 and do not need standardization. The packed tracker flags in ILD are defined in [LCIO](https://www.desy.de/~dudarboh/lcio_doc/html/structUTIL_1_1ILDTrkHitTypeBit.html).
+
+Saved configurations without `hit_type_encoding` still use their original layout. Set `--model.hit_type_encoding raw` to opt out or load old weights through a current recipe. Set `--model.zero_hit_type true` for the legacy zero-only behavior without adding categorical columns, unless you explicitly select `categorical`.
 
 For example, train the CLD recipe on tracks and calorimeter hits, with only
 primary hits as members of a particle in the hit-grouping loss:

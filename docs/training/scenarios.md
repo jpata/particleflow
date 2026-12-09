@@ -57,7 +57,7 @@ The platform advertises capacity with `gpus` and can describe its devices with `
 
 Each optimizer update draws all its microbatches from the same dataset group. Training losses are normalized across the full effective batch, including matched-particle and weighted-hit counts. The optimizer, OneCycle schedule, and checkpoint/validation intervals are tied to whole updates. GPU memory holds one microbatch of activations at a time, but host memory buffers the update's inputs to compute denominators. DDP synchronizes gradients only on the final pass. Equal event counts and loss weighting do not guarantee identical input ordering or bitwise results across GPU counts or hardware. Validation keeps its existing batch-level loss averaging.
 
-The accumulated path supports the standard elementwise and set objectives, including ordinary hit grouping. Batch normalization, balanced hit grouping, and the optional tracker overlap/fit loss terms are rejected because their batch-dependent reductions have not been implemented for accumulation. The training sampler can resume the same accumulation layout. Changing rank count or microbatch layout requires a fresh sampler rather than reusing the previous batch offset.
+The accumulated path supports fixed task weights for both elementwise and set objectives, including ordinary hit grouping. FAMO's post-update loss measurement is not implemented for accumulation. Batch normalization, balanced hit grouping, and the optional tracker overlap/fit loss terms are also unsupported. The training sampler can resume the same accumulation layout. Changing rank count or microbatch layout requires a fresh sampler rather than reusing the previous batch offset.
 
 ### Reproduce an older microbatch sweep
 

@@ -1,6 +1,8 @@
 """Provider-selection and placement contracts used by the dataset validator."""
 
+import importlib.util
 import json
+from pathlib import Path
 from types import SimpleNamespace
 
 import numpy as np
@@ -10,6 +12,24 @@ onnx = pytest.importorskip("onnx")
 ort = pytest.importorskip("onnxruntime")
 
 from mlpf.model.onnx_runtime import create_session, finish_profile  # noqa: E402
+
+
+def test_runtime_replay_reports_kinematics_and_fails_nonzero_padding():
+    script = Path(__file__).resolve().parents[1] / "scripts" / "validate-onnx-runtime.py"
+    spec = importlib.util.spec_from_file_location("validate_runtime", script)
+    replay = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(replay)
+    target = np.zeros((1, 2, 5))
+    result = target.copy()
+    result[0, 0, 4] = 0.03
+    valid = np.array([[True, False]])
+    error = replay.output_error("momentum", target, result, valid, atol=0.04, rtol=0)
+    assert error["close"]
+    assert error["components"]["energy"]["max_abs_error"] == pytest.approx(0.03)
+    assert error["components"]["pt"]["max_abs_error"] == 0
+    result[0, 1, 0] = 1.0
+    error = replay.output_error("momentum", target, result, valid, atol=0.04, rtol=0)
+    assert not error["close"] and not error["padded_zero"]
 
 
 def test_cpu_session_retains_real_placement_evidence(tmp_path):

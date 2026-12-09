@@ -29,6 +29,7 @@ def test_training_stops_on_validation_patience(tmp_path, monkeypatch, rank, vali
     monkeypatch.setattr(training, "get_train_epoch", lambda loader: 0.5)
     monkeypatch.setattr(training, "active_benchmark", lambda: None)
     monkeypatch.setattr(training, "_current_step_memory_summary", lambda _: {})
+    monkeypatch.setattr(training, "gc", SimpleNamespace(collect=Mock()))
     monkeypatch.setattr(training.torch.amp, "GradScaler", Mock())
     monkeypatch.setattr(training.dist, "barrier", Mock())
     monkeypatch.setattr(training.torch.cuda, "empty_cache", Mock())
@@ -73,7 +74,13 @@ def test_training_stops_on_validation_patience(tmp_path, monkeypatch, rank, vali
         patience=patience,
         outdir=str(tmp_path),
         config=SimpleNamespace(
-            tensorboard_step_freq=100, patience=patience, test_freq=None, enabled_test_datasets=[], benchmark=SimpleNamespace(enabled=False)
+            tensorboard_step_freq=100,
+            patience=patience,
+            enabled_test_datasets=[],
+            benchmark=SimpleNamespace(enabled=False),
+            max_training_seconds=None,
+            validation_test_mode="all",
+            test_freq=None,
         ),
         val_freq=2,
         checkpoint_dir=str(tmp_path),

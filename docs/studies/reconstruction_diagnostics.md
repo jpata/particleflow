@@ -30,6 +30,33 @@ support in the diagnostic subset, including zero support. Other zero-denominator
 metrics are omitted, so absence is not evidence of perfect reconstruction.
 Residual RMS metrics are square roots of globally averaged squared residuals.
 
+## Comparing input views of a full dataset
+
+For `*_full` datasets, use **`validation/shared_truth/`** in TensorBoard to
+compare input modalities. The reference is the original stored visible particle
+table, before per-view ownership filtering or charge remapping. It is not the
+inclusive generator particle list.
+
+- `validation/shared_truth/particle/` and `validation/shared_truth/sample/<sample>/particle/`
+  include matching F1, PID accuracy, event scalar sum-pT response and related
+  metrics. Shared and view-specific particle scores use the same selected
+  validation events and model predictions.
+- `validation/shared_truth/sample/<sample>/jet/` compares the step's test
+  predictions with jets clustered from that same particle table, using the
+  configured jet definition and matching cuts. The reference jet count includes
+  unmatched truth jets. Distributed test inference scores each full-dataset
+  event once, without sampler padding.
+- `validation/view_truth/` identifies the original loss, particle and jet
+  scores, slot diagnostics and hit-grouping diagnostics. Existing TensorBoard
+  tags remain available. Training loss is also labeled `train/view_truth/loss/`
+  for full datasets. These losses, early stopping and best-checkpoint selection
+  still use each model's training targets.
+
+Use the same sample splits, event limits and validation sampling settings
+across runs. The shared scores are written to step history and Comet as well as
+TensorBoard. Jet scores require prediction files made with the shared reference
+present. Older archives still provide their existing view-specific scores.
+
 ## Momentum reconstruction
 
 History prefix: `metrics/particle/momentum/`.

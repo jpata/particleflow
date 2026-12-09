@@ -39,7 +39,7 @@ def main():
     kwargs = a.experiment / "model_kwargs.pkl"
     with kwargs.open("rb") as f:
         saved = pickle.load(f)
-    config = MLPFConfig.model_validate(saved if isinstance(saved, dict) else saved.model_dump())
+    config = MLPFConfig.from_saved(saved if isinstance(saved, dict) else saved.model_dump())
     data_dirs = parse_data_dir(a.data_dir) if a.data_dir else config.data_dir
     training_config = config.model_dump(mode="json")
     if config.model.output_mode.value != "elementwise":

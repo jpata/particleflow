@@ -61,11 +61,13 @@ from mlpf.model.utils import (
     unpack_target,
     load_checkpoint,
     load_model_weights,
+    TASK_LOSS_WEIGHER_PREFIX,
     save_checkpoint,
     save_HPs,
     get_lr_schedule,
     count_parameters,
     load_lr_schedule,
+    rank_device,
 )
 from mlpf.model.monitoring import (
     log_step_to_tensorboard,
@@ -87,22 +89,25 @@ from mlpf.model.PFDataset import (
     set_worker_sharing_strategy,
 )
 from mlpf.model.losses import (
+    FAMOTaskLossWeights,
     LOSS_TASKS,
     REGRESSION_FEATURES,
+    event_loss,
     make_task_loss_weighter,
     mlpf_loss,
     particle_loss,
 )
-from mlpf.model.set_losses import SetMatcherWeights, hungarian_match, set_mlpf_loss
+from mlpf.model.set_losses import SetMatcherWeights, famo_set_task_losses, hungarian_match, set_decoder_losses, set_mlpf_loss
 from mlpf.model.reconstruction_diagnostics import compute_hit_grouping_metrics
 from mlpf.model.validation_metrics import (
     compute_set_slot_metrics,
     compute_validation_particle_metrics,
     empty_validation_particle_metrics,
+    shared_truth_particle_collections,
     validation_particle_collections,
 )
 from mlpf.utils import create_comet_experiment
-from mlpf.conf import INPUT_TYPE_LABELS, MLPFConfig, OutputMode, SOURCE_LABELS, dataset_for_sample
+from mlpf.conf import INPUT_TYPE_LABELS, LRSchedule, MLPFConfig, OutputMode, SOURCE_LABELS, dataset_for_sample
 from mlpf.jet_utils import get_jet_config
 
 from mlpf.model.benchmarking import active_benchmark, benchmark_phase, record_benchmark, record_phase
@@ -314,8 +319,8 @@ def _finalize_diagnostics(accum, world_size):
 def _add_unweighted_total(losses):
     """Log-only plain sum of the rank-averaged raw task losses.
 
-    Unlike "Total", whose task weights are calibrated per run, this is a fixed scalarization
-    comparable across runs.
+    Unlike "Total", this excludes regularizers and auxiliary losses and is
+    comparable across task-weighting methods.
     """
     losses[UNWEIGHTED_TOTAL] = sum(losses[task] for task in LOSS_TASKS)
 
@@ -345,7 +350,7 @@ class _GroupLossMeans:
     def reduce(self, loss_names, rank, world_size):
         """Sums over the ranks, as floats. One fixed-shape all_reduce, so the ranks cannot disagree on the keys even if a
         group had no batch on some rank."""
-        device = rank if isinstance(rank, int) else "cpu"
+        device = rank_device(rank)
         # one row per group: its summed losses, then its count
         packed = torch.zeros((len(self.names), len(loss_names) + 1), device=device, dtype=torch.float32)
         for igroup, group in enumerate(self.names):
@@ -381,17 +386,25 @@ def _get_task_loss_weighter(model):
     return getattr(model_module, "task_loss_weighter", None)
 
 
-def _set_loss_kwargs(model_module, raw_predictions):
+def _set_decoder_task_loss_kwargs(model_module, raw_predictions):
     config = model_module.config.set_decoder
-    auxiliary_predictions = [unpack_predictions(prediction) for prediction in raw_predictions.auxiliary_predictions]
     return {
         "matcher_weights": SetMatcherWeights(**config.matcher.model_dump()),
         "no_object_weight": config.no_object_weight,
-        "cardinality_loss_weight": config.cardinality_loss_weight,
-        "auxiliary_predictions": auxiliary_predictions,
+        "auxiliary_predictions": (
+            [unpack_predictions(prediction) for prediction in raw_predictions.auxiliary_predictions] if config.auxiliary_loss_weight > 0 else None
+        ),
         "auxiliary_loss_weight": config.auxiliary_loss_weight,
         "momentum_loss": config.momentum_loss,
         "momentum_huber_delta": config.momentum_huber_delta,
+    }
+
+
+def _set_loss_kwargs(model_module, raw_predictions):
+    config = model_module.config.set_decoder
+    return {
+        **_set_decoder_task_loss_kwargs(model_module, raw_predictions),
+        "cardinality_loss_weight": config.cardinality_loss_weight,
         "hit_grouping": raw_predictions.hit_grouping,
         "hit_grouping_loss_weight": config.hit_grouping_loss_weight,
         "hit_grouping_chunk_size": config.hit_grouping_chunk_size,
@@ -416,13 +429,23 @@ def _format_task_diagnostic(task_diagnostic):
     return " | ".join(f"{name}: {value:.4f}" for name, value in sorted(task_diagnostic.items()))
 
 
-def _log_validation_results_to_tensorboard(tensorboard_writer, validation_results, step):
+def _log_validation_results_to_tensorboard(tensorboard_writer, validation_results, step, *, view_truth=False):
     for name, value in validation_results.items():
         if name.startswith("metrics/"):
             tag = f"validation/{name.removeprefix('metrics/')}"
         else:
             tag = f"step/loss_{name}"
         tensorboard_writer.add_scalar(tag, value, step)
+        if view_truth and name.startswith(("metrics/particle/", "metrics/sample/", "metrics/set_slot/", "metrics/hit_grouping/")):
+            tensorboard_writer.add_scalar(f"validation/view_truth/{name.removeprefix('metrics/')}", value, step)
+        if view_truth and name in ("Total", UNWEIGHTED_TOTAL, *LOSS_TASKS):
+            tensorboard_writer.add_scalar(f"validation/view_truth/loss/{name}", value, step)
+
+
+def _configured_sample_names(config, split):
+    dataset_config = getattr(config, f"{split}_dataset", None)
+    groups = dataset_config.get(config.dataset.value, {}) if dataset_config else {}
+    return sorted({sample for group in groups.values() for sample in group.samples})
 
 
 def _split_group_losses(losses):
@@ -509,7 +532,7 @@ def _collect_step_memory(rank, prefix, diagnostics):
     cpu_metrics = collect_process_memory_metrics()
     diagnostics["memory_cpu"].update({f"{prefix}_{key}": value for key, value in cpu_metrics.items()})
 
-    device = rank if isinstance(rank, int) else None
+    device = rank_device(rank) if isinstance(rank, int) else None
     cuda_metrics = collect_cuda_memory_metrics(device)
     diagnostics["memory_cuda"].update({f"{prefix}_{key}": value for key, value in cuda_metrics.items()})
 
@@ -534,7 +557,7 @@ def _summarize_distributed_diagnostics(local_diagnostics, rank, world_size):
         all_keys = sorted(set().union(*gathered_key_sets))
         local_values = torch.tensor(
             [values.get(key, 0.0) for key in all_keys],
-            device=rank,
+            device=rank_device(rank),
             dtype=torch.float64,
         )
         sum_values = local_values.clone()
@@ -611,6 +634,44 @@ def optimizer_step(model, loss_opt, optimizer, lr_schedule, scaler):
             lr_schedule.step()
 
 
+def _famo_rng_state(model, device):
+    if not isinstance(_get_task_loss_weighter(model), FAMOTaskLossWeights):
+        return None
+    return torch.get_rng_state(), torch.cuda.get_rng_state(device) if device.type == "cuda" else None
+
+
+@torch.no_grad()
+def _famo_post_step(model, batch, target, rng_state, dtype):
+    """Remeasure the same supervised objective after the optimizer update."""
+    device = batch.X.device
+    with torch.random.fork_rng(devices=[device] if device.type == "cuda" else []):
+        cpu_rng, cuda_rng = rng_state
+        torch.set_rng_state(cpu_rng)
+        if cuda_rng is not None:
+            torch.cuda.set_rng_state(cuda_rng, device)
+        with torch.autocast(device_type=device.type, dtype=dtype, enabled=device.type == "cuda"):
+            raw = model(batch.X, batch.mask, source_id=batch.source_id)
+            predictions = unpack_predictions(raw)
+            if model.output_mode == OutputMode.SET:
+                final, auxiliary, _ = set_decoder_losses(
+                    target,
+                    predictions,
+                    batch.target_mask,
+                    UNIT_REGRESSION_WEIGHTS,
+                    **_set_decoder_task_loss_kwargs(model, raw),
+                )
+                losses = famo_set_task_losses(final, auxiliary)
+            else:
+                losses = event_loss(
+                    target,
+                    predictions,
+                    batch,
+                    UNIT_REGRESSION_WEIGHTS,
+                    binary_focal_gamma=model.config.binary_classification_focal_gamma,
+                )
+    model.task_loss_weighter.update(losses)
+
+
 def train_step(
     rank: int | str,
     world_size: int,
@@ -677,11 +738,12 @@ def train_step(
         diagnostics["batch"]["valid_elements_max"] = float(batch.mask.sum(dim=1).detach().max().cpu().item())
 
     phase_start = time.perf_counter()
-    batch = batch.to(rank, non_blocking=True)
+    batch = batch.to(rank_device(rank), non_blocking=True)
     phase_start = _record_phase_time_if_enabled(diagnostics.get("time", {}), "batch_to_device", phase_start, device_type, log_this_step)
     if log_this_step:
         _collect_step_memory(rank, "after_batch_to_device", diagnostics)
 
+    rng_state = _famo_rng_state(model, batch.X.device)
     phase_start = time.perf_counter()
     with torch.autocast(device_type=device_type, dtype=dtype, enabled=device_type == "cuda"):
         _logger.debug(f"model_step X={batch.X.shape}")
@@ -729,9 +791,15 @@ def train_step(
     if log_this_step:
         _collect_step_memory(rank, "after_backward", diagnostics)
 
+    scale_before = scaler.get_scale() if rng_state is not None else None
     scaler.step(optimizer)
     scaler.update()
     phase_start = _record_phase_time_if_enabled(diagnostics.get("time", {}), "optimizer_step", phase_start, device_type, log_this_step)
+
+    if scale_before is not None and scaler.get_scale() >= scale_before:
+        del ypred_raw, ypred, loss_opt
+        _famo_post_step(model_module, batch, ytarget, rng_state, dtype)
+        phase_start = _record_phase_time_if_enabled(diagnostics.get("time", {}), "famo_post_step", phase_start, device_type, log_this_step)
 
     if lr_schedule:
         if not isinstance(lr_schedule, torch.optim.lr_scheduler.ReduceLROnPlateau):
@@ -763,7 +831,7 @@ def train_step(
         _record_phase_time(diagnostics["time"], "tensorboard_flush", phase_start, device_type)
 
     # Average losses across steps
-    num_steps = torch.tensor(1.0, device=rank, dtype=torch.float32)
+    num_steps = torch.tensor(1.0, device=rank_device(rank), dtype=torch.float32)
     if world_size > 1:
         phase_start = time.perf_counter()
         torch.distributed.all_reduce(num_steps)
@@ -803,17 +871,19 @@ def train_accumulated_step(rank, world_size, model, optimizer, batches, lr_sched
 
     model.train()
     module = model.module if hasattr(model, "module") else model
-    weighter = _get_task_loss_weighter(model)
-    scales = effective_batch_loss_scales(batches, module, rank, world_size)
+    if isinstance(_get_task_loss_weighter(model), FAMOTaskLossWeights):
+        raise ValueError("FAMO does not support effective-batch accumulation")
+    device = rank_device(rank)
+    scales = effective_batch_loss_scales(batches, module, device, world_size)
     optimizer.zero_grad(set_to_none=True)
     totals = {}
     for index, (host_batch, loss_scales) in enumerate(zip(batches, scales, strict=True)):
-        batch = host_batch.to(rank, non_blocking=True)
+        batch = host_batch.to(device, non_blocking=True)
         sync = model.no_sync() if world_size > 1 and index + 1 != len(batches) else nullcontext()
         # The forward, not just backward, must be inside no_sync().
         with sync:
             with torch.autocast(device_type=device_type, dtype=dtype, enabled=device_type == "cuda"):
-                loss, terms, diagnostics = model_step(batch, model, mlpf_loss, UNIT_REGRESSION_WEIGHTS, loss_scales=loss_scales)[:3]
+                loss, terms = model_step(batch, model, mlpf_loss, UNIT_REGRESSION_WEIGHTS, loss_scales=loss_scales)[:2]
             scaler.scale(loss).backward()
         for name, value in terms.items():
             totals[name] = totals.get(name, 0.0) + value
@@ -827,17 +897,13 @@ def train_accumulated_step(rank, world_size, model, optimizer, batches, lr_sched
     if scaler.get_scale() >= scale_before and lr_schedule and not isinstance(lr_schedule, torch.optim.lr_scheduler.ReduceLROnPlateau):
         lr_schedule.step()
 
-    if weighter is not None:
-        weighter._record_calibration_losses(totals)
     reduced = torch.stack(list(totals.values()))
     if world_size > 1:
         dist.all_reduce(reduced)
         reduced /= world_size
     losses = dict(zip(totals, reduced.tolist()))
     _add_unweighted_total(losses)
-    if diagnostics is not None:
-        diagnostics["weighted_loss"] = {name: weight * losses[name] for name, weight in diagnostics["weight"].items()}
-    return losses, diagnostics, {"batch": {"events_per_gpu": sum(batch.X.shape[0] for batch in batches), "microbatches": len(batches)}}
+    return losses, None, {"batch": {"events_per_gpu": sum(batch.X.shape[0] for batch in batches), "microbatches": len(batches)}}
 
 
 def compute_particle_quality_metrics(batch, ypred_particles, ytarget):
@@ -1025,14 +1091,16 @@ def _prepare_validation_particle_metrics(valid_loader, config, rank):
     matched_events = num_events if metric_event_indices is None else len(metric_event_indices)
     _logger.info(f"Particle metrics on rank{rank}: sampling {matched_events}/{num_events} validation events")
 
-    groups = (config.valid_dataset or {}).get(config.dataset.value, {})
-    sample_names = sorted({sample for group in groups.values() for sample in group.samples})
+    return metric_event_indices, _empty_particle_totals(_configured_sample_names(config, "valid"), config)
+
+
+def _empty_particle_totals(sample_names, config):
     # Every rank reduces the same keys, including samples with zero selected events on that rank.
     particle_totals = {}
     for sample in [None, *sample_names]:
         particle_totals[sample] = empty_validation_particle_metrics(config.num_classes, detailed=config.validation_diagnostics_batches > 0)
         particle_totals[sample]["event_samples"] = [0.0, 0.0]
-    return metric_event_indices, particle_totals
+    return particle_totals
 
 
 def _accumulate_validation_particle_metrics(particle_totals, collections, metric_events, sample_names, num_classes, detailed):
@@ -1059,6 +1127,14 @@ def _accumulate_validation_particle_metrics(particle_totals, collections, metric
             for name, (total, count) in metrics.items():
                 totals[name][0] += total
                 totals[name][1] += count
+
+
+def _add_particle_diagnostics(diagnostic_accum, particle_totals, rank, namespace="metrics"):
+    for sample, totals in particle_totals.items():
+        prefix = f"{namespace}/particle" if sample is None else f"{namespace}/sample/{sample}/particle"
+        sums, counts = torch.tensor(list(totals.values()), device=rank_device(rank), dtype=torch.float32).unbind(dim=1)
+        for name, total, count in zip(totals, sums, counts):
+            diagnostic_accum[f"{prefix}/{name}"] = (total, count)
 
 
 @record_phase("validation")
@@ -1108,6 +1184,8 @@ def evaluate(
         probe = ValidationCaloProbe(config.validation_linear_probe_max_events)
     group_losses = _GroupLossMeans(getattr(valid_loader, "names", []))
     metric_event_indices, particle_totals = _prepare_validation_particle_metrics(valid_loader, config, rank)
+    full_samples = [sample for sample in particle_totals if sample is not None and sample.endswith("_full")]
+    shared_particle_totals = _empty_particle_totals(full_samples, config) if full_samples else {}
     event_offset = 0
 
     # Only show progress bar on rank 0
@@ -1122,7 +1200,7 @@ def evaluate(
         )
 
     for ival, batch in iterator:
-        batch = batch.to(rank, non_blocking=True)
+        batch = batch.to(rank_device(rank), non_blocking=True)
         batch_size = batch.X.shape[0]
         metric_events = (
             list(range(batch_size)) if metric_event_indices is None else [i for i in range(batch_size) if event_offset + i in metric_event_indices]
@@ -1156,6 +1234,15 @@ def evaluate(
                         num_classes=config.num_classes,
                         detailed=ival < config.validation_diagnostics_batches,
                     )
+                    if shared_particle_totals and batch.ytarget_particles is not None:
+                        _accumulate_validation_particle_metrics(
+                            shared_particle_totals,
+                            shared_truth_particle_collections(batch, ypred_particles),
+                            metric_events,
+                            batch.sample_names,
+                            num_classes=config.num_classes,
+                            detailed=ival < config.validation_diagnostics_batches,
+                        )
 
                 if model_module.output_mode == OutputMode.SET:
                     if ypred_raw.tracker_group_fit_valid is not None and ival < config.validation_diagnostics_batches:
@@ -1230,7 +1317,7 @@ def evaluate(
         group_losses.add(_last_group(valid_loader), loss)
 
     # Average losses across steps
-    num_steps = torch.tensor(float(len(valid_loader)), device=rank, dtype=torch.float32)
+    num_steps = torch.tensor(float(len(valid_loader)), device=rank_device(rank), dtype=torch.float32)
     if world_size > 1:
         torch.distributed.all_reduce(num_steps)
 
@@ -1243,13 +1330,10 @@ def evaluate(
 
     if probe is not None:
         for name, (total, count) in probe.finalize().items():
-            _add_accumulator(diagnostic_accum, name, torch.as_tensor(total, device=rank), count=count)
+            _add_accumulator(diagnostic_accum, name, torch.as_tensor(total, device=rank_device(rank)), count=count)
 
-    for sample, totals in particle_totals.items():
-        prefix = "metrics/particle" if sample is None else f"metrics/sample/{sample}/particle"
-        sums, counts = torch.tensor(list(totals.values()), device=rank, dtype=torch.float32).unbind(dim=1)
-        for name, total, count in zip(totals, sums, counts):
-            diagnostic_accum[f"{prefix}/{name}"] = (total, count)
+    _add_particle_diagnostics(diagnostic_accum, particle_totals, rank)
+    _add_particle_diagnostics(diagnostic_accum, shared_particle_totals, rank, namespace="metrics/shared_truth")
 
     eval_loss.update(_finalize_diagnostics(diagnostic_accum, world_size))
 
@@ -1286,6 +1370,7 @@ def _log_and_checkpoint_step(
     tensorboard_step_freq,
     losses_train_group,
     train_group,
+    view_truth=False,
 ):
     """Helper function to log training information and save periodic checkpoints.
 
@@ -1302,6 +1387,8 @@ def _log_and_checkpoint_step(
         # Log training losses
         for loss, value in losses_train.items():
             tensorboard_writer_train.add_scalar(f"step/loss_{loss}", value, step)
+            if view_truth:
+                tensorboard_writer_train.add_scalar(f"train/view_truth/loss/{loss}", value, step)
         if task_loss_diagnostics:
             for diagnostic_name, diagnostic_values in task_loss_diagnostics.items():
                 for task, value in diagnostic_values.items():
@@ -1357,6 +1444,19 @@ def _log_and_checkpoint_step(
         tensorboard_writer_train.flush()
 
 
+def _jet_validation_scalars(plot_metrics, sample):
+    """Keep the old keys and name the reference explicitly for full datasets."""
+    jet_ratios = plot_metrics["jet_ratio"]
+    view = jet_ratios["jet_ratio_target_to_pred_pt"]
+    values = {f"step/{sample}/jet_ratio/jet_ratio_target_to_pred_pt/{k}": view[k] for k in JET_VALIDATION_METRICS}
+    if sample.endswith("_full"):
+        values.update({f"validation/view_truth/sample/{sample}/jet/{k}": view[k] for k in JET_VALIDATION_METRICS})
+    if "jet_ratio_shared_truth_to_pred_pt" in jet_ratios:
+        shared = jet_ratios["jet_ratio_shared_truth_to_pred_pt"]
+        values.update({f"validation/shared_truth/sample/{sample}/jet/{k}": shared[k] for k in JET_VALIDATION_METRICS})
+    return values
+
+
 @record_phase("validation_cycle")
 def _run_validation_cycle(
     rank,
@@ -1384,6 +1484,7 @@ def _run_validation_cycle(
     valid_sampler,
     train_sampler,
     losses_train_group,
+    final_validation=False,
 ):
     """Run the validation, testing, and plotting cycle. losses_train_group goes to the step history."""
 
@@ -1447,7 +1548,8 @@ def _run_validation_cycle(
             )
 
         # Log validation losses to TensorBoard
-        _log_validation_results_to_tensorboard(tensorboard_writer_valid, losses_valid_combined, step)
+        view_truth = any(sample.endswith("_full") for sample in _configured_sample_names(config, "valid"))
+        _log_validation_results_to_tensorboard(tensorboard_writer_valid, losses_valid_combined, step, view_truth=view_truth)
         _log_group_losses_to_tensorboard(tensorboard_writer_valid, losses_valid_group, step)
 
         # Save step statistics to a JSON file
@@ -1488,13 +1590,19 @@ def _run_validation_cycle(
 
         tensorboard_writer_valid.flush()
 
+    # A terminal validation bypasses the periodic inference cadence, but not disabled mode.
+    early_stop = stale_steps > 0 and stale_steps >= config.patience
+    terminal = final_validation or step == num_steps or early_stop
+    should_test = config.validation_test_mode == "all" and (config.test_freq is None or step % config.test_freq == 0)
+    should_test |= terminal and config.validation_test_mode in {"all", "final"}
+    test_samples = config.enabled_test_datasets if should_test else []
     plot_metrics_sample = {}
     testing_time = plotting_time = 0.0
-    if config.test_freq is None or step == num_steps or step % config.test_freq == 0:
+    if test_samples:
         testdir_name = f"_step_{step}"
         testing_start = time.perf_counter()
         log_memory("run_test_start", rank, tensorboard_writer_valid, step)
-        for sample in config.enabled_test_datasets:
+        for sample in test_samples:
             run_test(rank, world_size, config, outdir, model, sample, testdir_name, dtype)
         log_memory("run_test_end", rank, tensorboard_writer_valid, step)
         testing_time = time.perf_counter() - testing_start
@@ -1502,24 +1610,21 @@ def _run_validation_cycle(
         plotting_start = time.perf_counter()
         if (rank == 0) or (rank == "cpu"):
             log_memory("make_plots_start", rank, tensorboard_writer_valid, step)
-            for sample in config.enabled_test_datasets:
+            for sample in test_samples:
                 with benchmark_phase("plotting", sample=sample):
                     plot_metrics = make_plots(outdir, sample, dataset_for_sample(sample, config.dataset), testdir_name, config.ntest)
                 plot_metrics_sample[sample] = plot_metrics
-                # Log key jet metrics to TensorBoard and CometML
-                for k in JET_VALIDATION_METRICS:
-                    metric_name = f"step/{sample}/jet_ratio/jet_ratio_target_to_pred_pt/{k}"
-                    metric_value = plot_metrics["jet_ratio"]["jet_ratio_target_to_pred_pt"][k]
+                jet_scalars = _jet_validation_scalars(plot_metrics, sample)
+                for metric_name, metric_value in jet_scalars.items():
                     tensorboard_writer_valid.add_scalar(metric_name, metric_value, step)
                     if comet_experiment:
                         comet_experiment.log_metric(metric_name, metric_value, step=step)
-                    # Add jet metrics to the JSON log file
-                    with open(f"{history_path}/step_{step}.json", "r+") as f:
-                        data = json.load(f)
-                        data.update({metric_name: metric_value})
-                        f.seek(0)
-                        json.dump(data, f)
-                        f.truncate()
+                with open(f"{history_path}/step_{step}.json", "r+") as f:
+                    data = json.load(f)
+                    data.update(jet_scalars)
+                    f.seek(0)
+                    json.dump(data, f)
+                    f.truncate()
             log_memory("make_plots_end", rank, tensorboard_writer_valid, step)
         plotting_time = time.perf_counter() - plotting_start
 
@@ -1580,6 +1685,40 @@ def _run_validation_cycle(
     return best_val_loss, stale_steps
 
 
+def _commit_training_segment(
+    root, outdir, step, validated, rank, model, optimizer, lr_schedule, train_loader, valid_loader, scaler, best_val_loss, stale_steps
+):
+    root = Path(root)
+    if validated:
+        history = root / "history"
+        history.mkdir(parents=True, exist_ok=True)
+        source = Path(outdir) / "history" / f"step_{step}.json"
+        target = history / source.name
+        temporary = target.with_suffix(".tmp")
+        temporary.write_bytes(source.read_bytes())
+        temporary.replace(target)
+
+    rng = np.random.get_state()
+    state = {
+        "step": step,
+        "lr_schedule_state_dict": lr_schedule.state_dict(),
+        "train_loader_state_dict": train_loader.state_dict(),
+        "valid_loader_state_dict": valid_loader.state_dict(),
+        "scaler_state": scaler.state_dict(),
+        "best_val_loss": best_val_loss,
+        "stale_steps": stale_steps,
+        "python_rng_state": random.getstate(),
+        "numpy_rng_state": (rng[0], rng[1].tolist(), *rng[2:]),
+        "cuda_rng_state": torch.cuda.get_rng_state(rank_device(rank)) if rank != "cpu" else None,
+    }
+    directory = root / "checkpoints"
+    directory.mkdir(parents=True, exist_ok=True)
+    save_checkpoint(directory / f"checkpoint-{step:08d}.pth", model, optimizer, state)
+    _logger.info(f"Committed durable checkpoint at step {step}")
+    for old in sorted(directory.glob("checkpoint-*.pth"))[:-2]:
+        old.unlink()
+
+
 @record_benchmark("training_loop")
 def train_all_steps(
     rank,
@@ -1603,8 +1742,18 @@ def train_all_steps(
     checkpoint_dir: str = "",
     train_sampler=None,
     valid_sampler=None,
+    resume_state=None,
 ):
     """Main training loop that handles all steps and validation"""
+    max_training_seconds = config.max_training_seconds
+    if max_training_seconds is not None and world_size != 1:
+        raise ValueError("max_training_seconds requires single-rank training")
+    durable = getattr(config, "durable_training_dir", None)
+    segment_end = getattr(config, "stop_after_step", None) or num_steps
+    if segment_end > num_steps or (segment_end != num_steps and not durable):
+        raise ValueError("Segment ends require durable checkpointing and cannot exceed num_steps")
+    if durable and (world_size != 1 or use_ray or max_training_seconds is not None):
+        raise ValueError("Durable segments require a single worker without a soft training timeout")
     _logger.info(f"Starting training from step {start_step} to {num_steps} on rank {rank} of {world_size}")
     assert len(train_loader) > 0
 
@@ -1621,10 +1770,13 @@ def train_all_steps(
 
     device_type = "cuda" if isinstance(rank, int) else "cpu"
     t0_initial = time.time()
+    deadline = None if max_training_seconds is None else time.monotonic() + max_training_seconds
+    view_truth = any(sample.endswith("_full") for sample in _configured_sample_names(config, "train"))
 
     # Early stopping setup
-    stale_steps = 0
-    best_val_loss = float("inf")
+    state = (resume_state or {}) if durable else {}
+    stale_steps = state.get("stale_steps", 0)
+    best_val_loss = state.get("best_val_loss", float("inf"))
 
     microbatches_per_step = getattr(config, "gradient_accumulation_steps", 1)
     accumulate = getattr(config, "normalize_effective_batch", False) or microbatches_per_step > 1
@@ -1633,13 +1785,21 @@ def train_all_steps(
         scaler = torch.amp.GradScaler(enabled=device_type == "cuda" and dtype == torch.float16)
     else:
         scaler = torch.amp.GradScaler()
+    if "python_rng_state" in state:
+        random.setstate(state["python_rng_state"])
+        rng = state["numpy_rng_state"]
+        np.random.set_state((rng[0], np.asarray(rng[1], dtype=np.uint32), *rng[2:]))
+        torch.set_rng_state(state["rng_state"].cpu())
+        if rank != "cpu" and state["cuda_rng_state"] is not None:
+            torch.cuda.set_rng_state(state["cuda_rng_state"].cpu(), rank_device(rank))
+        scaler.load_state_dict(state["scaler_state"])
     _logger.info("Creating train_iterator")
     train_iterator = iter(train_loader)
     _logger.info("Created train_iterator")
 
     # Use tqdm for progress bar only on the main process in an interactive session
     is_interactive = ((world_size <= 1) or (rank == 0)) and sys.stdout.isatty()
-    iterator = range(start_step, num_steps + 1)
+    iterator = range(start_step, segment_end + 1)
     if is_interactive:
         iterator = tqdm.tqdm(
             iterator,
@@ -1733,7 +1893,7 @@ def train_all_steps(
                 f"LR: {current_lr:.2e} | "
                 f"DataLoad Time: {data_load_time:.4f}s | "
                 f"Model Forward Time: {model_forward_time:.4f}s | "
-                f"Phase Times: {_format_compact_diagnostic(step_time_summary, ['max_pre_step_barrier', 'max_batch_to_device', 'max_forward', 'max_loss', 'max_backward', 'max_optimizer_step', 'max_tensorboard_logging', 'max_tensorboard_flush', 'max_post_step_barrier'])} | "
+                f"Phase Times: {_format_compact_diagnostic(step_time_summary, ['max_pre_step_barrier', 'max_batch_to_device', 'max_forward', 'max_loss', 'max_backward', 'max_optimizer_step', 'max_famo_post_step', 'max_tensorboard_logging', 'max_tensorboard_flush', 'max_post_step_barrier'])} | "
                 f"Memory: {_format_compact_memory(step_memory_summary)}"
             )
 
@@ -1748,7 +1908,9 @@ def train_all_steps(
         if benchmark is not None:
             benchmark.end_step(benchmark_step, data_load_time, step_diagnostics, losses_train)
 
-        # Log training info and save periodic checkpoint immediately after training
+        deadline_reached = deadline is not None and time.monotonic() >= deadline
+        final_step = step == num_steps or deadline_reached
+        # A time-bounded run also needs a reloadable checkpoint at its actual final step.
         _log_and_checkpoint_step(
             rank,
             world_size,
@@ -1760,7 +1922,7 @@ def train_all_steps(
             task_loss_diagnostics,
             tensorboard_writer_train,
             comet_experiment,
-            checkpoint_freq,
+            None if durable else (1 if deadline is not None and final_step else checkpoint_freq),
             checkpoint_dir,
             train_loader,
             valid_loader,
@@ -1770,10 +1932,12 @@ def train_all_steps(
             config.tensorboard_step_freq,
             losses_train_group=losses_train_group,
             train_group=train_group,
+            view_truth=view_truth,
         )
 
-        # Validate at the configured frequency and at the final step.
-        if (step % val_freq == 0) or (step == num_steps):
+        # Run validation, testing, and plotting cycle at specified frequency, or at the last step
+        validated = (step % val_freq == 0) or final_step
+        if validated:
             best_val_loss, stale_steps = _run_validation_cycle(
                 rank,
                 world_size,
@@ -1800,7 +1964,18 @@ def train_all_steps(
                 valid_sampler,
                 train_sampler,
                 losses_train_group=losses_train_group,
+                final_validation=final_step,
             )
+
+        if durable and (validated or step == segment_end or (checkpoint_freq and step % checkpoint_freq == 0)):
+            _commit_training_segment(
+                durable, outdir, step, validated, rank, model, optimizer, lr_schedule, train_loader, valid_loader, scaler, best_val_loss, stale_steps
+            )
+
+        if validated:
+            if deadline_reached:
+                _logger.info(f"Reached training time budget after step {step}; saved the final checkpoint and validation.")
+                break
 
             # Patience counts consecutive validation cycles without improvement.
             if stale_steps > 0 and stale_steps >= patience:
@@ -1823,6 +1998,7 @@ def run_test(rank, world_size, config: MLPFConfig, outdir, model, sample, testdi
 
     split_configs = config.test_dataset[sample].splits
     _logger.info(f"split_configs={split_configs}")
+    include_full_truth = sample.endswith("_full")
 
     dataset = []
 
@@ -1844,6 +2020,7 @@ def run_test(rank, world_size, config: MLPFConfig, outdir, model, sample, testdi
             max_open_readers=config.max_open_readers,
             build_target_set=config.model.output_mode == OutputMode.SET,
             full_elements=config.full_elements,
+            include_full_truth=include_full_truth,
         ).ds
         dataset.append(ds)
     ds = torch.utils.data.ConcatDataset(dataset)
@@ -1851,7 +2028,11 @@ def run_test(rank, world_size, config: MLPFConfig, outdir, model, sample, testdi
     if (rank == 0) or (rank == "cpu"):
         _logger.info(f"test_dataset: {sample}, {len(ds)}", color="blue")
 
-    if world_size > 1:
+    if world_size > 1 and include_full_truth:
+        # Inference forwards use the unwrapped model, so unequal shard lengths
+        # are safe. Score each reference event once, without sampler padding.
+        sampler = range(dist.get_rank(), len(ds), world_size)
+    elif world_size > 1:
         sampler = torch.utils.data.distributed.DistributedSampler(ds, shuffle=False, seed=config.seed)
     else:
         sampler = torch.utils.data.SequentialSampler(ds)
@@ -1860,6 +2041,8 @@ def run_test(rank, world_size, config: MLPFConfig, outdir, model, sample, testdi
     per_event_vals_for_test = ["genmet", "source_id"]
     if config.model.output_mode == OutputMode.SET:
         vals_for_test.append("ytarget_set")
+    if include_full_truth:
+        vals_for_test.append("ytarget_particles")
 
     # gen reference including pileup, where the dataset has one (ColliderML TFDS >= 1.4.0)
     # (with num_samples, PFDataset wraps its TFDSDataSource in a Subset)
@@ -1926,12 +2109,17 @@ def restore_checkpoint(checkpoint, model, optimizer, lr_schedule, config: MLPFCo
 
     Returns the step to start training from: the one after the checkpoint's, or 1 (as for a fresh run) if weights_only.
     """
-    reset_task_weights = getattr(config, "reset_task_loss_weights", False)
-    if reset_task_weights and not weights_only:
-        raise ValueError("reset_task_loss_weights requires load_weights_only; a full resume must retain its calibration")
     model_module = model.module if hasattr(model, "module") else model
     model_state_dict = model_module.state_dict()
     checkpoint_state_dict = checkpoint["model_state_dict"]
+    if weights_only:
+        model_state_dict = {key: value for key, value in model_state_dict.items() if not key.startswith(TASK_LOSS_WEIGHER_PREFIX)}
+        checkpoint_state_dict = {key: value for key, value in checkpoint_state_dict.items() if not key.startswith(TASK_LOSS_WEIGHER_PREFIX)}
+    else:
+        current_task_state = {key for key in model_state_dict if key.startswith(TASK_LOSS_WEIGHER_PREFIX)}
+        saved_task_state = {key for key in checkpoint_state_dict if key.startswith(TASK_LOSS_WEIGHER_PREFIX)}
+        if current_task_state != saved_task_state:
+            raise ValueError("Checkpoint task weighting differs from the current objective; use --load_weights_only true")
     missing_keys, strict = [], True
     for k in model_state_dict.keys():
         shp0 = model_state_dict[k].shape
@@ -1943,20 +2131,9 @@ def restore_checkpoint(checkpoint, model, optimizer, lr_schedule, config: MLPFCo
         if shp0 != shp1:
             raise Exception(f"shape mismatch in {k}, {shp0}!={shp1}")
 
-    unexpected_keys = [key for key in checkpoint_state_dict if key not in model_state_dict]
-    obsolete_task_weight_keys = [key for key in unexpected_keys if key.startswith("task_loss_weighter.")]
-    if obsolete_task_weight_keys and len(obsolete_task_weight_keys) == len(unexpected_keys):
-        _logger.warning("Checkpoint contains obsolete learned task weights; recalibrating task weights", color="bold")
-        strict = False
-
     if len(missing_keys) > 0:
         _logger.warning(f"The following parameters are missing in the checkpoint file {missing_keys}", color="red")
-        missing_task_loss_weight_keys = [key for key in missing_keys if key.startswith("task_loss_weighter.")]
-        missing_non_task_loss_weight_keys = [key for key in missing_keys if not key.startswith("task_loss_weighter.")]
-        if missing_task_loss_weight_keys and not missing_non_task_loss_weight_keys:
-            _logger.warning("Task loss calibration state missing from checkpoint; starting calibration from scratch", color="bold")
-            strict = False
-        elif config.relaxed_load:
+        if config.relaxed_load:
             _logger.warning("Optimizer checkpoint will not be loaded", color="bold")
             strict = False
         else:
@@ -1964,11 +2141,7 @@ def restore_checkpoint(checkpoint, model, optimizer, lr_schedule, config: MLPFCo
             raise KeyError
 
     if weights_only:
-        load_model_weights(checkpoint, model, strict)
-        if reset_task_weights:
-            device = model_module.task_loss_weighter.weights.device
-            model_module.task_loss_weighter = make_task_loss_weighter(config.task_loss_weights.model_dump()).to(device)
-            _logger.info("Reset task loss weights for calibration on the fine-tuning data", color="bold")
+        load_model_weights(checkpoint, model, strict, load_task_weights=False)
         _logger.info("Loaded only the model weights, starting training from step 1", color="bold")
         return 1
 
@@ -1979,6 +2152,12 @@ def restore_checkpoint(checkpoint, model, optimizer, lr_schedule, config: MLPFCo
         _logger.warning(f"A resume continues the checkpoint's learning rate {ckpt_base_lrs[0]}, ignoring config lr {config.lr}", color="red")
     load_lr_schedule(lr_schedule, checkpoint)
     load_checkpoint(checkpoint, model, optimizer, strict)
+    if config.lr_schedule == LRSchedule.WSD:
+        # The optimizer holds the LR the checkpointed run scheduled for its next step. Recompute it from this run's
+        # schedule: they differ when a decay is branched off a longer run.
+        lr_schedule.last_epoch -= 1
+        lr_schedule.step()
+        _logger.info(f"WSD schedule: lr {lr_schedule.get_last_lr()[0]:.4g} for step {start_step}")
     return start_step
 
 
@@ -2015,18 +2194,19 @@ def run(
     _logger.info(f"configured dtype={dtype} for autocast")
 
     if world_size > 1:
-        os.environ["MASTER_ADDR"] = "localhost"
-        os.environ["MASTER_PORT"] = "12355"
-        # Bind each rank to its GPU so NCCL collectives and barriers use the
+        # torchrun (multi-node) provides the rendezvous address; mp.spawn (single node) uses localhost
+        os.environ.setdefault("MASTER_ADDR", "localhost")
+        os.environ.setdefault("MASTER_PORT", "12355")
+        # Bind each rank to its (node-local) GPU so NCCL collectives and barriers use the
         # correct device. Without device_id, barrier() falls back to the current
         # context device (0 on all ranks), which can create NCCL contexts on GPU 0.
-        torch.cuda.set_device(rank)
+        torch.cuda.set_device(rank_device(rank))
         dist.init_process_group(
             "nccl",
             rank=int(rank),
             world_size=world_size,
             timeout=timedelta(minutes=30),
-            device_id=torch.device(rank),  # (nccl should be faster than gloo)
+            device_id=rank_device(rank),  # (nccl should be faster than gloo)
         )
 
     checkpoint_dir = Path(outdir) / "checkpoints"
@@ -2044,7 +2224,7 @@ def run(
     _logger.info("Instantiated model")
 
     _logger.info(f"Moving model to device rank={rank}")
-    model = model.to(torch.device(rank))
+    model = model.to(rank_device(rank))
     _logger.info(f"Moved model to device rank={rank}")
 
     configure_model_trainable(model, config.model.trainable, True)
@@ -2053,8 +2233,11 @@ def run(
 
     if config.load:
         with benchmark_phase("checkpoint_load", path=str(config.load), bytes=Path(config.load).stat().st_size):
-            checkpoint = torch.load(config.load, map_location=torch.device(rank))
-            start_step = restore_checkpoint(checkpoint, model, optimizer, lr_schedule, config, weights_only=config.load_weights_only)
+            checkpoint = torch.load(config.load, map_location=rank_device(rank))
+            inference_only = config.test and not config.train and not config.lr_find
+            start_step = restore_checkpoint(
+                checkpoint, model, optimizer, lr_schedule, config, weights_only=config.load_weights_only or inference_only
+            )
         _logger.info(f"Loaded model weights from {config.load}", color="bold")
 
     if config.compile:
@@ -2064,7 +2247,7 @@ def run(
     if world_size > 1:
         model = torch.nn.SyncBatchNorm.convert_sync_batchnorm(model)
         _logger.info(f"Configured model for SyncBatchNorm rank={rank}")
-        model = torch.nn.parallel.DistributedDataParallel(model, device_ids=[rank])
+        model = torch.nn.parallel.DistributedDataParallel(model, device_ids=[rank_device(rank)])
         _logger.info(f"Configured model for DistributedDataParallel rank={rank}")
 
     seed_everything(config.seed + rank_index)
@@ -2152,6 +2335,7 @@ def run(
             checkpoint_dir=str(checkpoint_dir),
             train_sampler=samplers["train"],
             valid_sampler=samplers["valid"],
+            resume_state=checkpoint["extra_state"] if checkpoint and not config.load_weights_only else None,
         )
 
     if not config.train and config.test:
@@ -2177,6 +2361,19 @@ def device_agnostic_run(config: MLPFConfig, world_size, outdir, loglevel: int = 
         logfile = f"{outdir}/train.log"
     else:
         logfile = f"{outdir}/test.log"
+    if "LOCAL_RANK" in os.environ and int(os.environ["WORLD_SIZE"]) > 1:
+        # Launched by torchrun (one process per GPU, possibly over several nodes): this process is a single rank
+        # and the world size comes from torchrun, not from --gpus. Every rank logs to {logfile}.{rank}, rank 0 also to logfile.
+        rank, world_size = int(os.environ["RANK"]), int(os.environ["WORLD_SIZE"])
+        if rank == 0:
+            _configLogger("mlpf", 0, filename=logfile, loglevel=loglevel)
+        _logger.info(
+            f"torchrun: rank {rank}/{world_size} on {os.uname().nodename} gpu {os.environ['LOCAL_RANK']}",
+            color="purple",
+        )
+        run(rank, world_size, config, outdir, logfile, loglevel)
+        return
+
     _configLogger("mlpf", 0, filename=logfile, loglevel=loglevel)
 
     if config.gpus:

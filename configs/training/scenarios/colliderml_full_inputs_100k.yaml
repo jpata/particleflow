@@ -116,5 +116,6 @@ allowed_variant_differences:
   - model.attention.ffn_dim
   - full_elements
   - input_dim
+  - model.hit_type_encoding  # The track-and-cluster view has no hit categories.
   - model.heptv2.track_hash_at_calo
   - num_workers

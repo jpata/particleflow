@@ -3,6 +3,7 @@ import os
 import random
 import resource
 import math
+from pathlib import Path
 from types import SimpleNamespace
 
 import numpy as np
@@ -34,7 +35,17 @@ except Exception as e:
 
 
 class TFDSDataSource:
-    def __init__(self, ds, sort, pad_to_multiple=None, feature_dim=None, max_open_readers=None, build_target_set=False, full_elements=None):
+    def __init__(
+        self,
+        ds,
+        sort,
+        pad_to_multiple=None,
+        feature_dim=None,
+        max_open_readers=None,
+        build_target_set=False,
+        full_elements=None,
+        include_full_truth=False,
+    ):
         self.ds = ds
         tmp = self.ds.dataset_info
         self.ds.dataset_info = SimpleNamespace()
@@ -47,6 +58,7 @@ class TFDSDataSource:
         self.max_open_readers = max_open_readers
         self.build_target_set = build_target_set
         self.full_elements = tuple(full_elements) if full_elements is not None else DEFAULT_FULL_ELEMENTS
+        self.include_full_truth = include_full_truth
 
     def _close_extra_readers(self):
         # ArrayRecordDataSource caches one reader per shard file forever, so the
@@ -75,9 +87,11 @@ class TFDSDataSource:
         records = self.ds.data_source.__getitems__(item)
         self._close_extra_readers()
 
-        ret = [self.ds.dataset_info.features.deserialize_example_np(record, decoders=self.ds.decoders) for record in records]
-        assert len(ret) == 1
-        ret = ret[0]
+        assert len(records) == 1
+        return self.decode_record(records[0], item)
+
+    def decode_record(self, record, item=None):
+        ret = self.ds.dataset_info.features.deserialize_example_np(record, decoders=self.ds.decoders)
         ds_name = self.ds.dataset_info.name
         ret["sample_name"] = ds_name
         ret["source_id"] = np.int64(dataset_source_id(ds_name))
@@ -86,7 +100,9 @@ class TFDSDataSource:
         if is_full_example(ret):
             # Training on full datasets uses the set output mode (MLPFConfig rejects other modes);
             # analysis readers without a target set still get X, ytarget and ylabel.
-            raw_keys = [key for key in ret if key.startswith(("X_", "ylabel_"))] + ["ytarget_particles", "target_instances"]
+            raw_keys = [key for key in ret if key.startswith(("X_", "ylabel_"))] + ["target_instances"]
+            if not self.include_full_truth:
+                raw_keys.append("ytarget_particles")
             ret.update(materialize_full_example(ret, self.full_elements))
             if ds_name.startswith("colliderml_") and "hit_tracker" in self.full_elements:
                 # ColliderML 1.0.0 stores tracker hit positions with empty angular columns.
@@ -224,6 +240,7 @@ class PFDataset:
         max_open_readers=None,
         build_target_set=False,
         full_elements=None,
+        include_full_truth=False,
     ):
         """
         Args
@@ -252,6 +269,7 @@ class PFDataset:
             max_open_readers=max_open_readers,
             build_target_set=build_target_set,
             full_elements=full_elements,
+            include_full_truth=include_full_truth,
         )
 
         if num_samples and num_samples < len(self.ds):
@@ -270,6 +288,8 @@ class PFBatch:
         self.X = kwargs["X"]
         self.ytarget = kwargs.get("ytarget")
         self.ytarget_set = kwargs.get("ytarget_set")
+        # Physical units and original classes, unlike the view-specific ytarget_set.
+        self.ytarget_particles = kwargs.get("ytarget_particles")
         # per-element truth labels of full datasets (mlpf.data.full_targets.LABEL_FEATURES)
         self.ylabel = kwargs.get("ylabel")
         self.ytarget_pt_orig = kwargs.get("ytarget_pt_orig", None)
@@ -684,8 +704,9 @@ class WeightedMixIterator(object):
     def _start(self, i):
         """A fresh iterator for group i, from its current epoch and batch."""
         loader = self.data_loaders[i]
-        loader.sampler.set_epoch(self.epochs[i])
-        loader.sampler.load_state_dict({"start_index": self.batches_in_epoch[i] * loader.batch_size})
+        sampler = loader.dataset if isinstance(loader.dataset, torch.utils.data.IterableDataset) else loader.sampler
+        sampler.set_epoch(self.epochs[i])
+        sampler.load_state_dict({"start_index": self.batches_in_epoch[i] * loader.batch_size})
         self.iterators[i] = iter(loader)
 
     def _next_from(self, i):
@@ -814,9 +835,68 @@ def _train_mix_iterator(physical_groups, data_loaders, world_size, config):
     )
 
 
+def _stream_training_loader(physical_ds, world_size, rank, config):
+    from mlpf.model.tfds_stream import ArrayRecordStreamDataset, StreamShard
+
+    if config.ntrain is not None or config.train_fraction != 1.0:
+        raise ValueError("sequential-stream needs full training shards; select TFDS configs instead of ntrain or train_fraction")
+    shards, decoders = [], []
+    for sample_name, sample in physical_ds.samples.items():
+        root = Path(config.data_dir_for(sample_name))
+        for split_config in sample.splits:
+            folder_parts = (sample_name, str(split_config), sample.version)
+            builder = tfds.builder_from_directory(root.joinpath(*folder_parts))
+            if builder.info.file_format != tfds.core.FileFormat.ARRAY_RECORD:
+                raise ValueError(f"{sample_name}/{split_config}: sequential-stream expects ArrayRecord")
+            decoder = TFDSDataSource(
+                SimpleNamespace(dataset_info=builder.info, decoders=None),
+                sort=config.sort_data,
+                pad_to_multiple=config.pad_to_multiple_elements,
+                feature_dim=config.input_dim,
+                build_target_set=config.model.output_mode == OutputMode.SET,
+                full_elements=config.full_elements,
+            )
+            for instruction in builder.info.splits["train"].file_instructions:
+                if instruction.skip or instruction.take != instruction.examples_in_shard:
+                    raise ValueError("sequential-stream expects whole training shards")
+                parts = (*folder_parts, Path(instruction.filename).name)
+                shards.append(StreamShard(root.joinpath(*parts), parts, instruction.take, len(decoders)))
+            decoders.append(decoder.decode_record)
+    batch_size = physical_ds.batch_size * config.gpu_batch_multiplier
+    rank_index = rank if isinstance(rank, int) else 0
+    dataset = ArrayRecordStreamDataset(
+        shards,
+        decoders,
+        rank=rank_index,
+        world_size=world_size,
+        num_workers=config.num_workers,
+        batch_size=batch_size,
+        seed=config.seed,
+        webdav_url=config.train_webdav_url,
+    )
+    per_particle_keys = ["X", "ytarget"]
+    if config.model.output_mode == OutputMode.SET:
+        per_particle_keys.append("ytarget_set")
+    if any(sample_name.endswith("_full") for sample_name in physical_ds.samples):
+        per_particle_keys.append("ylabel")
+    _logger.info(f"Sequential training stream: {len(shards)} whole shards, {len(dataset)} events per rank, WebDAV={bool(config.train_webdav_url)}")
+    worker_kwargs = dict(prefetch_factor=config.prefetch_factor, worker_init_fn=set_worker_sharing_strategy) if config.num_workers else {}
+    return torch.utils.data.DataLoader(
+        dataset,
+        batch_size=batch_size,
+        collate_fn=Collater(per_particle_keys, ["genmet", "source_id", "input_type_id"]),
+        num_workers=config.num_workers,
+        drop_last=True,
+        generator=torch.Generator().manual_seed(config.seed + 10_000 * rank_index),
+        **worker_kwargs,
+    )
+
+
 def get_interleaved_dataloaders(world_size, rank, config: MLPFConfig, use_cuda, use_ray, shuffle_train=True):
     loaders = {}
     samplers = {}
+    if config.train_webdav_url and config.sampler_mode != DatasetSamplerMode.SEQUENTIAL_STREAM:
+        raise ValueError("train_webdav_url requires sampler_mode=sequential-stream")
     # build train, valid dataset and dataloaders
     for split in ["train", "valid"]:
         loaders[split] = []
@@ -829,6 +909,13 @@ def get_interleaved_dataloaders(world_size, rank, config: MLPFConfig, use_cuda, 
         for type_ in dataset_config[config.dataset.value]:
             dataset = []
             physical_ds = dataset_config[config.dataset.value][type_]
+            if split == "train" and config.sampler_mode == DatasetSamplerMode.SEQUENTIAL_STREAM:
+                loader = _stream_training_loader(physical_ds, world_size, rank, config)
+                loaders[split].append(loader)
+                samplers[split].append(loader.dataset)
+                continue
+            full_samples = {name for name in physical_ds.samples if name.endswith("_full")}
+            include_full_truth = split == "valid" and config.validation_particle_metrics
             for sample_name, sample in physical_ds.samples.items():
                 version = sample.version
                 split_configs = sample.splits
@@ -854,6 +941,7 @@ def get_interleaved_dataloaders(world_size, rank, config: MLPFConfig, use_cuda, 
                         max_open_readers=config.max_open_readers,
                         build_target_set=config.model.output_mode == OutputMode.SET,
                         full_elements=config.full_elements,
+                        include_full_truth=include_full_truth and sample_name in full_samples,
                     ).ds
 
                     if subset_rng is not None:
@@ -890,8 +978,10 @@ def get_interleaved_dataloaders(world_size, rank, config: MLPFConfig, use_cuda, 
             per_particle_keys = ["X", "ytarget"]
             if config.model.output_mode == OutputMode.SET:
                 per_particle_keys.append("ytarget_set")
-            if any(sample_name.endswith("_full") for sample_name in physical_ds.samples):
+            if full_samples:
                 per_particle_keys.append("ylabel")
+                if include_full_truth:
+                    per_particle_keys.append("ytarget_particles")
             loader_generator = torch.Generator()
             rank_index = int(rank) if isinstance(rank, int) else 0
             split_offset = 0 if split == "train" else 1000

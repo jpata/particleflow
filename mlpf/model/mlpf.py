@@ -9,7 +9,9 @@ from torch.utils.checkpoint import checkpoint
 
 from mlpf.logger import _logger
 from mlpf.model.gnnlsh import CombinedGraphLayer
+from mlpf.model.hit_type_encoding import HIT_TYPE_COLUMN, HitTypeEncoding
 from mlpf.model.onnx_attention import export_attention
+from mlpf.model.quantization import enable_int8_projections, int8_linear
 
 try:
     from mlpf.model.litept import LitePTLayer
@@ -135,6 +137,7 @@ class SimpleMultiheadAttention(nn.MultiheadAttention):
         self.onnx_attention_format = None
         self.attention_type = AttentionType(attention_type)
         self.use_flash_attn_varlen = use_flash_attn_varlen
+        self.int8_projections = False
         if self.use_flash_attn_varlen and self.attention_type != AttentionType.FLASH:
             raise ValueError("flash_attn_varlen requires attention_type='flash'")
         if self.use_flash_attn_varlen and (self.head_dim < 8 or self.head_dim > 256 or self.head_dim % 8 != 0):
@@ -173,14 +176,19 @@ class SimpleMultiheadAttention(nn.MultiheadAttention):
         wq, wk, wv = torch.split(self.in_proj_weight, [self.embed_dim, self.embed_dim, self.embed_dim], dim=0)
         bq, bk, bv = torch.split(self.in_proj_bias, [self.embed_dim, self.embed_dim, self.embed_dim], dim=0)
 
-        q_values = torch.matmul(q_values, wq.T)
-        k_values = torch.matmul(k_values, wk.T)
-        v_values = torch.matmul(v_values, wv.T)
-        # ROCm Inductor 2.7 can fuse autocast matmul+bias into addmm without
-        # casting the FP32 bias. Cast to the actual matmul output dtype first.
-        q_values = q_values + bq.to(q_values.dtype)
-        k_values = k_values + bk.to(k_values.dtype)
-        v_values = v_values + bv.to(v_values.dtype)
+        if self.int8_projections:
+            q_values = int8_linear(q_values, wq, bq, training=self.training)
+            k_values = int8_linear(k_values, wk, bk, training=self.training)
+            v_values = int8_linear(v_values, wv, bv, training=self.training)
+        else:
+            q_values = torch.matmul(q_values, wq.T)
+            k_values = torch.matmul(k_values, wk.T)
+            v_values = torch.matmul(v_values, wv.T)
+            # ROCm Inductor 2.7 can fuse autocast matmul+bias into addmm without
+            # casting the FP32 bias. Cast to the actual matmul output dtype first.
+            q_values = q_values + bq.to(q_values.dtype)
+            k_values = k_values + bk.to(k_values.dtype)
+            v_values = v_values + bv.to(v_values.dtype)
 
         # for pytorch internal scaled dot product attention, we need (bs, num_heads, seq_len, head_dim)
         if jagged_input and self.use_flash_attn_varlen:
@@ -258,8 +266,11 @@ class SimpleMultiheadAttention(nn.MultiheadAttention):
             attn_output = attn_output.transpose(1, 2).reshape(bs, -1, num_heads * head_dim)
 
         # assert list(attn_output.size()) == [bs, seq_len, num_heads * head_dim]
-        attn_output_projected = torch.matmul(attn_output, self.out_proj.weight.T)
-        attn_output = attn_output_projected + self.out_proj.bias.to(attn_output_projected.dtype)
+        if self.int8_projections:
+            attn_output = int8_linear(attn_output, self.out_proj.weight, self.out_proj.bias, training=self.training)
+        else:
+            attn_output_projected = torch.matmul(attn_output, self.out_proj.weight.T)
+            attn_output = attn_output_projected + self.out_proj.bias.to(attn_output_projected.dtype)
         if jagged_input:
             attn_output = q.with_values(attn_output)
         return attn_output, None
@@ -1172,6 +1183,27 @@ class HitFeatureEngineering(nn.Module):
         return torch.cat(output_features, dim=-1)
 
 
+def _massless_log_energy(log_pt_ratio, eta, input_pt, input_energy, mask):
+    """log(pT * cosh(eta) / input energy), without forming pT or cosh."""
+    valid = (input_pt > 0) & (input_energy > 0)
+    if mask is not None:
+        valid = valid & mask.unsqueeze(-1).bool()
+    log_input_pt = torch.where(valid, input_pt.float(), 1.0).log()
+    log_input_energy = torch.where(valid, input_energy.float(), 1.0).log()
+    abs_eta = eta.detach().float().abs()
+    log_cosh = abs_eta + torch.log1p(torch.exp(-2.0 * abs_eta)) - math.log(2.0)
+    value = log_pt_ratio.detach().float() + log_input_pt - log_input_energy + log_cosh
+    return torch.where(valid & torch.isfinite(value), value, 0.0)
+
+
+def _decode_log_ratio(log_ratio, anchor):
+    anchor = anchor.float()
+    valid = anchor > 0
+    log_value = log_ratio.float() + torch.where(valid, anchor, 1.0).log()
+    # Keep a small margin below log(max_float32) to allow for rounding in exp.
+    return torch.where(valid, log_value.clamp_max(math.log(torch.finfo(torch.float32).max) - 1e-4).exp(), 0.0)
+
+
 class RegressionOutput(nn.Module):
     def __init__(self, mode: RegressionMode, embed_dim, width, act, dropout, elemtypes):
         super(RegressionOutput, self).__init__()
@@ -1249,9 +1281,11 @@ class MLPF(nn.Module):
         # feature engineering sees only hit rows, with the legacy tracker=1, calo=2 codes.
         full_elements = tuple(config.full_elements) if config.uses_full_datasets() else ("hit_tracker", "hit_calo")
         self.hit_only_elements = full_elements == ("hit_tracker", "hit_calo")
-        self.hit_element_codes = {
-            legacy_code: full_elements.index(kind) + 1 for legacy_code, kind in ((1, "hit_tracker"), (2, "hit_calo")) if kind in full_elements
-        }
+        self.hit_element_codes = config.hit_element_codes()
+        self.hit_type_encoder = (
+            HitTypeEncoding(config.dataset) if self.hit_element_codes and getattr(self.config, "hit_type_encoding", "raw") == "categorical" else None
+        )
+        self.mask_hit_type = bool(self.hit_element_codes) and (getattr(self.config, "zero_hit_type", False) or self.hit_type_encoder is not None)
         self.raw_input_dim = config.input_dim
         hit_feature_config = config.model.hit_feature_engineering
         self.feature_engineering = (
@@ -1266,6 +1300,8 @@ class MLPF(nn.Module):
             else nn.Identity()
         )
         self.input_dim = self.raw_input_dim + (self.feature_engineering.num_output_features if self.uses_hit_feature_engineering else 0)
+        if self.hit_type_encoder is not None:
+            self.input_dim += self.hit_type_encoder.num_output_features
         self.input_normalization = InputNormalization(self.raw_input_dim, config.dataset_versions()) if config.model.input_normalization else None
         self.feature_bag = FeatureBag(self.raw_input_dim) if config.model.feature_bag else None
         if self.feature_bag is not None:
@@ -1275,6 +1311,8 @@ class MLPF(nn.Module):
 
         # Determine architecture parameters based on the chosen type
         self.conv_type = ModelType(self.config.type)
+        if self.config.quantization == "int8" and self.conv_type not in (ModelType.ATTENTION, ModelType.HEPTV2):
+            raise ValueError("INT8 quantization supports the attention and heptv2 backbones")
         sub_config = getattr(self.config, self.conv_type.value)
         if sub_config is None:
             raise ValueError(f"Missing model.{self.conv_type.value} configuration for model type {self.conv_type.value}")
@@ -1583,6 +1621,23 @@ class MLPF(nn.Module):
             self.nn_sin_phi = RegressionOutput(sin_phi_mode, decoding_dim, width, self.act, head_dropout_ff, regression_selector_values)
             self.nn_cos_phi = RegressionOutput(cos_phi_mode, decoding_dim, width, self.act, head_dropout_ff, regression_selector_values)
             self.nn_energy = RegressionOutput(energy_mode, decoding_dim, width, self.act, head_dropout_ff, regression_selector_values)
+        if self.config.quantization == "int8":
+            enable_int8_projections(
+                self,
+                float_input_projections={"nn0.0", "_nn0_id.0", "_nn0_reg.0"},
+                fp32_readouts={
+                    "nn_pt",
+                    "nn_eta",
+                    "nn_sin_phi",
+                    "nn_cos_phi",
+                    "nn_energy",
+                    "set_decoder.momentum_head",
+                    "set_decoder.scale_head",
+                    "set_decoder.reference_delta_heads",
+                    "set_decoder.tracker_pt_correction",
+                    "set_decoder.tracker_momentum_head",
+                },
+            )
         _logger.info("Output DNNs initialization took {:.2f}s".format(time.time() - t0))
 
         _logger.info("backbone_mode={}".format(self.backbone_mode))
@@ -1689,7 +1744,7 @@ class MLPF(nn.Module):
                 activation=activation,
                 embedding_dim=embedding_dim,
                 num_heads=num_heads,
-                width=width,
+                width=max(1, int(width * getattr(self.config.attention, "mlp_ratio", 1.0))),
                 dropout_mha=dropout_mha,
                 dropout_ff=layer_params.get("dropout_ff", dropout_ff),
                 attention_type=attention_type,
@@ -1770,12 +1825,25 @@ class MLPF(nn.Module):
         encoder = self.nn0 if encoder is None else encoder
         X_features = X_features if self.input_normalization is None else self.input_normalization(X_features, source_id)
         inputs = X_features if self.feature_bag is None else self.feature_bag(X_features, source_id)
-        if self.input_encoding == InputEncoding.JOINT:
+        device_type = inputs.device.type
+        if (
+            (self.is_hit_dataset or self.hit_type_encoder is not None)
+            and torch.is_autocast_enabled(device_type)
+            and torch.get_autocast_dtype(device_type) == torch.float16
+            and encoder[0].weight.dtype == torch.float32
+        ):
+            # Packed hit type codes can exceed FP16 range before LayerNorm.
+            # Widen just this projection, not the normalized embedding or backbone.
+            with torch.autocast(device_type, enabled=False):
+                encoded = encoder[0](inputs.float())
+            for layer in list(encoder)[1:]:
+                encoded = layer(encoded)
+        else:
             encoded = encoder(inputs)
         if self.input_encoding == InputEncoding.SPLIT:
             B, S, _ = X_features.shape
             num_types = len(self.elemtypes_nonzero)
-            all_embeddings = encoder(inputs).view(B, S, num_types, -1)
+            all_embeddings = encoded.view(B, S, num_types, -1)
             elemtype_mask = torch.cat([X_features[..., 0:1] == elemtype for elemtype in self.elemtypes_nonzero], axis=-1)
             encoded = torch.sum(all_embeddings * elemtype_mask.unsqueeze(-1).to(all_embeddings.dtype), axis=2)
         elif self.input_encoding not in [InputEncoding.JOINT, InputEncoding.SPLIT]:
@@ -1789,11 +1857,22 @@ class MLPF(nn.Module):
         return isinstance(self.feature_engineering, HitFeatureEngineering)
 
     def _engineer_input_features(self, X_features, mask):
+        categories = None
+        if self.mask_hit_type:
+            elemtype = X_features[..., 0]
+            tracker_rows = elemtype == self.hit_element_codes.get(1, -1)  # Legacy tracker code.
+            calo_rows = elemtype == self.hit_element_codes.get(2, -1)
+            if self.hit_type_encoder is not None:
+                valid = mask.bool() if mask is not None else torch.ones_like(tracker_rows)
+                categories = self.hit_type_encoder(X_features, tracker_rows & valid, calo_rows & valid)
+            start = HIT_TYPE_COLUMN
+            hit_type = X_features[..., start : start + 1].masked_fill((tracker_rows | calo_rows).unsqueeze(-1), 0)
+            X_features = torch.cat((X_features[..., :start], hit_type, X_features[..., start + 1 :]), dim=-1)
         if self.is_hit_dataset and not self.hit_only_elements:
-            return self._engineer_mixed_input_features(X_features, mask)
-        if self.uses_hit_feature_engineering:
-            return self.feature_engineering(X_features, mask)
-        return X_features
+            X_features = self._engineer_mixed_input_features(X_features, mask)
+        elif self.uses_hit_feature_engineering:
+            X_features = self.feature_engineering(X_features, mask)
+        return torch.cat((X_features, categories), dim=-1) if categories is not None else X_features
 
     def _engineer_mixed_input_features(self, X_features, mask):
         """Selections mixing hits with tracks/clusters: engineer hit features on hit rows only."""
@@ -1914,7 +1993,9 @@ class MLPF(nn.Module):
         return representations
 
     def encode_backbone(self, X_features, mask, source_id=None):
-        X_features = self._engineer_input_features(X_features, mask)
+        return self._encode_backbone_features(self._engineer_input_features(X_features, mask), mask, source_id=source_id)
+
+    def _encode_backbone_features(self, X_features, mask, source_id=None):
         if self.use_detector_backbone:
             x = self._encode_inputs(X_features, mask=mask, source_id=source_id)
             embeddings = self._run_detector_backbone_layers(x, mask, X_features)
@@ -1973,10 +2054,11 @@ class MLPF(nn.Module):
 
     # @torch.compile
     def forward(self, X_features, mask, source_id=None):
-        if self.output_mode == OutputMode.SET:
-            return self.set_decoder(self.encode_backbone(X_features, mask, source_id=source_id), mask, X_features)
-
         X_features = self._engineer_input_features(X_features, mask)
+        if self.output_mode == OutputMode.SET:
+            memory = self._encode_backbone_features(X_features, mask, source_id=source_id)
+            return self.set_decoder(memory, mask, X_features[..., : self.raw_input_dim])
+
         if self.use_split_backbone:
             x_id = self._encode_inputs(X_features, mask=mask, encoder=self._nn0_id, source_id=source_id)
             x_reg = self._encode_inputs(X_features, mask=mask, encoder=self._nn0_reg, source_id=source_id)
@@ -2017,13 +2099,9 @@ class MLPF(nn.Module):
         preds_sin_phi = self.nn_sin_phi(X_features, final_embedding_reg, X_features[..., 3:4])
         preds_cos_phi = self.nn_cos_phi(X_features, final_embedding_reg, X_features[..., 4:5])
 
-        # ensure created particle has positive mass^2 by computing energy from pt and adding a positive-only correction
-        pt_real = torch.exp(preds_pt.detach()) * X_features[..., 1:2]
-        pz_real = pt_real * (torch.exp(preds_eta.detach()) - torch.exp(-preds_eta.detach())) / 2.0
-        e_real = torch.log(torch.sqrt(pt_real**2 + pz_real**2) / X_features[..., 5:6])
-        if mask is not None:
-            e_real = e_real * mask.unsqueeze(-1)
-        e_real = torch.nan_to_num(e_real, nan=0.0, posinf=0.0, neginf=0.0)
+        # A nonnegative correction above the massless floor gives physical energy.
+        e_real = _massless_log_energy(preds_pt, preds_eta, X_features[..., 1:2], X_features[..., 5:6], mask)
+        e_real = e_real.to(torch.promote_types(preds_pt.dtype, X_features.dtype))
         preds_energy = e_real + torch.nn.functional.relu(self.nn_energy(X_features, final_embedding_reg, X_features[..., 5:6]))
         preds_momentum = torch.cat([preds_pt, preds_eta, preds_sin_phi, preds_cos_phi, preds_energy], axis=-1)
 
@@ -2044,9 +2122,9 @@ class MLPF(nn.Module):
             ypred_raw[2][..., 4] = torch.exp(ypred_raw[2][..., 4].clamp(-20.0, 20.0))
         else:
             # transform log (pt/elempt) -> pt
-            ypred_raw[2][..., 0] = torch.exp(ypred_raw[2][..., 0]) * X_features[..., 1]
+            ypred_raw[2][..., 0] = _decode_log_ratio(ypred_raw[2][..., 0], X_features[..., 1])
             # transform log (E/elemE) -> E
-            ypred_raw[2][..., 4] = torch.exp(ypred_raw[2][..., 4]) * X_features[..., 5]
+            ypred_raw[2][..., 4] = _decode_log_ratio(ypred_raw[2][..., 4], X_features[..., 5])
 
         ypred = unpack_predictions(tuple(ypred_raw))
         ypred["ispu"] = torch.softmax(ypred["ispu"], axis=-1)[:, :, -1]
@@ -2060,6 +2138,8 @@ class MLPF(nn.Module):
             ypred["cls_id"] = torch.where(active, physical_pid, torch.zeros_like(physical_pid))
         else:
             active = torch.argmax(ypred_raw[0], dim=-1).bool()
+            if mask is not None:
+                active = active & mask.bool()
 
         # Zero out predictions for non-particles
         ypred["cls_id"][~active] = 0

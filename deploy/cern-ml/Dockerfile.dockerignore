@@ -1,0 +1,11 @@
+**
+!pyproject.toml
+!uv.lock
+!particleflow_spec.yaml
+!mlpf/
+!mlpf/**
+!deploy/
+!deploy/cern-ml/
+!deploy/cern-ml/smoke.py
+!deploy/cern-ml/validation_report.py
+!deploy/cern-ml/long_run.py

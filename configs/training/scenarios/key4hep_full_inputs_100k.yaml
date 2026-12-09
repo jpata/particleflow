@@ -213,6 +213,7 @@ allowed_variant_differences:
   - enabled_test_datasets
   - full_elements
   - input_dim
+  - model.hit_type_encoding  # The track-and-cluster view has no hit categories.
   - model.heptv2.track_hash_at_calo
   - model.set_decoder.tracker_group_magnetic_field
   - num_workers

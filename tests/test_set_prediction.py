@@ -4,10 +4,17 @@ import pytest
 import torch
 
 from mlpf.conf import DatasetSample, MLPFConfig, PhysicalDataset
+from mlpf.model.losses import LOSS_TASKS, FAMOTaskLossWeights
 from mlpf.model.mlpf import MLPF
 from mlpf.model.PFDataset import PFBatch
 from mlpf.model.set_decoder import _flash_multihead_attention, _phi_sector
-from mlpf.model.set_losses import hit_grouping_loss, hungarian_match, set_event_loss
+from mlpf.model.set_losses import (
+    SetMatcherWeights,
+    hit_grouping_loss,
+    hungarian_match,
+    set_event_loss,
+    set_mlpf_loss,
+)
 from mlpf.model.utils import unpack_predictions, unpack_target
 
 REGRESSION_WEIGHTS = {feature: 1.0 for feature in ("pt", "eta", "sin_phi", "cos_phi", "energy")}
@@ -267,7 +274,8 @@ def test_phi_sectors_wrap_at_periodic_boundary():
     assert sectors.tolist() == [0, 0, 0, 31]
 
 
-def test_global_set_attention_matches_unmasked_attention_without_dense_pairwise_mask(monkeypatch):
+@pytest.mark.parametrize("use_flash", [True, False])
+def test_global_set_attention_matches_unmasked_attention_without_dense_pairwise_mask(monkeypatch, use_flash):
     module = torch.nn.MultiheadAttention(16, 2, batch_first=True, dropout=0.0)
     queries = torch.randn(2, 5, 16, requires_grad=True)
     memory = torch.randn(2, 9, 16, requires_grad=True)
@@ -286,31 +294,33 @@ def test_global_set_attention_matches_unmasked_attention_without_dense_pairwise_
         raise AssertionError("Set decoder called dense MultiheadAttention.forward")
 
     monkeypatch.setattr(torch.nn.MultiheadAttention, "forward", reject_dense_attention)
-    actual = _flash_multihead_attention(module, queries, memory, mask)
+    actual = _flash_multihead_attention(module, queries, memory, mask, use_flash=use_flash)
     torch.testing.assert_close(actual, expected, rtol=1e-5, atol=1e-5)
     actual.sum().backward()
     assert queries.grad is not None and memory.grad is not None
 
 
-def test_global_set_attention_returns_zero_for_event_without_hits():
+@pytest.mark.parametrize("use_flash", [True, False])
+def test_global_set_attention_returns_zero_for_event_without_hits(use_flash):
     module = torch.nn.MultiheadAttention(16, 2, batch_first=True)
     queries = torch.randn(1, 5, 16)
     memory = torch.randn(1, 9, 16)
     mask = torch.zeros(1, 9, dtype=torch.bool)
 
-    output = _flash_multihead_attention(module, queries, memory, mask)
+    output = _flash_multihead_attention(module, queries, memory, mask, use_flash=use_flash)
 
     torch.testing.assert_close(output, torch.zeros_like(output))
 
 
 @pytest.mark.skipif(not torch.cuda.is_available() or torch.version.hip is not None, reason="requires NVIDIA CUDA")
 @pytest.mark.parametrize("dropout,training", [(0.0, True), (0.1, False)])
-def test_native_varlen_set_attention_matches_dense_outputs_and_gradients(monkeypatch, dropout, training):
+@pytest.mark.parametrize("use_flash", [True, False])
+def test_gpu_set_attention_matches_dense_outputs_and_gradients(monkeypatch, dropout, training, use_flash):
     from torch.nn.attention import SDPBackend, sdpa_kernel
 
     import mlpf.model.set_decoder as decoder
 
-    if decoder.torch_varlen_attn is None:
+    if use_flash and decoder.torch_varlen_attn is None:
         pytest.skip("requires PyTorch native varlen attention")
     monkeypatch.setattr(decoder, "flash_attn_varlen_func", None)
     torch.manual_seed(12345)
@@ -330,8 +340,8 @@ def test_native_varlen_set_attention_matches_dense_outputs_and_gradients(monkeyp
                 for i in range(3)
             ]
         )
-    with torch.autocast("cuda", dtype=torch.bfloat16):
-        actual = decoder._flash_multihead_attention(module, queries, memory, mask)
+    with torch.autocast("cuda", dtype=torch.bfloat16, enabled=use_flash):
+        actual = decoder._flash_multihead_attention(module, queries, memory, mask, use_flash=use_flash)
     torch.testing.assert_close(actual.float(), expected, rtol=0.03, atol=0.003)
     assert torch.count_nonzero(actual[2]) == 0
     inputs = (queries, memory, *module.parameters())
@@ -797,6 +807,105 @@ def test_cardinality_loss_penalizes_excess_present_slots():
     assert calibrated_losses["Cardinality"] < excess_losses["Cardinality"]
 
 
+def test_fixed_weights_sum_primary_and_auxiliary_losses():
+    torch.manual_seed(5)
+    target_tensor = make_target_tensor(num_targets=2)
+    batch = PFBatch(X=torch.ones(1, 5, 15), ytarget_set=target_tensor)
+    targets = unpack_target(target_tensor, None)
+
+    def random_predictions():
+        return {
+            "cls_binary": torch.randn(1, 4, 2),
+            "cls_id_onehot": torch.randn(1, 4, 6),
+            **{feature: torch.randn(1, 4) for feature in REGRESSION_WEIGHTS},
+        }
+
+    predictions, auxiliary = random_predictions(), random_predictions()
+    total, losses, diagnostics = set_mlpf_loss(
+        targets,
+        predictions,
+        batch,
+        REGRESSION_WEIGHTS,
+        cardinality_loss_weight=0.05,
+        auxiliary_predictions=[auxiliary],
+        auxiliary_loss_weight=0.25,
+    )
+
+    final_losses, matches = set_event_loss(targets, predictions, batch.target_mask, REGRESSION_WEIGHTS, cardinality_loss_weight=0.05)
+    layer_losses, _ = set_event_loss(targets, auxiliary, batch.target_mask, REGRESSION_WEIGHTS, cardinality_loss_weight=0.05, matches=matches)
+    assert diagnostics is None
+    torch.testing.assert_close(losses["Auxiliary"], 0.25 * sum(layer_losses.values()))
+    torch.testing.assert_close(total, sum(final_losses.values()) + 0.25 * sum(layer_losses.values()))
+
+
+@pytest.mark.parametrize("auxiliary_weight", [0.0, 0.25])
+def test_famo_set_objective_balances_final_and_auxiliary_tasks_once(auxiliary_weight, monkeypatch):
+    torch.manual_seed(12)
+    target_tensor = make_target_tensor(num_targets=2)
+    batch = PFBatch(X=torch.ones(1, 5, 15), ytarget_set=target_tensor)
+    targets = unpack_target(target_tensor, None)
+
+    def random_predictions():
+        return {
+            "cls_binary": torch.randn(1, 4, 2, requires_grad=True),
+            "cls_id_onehot": torch.randn(1, 4, 6, requires_grad=True),
+            **{feature: torch.randn(1, 4, requires_grad=True) for feature in REGRESSION_WEIGHTS},
+        }
+
+    predictions = random_predictions()
+    auxiliary = [random_predictions(), random_predictions()]
+    fixed_options = {
+        "matcher_weights": SetMatcherWeights(geometry=0.25, energy=0.5),
+        "no_object_weight": 0.4,
+        "cardinality_loss_weight": 0.05,
+        "momentum_loss": "huber",
+        "momentum_huber_delta": 0.3,
+    }
+    grouping_weight = 0.1
+    raw_grouping_loss = torch.tensor(2.0)
+    monkeypatch.setattr("mlpf.model.set_losses.hit_grouping_loss", lambda *args, **kwargs: raw_grouping_loss)
+
+    # Make the groups visibly unequal and check against the manual component objective.
+    weighter = FAMOTaskLossWeights()
+    weighter.logits.copy_(torch.tensor([0.3, -0.5, 0.9, 0.1]))
+    objective, losses, diagnostics = set_mlpf_loss(
+        targets,
+        predictions,
+        batch,
+        dict.fromkeys(REGRESSION_WEIGHTS, 99.0),  # Attached weighters use unit regression multipliers.
+        task_loss_weighter=weighter,
+        auxiliary_predictions=auxiliary,
+        auxiliary_loss_weight=auxiliary_weight,
+        hit_grouping=object(),
+        hit_grouping_loss_weight=grouping_weight,
+        **fixed_options,
+    )
+    final, matches = set_event_loss(targets, predictions, batch.target_mask, REGRESSION_WEIGHTS, **fixed_options)
+    layer_losses = [set_event_loss(targets, layer, batch.target_mask, REGRESSION_WEIGHTS, matches=matches, **fixed_options)[0] for layer in auxiliary]
+    auxiliary_means = {key: auxiliary_weight * (layer_losses[0][key] + layer_losses[1][key]) / 2 for key in layer_losses[0]}
+    combined = {task: final[task] + auxiliary_means[task] for task in LOSS_TASKS}
+    expected_groups = torch.stack([sum(combined[task] for task in keys) / len(keys) for keys in weighter.groups.values()])
+    torch.testing.assert_close(weighter.before, expected_groups.detach())
+    task_weights = {task: diagnostics["weight"][name] / len(keys) for name, keys in weighter.groups.items() for task in keys}
+    weighted_final = sum(task_weights[task] * final[task] for task in LOSS_TASKS) + final["Cardinality"]
+    weighted_auxiliary = sum(task_weights[task] * auxiliary_means[task] for task in LOSS_TASKS) + auxiliary_means["Cardinality"]
+    expected = weighted_final + weighted_auxiliary + grouping_weight * raw_grouping_loss
+    torch.testing.assert_close(losses["HitGrouping"], grouping_weight * raw_grouping_loss)
+    torch.testing.assert_close(losses["Cardinality"], final["Cardinality"].detach())
+    torch.testing.assert_close(objective, expected)
+    if auxiliary_weight:
+        torch.testing.assert_close(losses["Auxiliary"], weighted_auxiliary.detach())
+    else:
+        assert "Auxiliary" not in losses
+    grad_inputs = (*predictions.values(), *(tensor for layer in auxiliary for tensor in layer.values()))
+    for actual, reference in zip(
+        torch.autograd.grad(objective, grad_inputs, allow_unused=True, materialize_grads=True),
+        torch.autograd.grad(expected, grad_inputs),
+        strict=True,
+    ):
+        torch.testing.assert_close(actual, reference)
+
+
 def test_predict_particles_restores_absolute_set_kinematics():
     model = MLPF(make_config(num_slots=3)).eval()
     X = torch.ones(1, 6, 15)
@@ -1139,3 +1248,75 @@ def test_validation_particle_metrics_split_mixed_batches_by_sample(monkeypatch):
     assert metrics["metrics/particle/event_samples"] == 3
     assert metrics["metrics/particle/matching/f1"] == pytest.approx(0.8)
     assert metrics["metrics/particle/event/met_abs_error"] == pytest.approx(19 / 3)
+
+
+@pytest.mark.parametrize("auxiliary_weight", [0.0, 0.25])
+def test_famo_remeasures_same_stochastic_set_objective_after_optimizer_step(auxiliary_weight):
+    from mlpf.model.training import UNIT_REGRESSION_WEIGHTS, train_step
+
+    torch.manual_seed(187)
+    config = make_attention_config()
+    config.model.set_decoder.num_layers = 3
+    config.model.set_decoder.dropout = 0.1
+    config.model.set_decoder.auxiliary_loss_weight = auxiliary_weight
+    config.model.set_decoder.cardinality_loss_weight = 0.05
+    config.model.set_decoder.no_object_weight = 0.4
+    config.model.set_decoder.momentum_loss = "huber"
+    model = MLPF(config)
+    model.task_loss_weighter = FAMOTaskLossWeights()
+    x = torch.randn(1, 10, config.input_dim)
+    x[..., 0] = torch.tensor([1, 2] * 5)
+    x[..., 1] = x[..., 1].abs() + 0.1
+    x[..., 5] = x[..., 5].abs() + 0.1
+    batch = PFBatch(X=x, ytarget_set=make_target_tensor())
+    opt = torch.optim.Adam(model.parameters(), lr=0.0)
+    scaler = torch.amp.GradScaler("cpu", enabled=False)
+
+    def update(step):
+        return train_step("cpu", 1, model, opt, batch, None, step, UNIT_REGRESSION_WEIGHTS, device_type="cpu", scaler=scaler)
+
+    losses, _, _ = update(1)
+    assert ("Auxiliary" in losses) == (auxiliary_weight > 0)
+    # A zero model update must show zero progress despite decoder dropout.
+    torch.testing.assert_close(model.task_loss_weighter.logits, torch.zeros(4))
+    opt.param_groups[0]["lr"] = 0.001
+    update(2)
+    assert model.task_loss_weighter.updates.item() == 2
+    assert model.task_loss_weighter.logits.abs().max().item() > 0
+
+
+def test_full_shared_validation_metrics_ignore_view_filtering_and_charge_remapping(monkeypatch):
+    from mlpf.model.training import evaluate
+
+    config = make_config(num_slots=4)
+    config.make_plots = False
+    sample = "cld_edm_ttbar_full"
+    config.valid_dataset = {
+        config.dataset.value: {"cld": PhysicalDataset(batch_size=1, samples={sample: DatasetSample(version="1.0.0", splits=["1"])})}
+    }
+    model = MLPF(config)
+    full_log = make_target_tensor(num_targets=3)
+    full_log[0, 0, 1] = 1
+    full = full_log.clone()
+    full[..., [2, 6]] = full[..., [2, 6]].exp()
+    predictions = unpack_target(full[:, :2], None)
+    monkeypatch.setattr(model, "predict_particles", lambda *args, **kwargs: predictions)
+
+    filtered_view = full_log[:, :2].clone()
+    filtered_view[0, 0, 0] = 2  # trackless charged target becomes a neutral hadron
+    filtered_view[0, 0, 1] = 0
+    metrics_by_view = []
+    for view in (filtered_view, full_log):
+        batch = PFBatch(X=torch.ones(1, 5, config.input_dim), ytarget_set=view, ytarget_particles=full, sample_names=(sample,))
+        metrics_by_view.append(evaluate("cpu", 1, model, [batch], 1, config, device_type="cpu"))
+
+    filtered, complete = metrics_by_view
+    assert filtered["metrics/particle/matching/f1"] == pytest.approx(1.0)
+    assert filtered["metrics/particle/matched/pid_accuracy"] == pytest.approx(0.5)
+    assert complete["metrics/particle/matching/f1"] == pytest.approx(0.8)
+    for metrics in metrics_by_view:
+        for prefix in ("metrics/shared_truth/particle", f"metrics/shared_truth/sample/{sample}/particle"):
+            assert metrics[f"{prefix}/event_samples"] == 1
+            assert metrics[f"{prefix}/matching/f1"] == pytest.approx(0.8)
+            assert metrics[f"{prefix}/matched/pid_accuracy"] == pytest.approx(1.0)
+            assert metrics[f"{prefix}/event/scalar_pt_response_mean"] == pytest.approx(11.5 / 31.5)
