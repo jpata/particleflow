@@ -129,11 +129,18 @@ def print_optimizer_stats(optimizer, stage):
                     print(f"    {key}: {value}")
 
 
-def load_model_weights(checkpoint, model, strict=True):
-    if isinstance(model, torch.nn.parallel.DistributedDataParallel):
-        msg = model.module.load_state_dict(checkpoint["model_state_dict"], strict=strict)
-    else:
-        msg = model.load_state_dict(checkpoint["model_state_dict"], strict=strict)
+TASK_LOSS_WEIGHER_PREFIX = "task_loss_weighter."
+
+
+def load_model_weights(checkpoint, model, strict=True, *, load_task_weights=True):
+    module = model.module if isinstance(model, torch.nn.parallel.DistributedDataParallel) else model
+    state = checkpoint["model_state_dict"]
+    if not load_task_weights:
+        # Fine-tuning and inference load the network independently of the
+        # saved training objective. Preserve any fresh FAMO buffers.
+        state = {key: value for key, value in state.items() if not key.startswith(TASK_LOSS_WEIGHER_PREFIX)}
+        state.update((key, value) for key, value in module.state_dict().items() if key.startswith(TASK_LOSS_WEIGHER_PREFIX))
+    msg = module.load_state_dict(state, strict=strict)
 
     if len(msg.missing_keys) > 0:
         logging.warning(f"Missing keys in model state dict: {msg.missing_keys}")

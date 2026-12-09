@@ -9,7 +9,7 @@ from torch.utils.checkpoint import checkpoint
 from mlpf.conf import Y_FEATURES
 from mlpf.data.full_targets import LABEL_FEATURES
 from mlpf.logger import _logger
-from mlpf.model.losses import LOSS_TASKS, REGRESSION_FEATURES, FAMOTaskLossWeights
+from mlpf.model.losses import LOSS_TASKS, REGRESSION_FEATURES
 
 
 @dataclass(frozen=True)
@@ -266,15 +266,12 @@ def set_mlpf_loss(
         momentum_loss=momentum_loss,
         momentum_huber_delta=momentum_huber_delta,
     )
-    famo = isinstance(task_loss_weighter, FAMOTaskLossWeights)
-    # FAMO measures the same per-task objective it optimizes. The one-time
-    # calibration, in contrast, observes only the final layer as in PR #605.
-    task_losses = famo_set_task_losses(losses, auxiliary_losses) if famo else {task: losses[task] for task in LOSS_TASKS}
     if task_loss_weighter is None:
-        loss_opt = sum(task_losses.values())
+        loss_opt = sum(losses[task] for task in LOSS_TASKS)
         diagnostics = None
     else:
-        loss_opt, diagnostics = task_loss_weighter(task_losses)
+        # FAMO measures the same final-plus-auxiliary objective it optimizes.
+        loss_opt, diagnostics = task_loss_weighter(famo_set_task_losses(losses, auxiliary_losses))
 
     if "Cardinality" in losses:
         loss_opt = loss_opt + losses["Cardinality"]
@@ -331,14 +328,12 @@ def set_mlpf_loss(
         if diagnostics is None:
             auxiliary_task_loss = sum(auxiliary_losses[task] for task in LOSS_TASKS)
         else:
-            weights = diagnostics["weight"]
-            if famo:
-                weights = task_loss_weighter.task_weights(weights)
+            weights = task_loss_weighter.task_weights(diagnostics["weight"])
             auxiliary_task_loss = sum(weights[task] * auxiliary_losses[task] for task in LOSS_TASKS)
         auxiliary_cardinality = auxiliary_losses.get("Cardinality", 0.0)
         losses["Auxiliary"] = auxiliary_task_loss + auxiliary_cardinality
         # The FAMO objective already includes the auxiliary task losses.
-        loss_opt = loss_opt + (auxiliary_cardinality if famo else losses["Auxiliary"])
+        loss_opt = loss_opt + (auxiliary_cardinality if diagnostics is not None else losses["Auxiliary"])
 
     losses["Total"] = loss_opt
     if not torch.isfinite(loss_opt):

@@ -19,88 +19,6 @@ LOSS_TASKS = (
 )
 
 
-class CalibratedTaskLossWeights(nn.Module):
-    """Calibrate task weights from early losses once, then keep them fixed."""
-
-    method = "calibrated"
-
-    def __init__(self, calibration_steps=100, epsilon=1e-8, min_weight=1e-2, max_weight=1e3):
-        super().__init__()
-        self.tasks = LOSS_TASKS
-        self.calibration_steps = calibration_steps
-        self.epsilon = epsilon
-        self.min_weight = min_weight
-        self.max_weight = max_weight
-        self.reference_task_index = self.tasks.index("Classification_binary")
-
-        # These buffers make both a completed and a partially completed
-        # calibration exactly resumable from a checkpoint.
-        self.register_buffer("weights", torch.ones(len(self.tasks)))
-        self.register_buffer("loss_sums", torch.zeros(len(self.tasks), dtype=torch.float64))
-        self.register_buffer("calibration_count", torch.tensor(0, dtype=torch.long))
-        self.register_buffer("calibration_observations", torch.tensor(0, dtype=torch.long))
-        self.register_buffer("calibrated", torch.tensor(False, dtype=torch.bool))
-
-    def current_weights(self):
-        return dict(zip(self.tasks, self.weights))
-
-    @torch.no_grad()
-    def _record_calibration_losses(self, losses):
-        if self.calibrated:
-            return
-
-        batch_losses = torch.stack([losses[task].detach() for task in self.tasks]).to(dtype=self.loss_sums.dtype)
-        observations = 1
-        if dist.is_available() and dist.is_initialized():
-            dist.all_reduce(batch_losses, op=dist.ReduceOp.SUM)
-            observations = dist.get_world_size()
-
-        # Reducing every calibration batch keeps these buffers identical on all
-        # ranks, including when DDP broadcasts model buffers before a forward.
-        self.loss_sums.add_(batch_losses)
-        self.calibration_count.add_(1)
-        self.calibration_observations.add_(observations)
-        if self.calibration_count.item() < self.calibration_steps:
-            return
-
-        mean_losses = self.loss_sums / self.calibration_observations
-        if not torch.isfinite(mean_losses).all():
-            raise RuntimeError(f"Non-finite task losses during weight calibration: {mean_losses}")
-
-        reference_loss = mean_losses[self.reference_task_index]
-        calibrated_weights = reference_loss / mean_losses.clamp_min(self.epsilon)
-        calibrated_weights.clamp_(min=self.min_weight, max=self.max_weight)
-        self.weights.copy_(calibrated_weights.to(dtype=self.weights.dtype))
-        self.calibrated.fill_(True)
-
-        task_means = {task: value.item() for task, value in zip(self.tasks, mean_losses)}
-        task_weights = {task: value.item() for task, value in self.current_weights().items()}
-        _logger.info(
-            f"Calibrated fixed task weights after {self.calibration_count.item()} steps "
-            f"({self.calibration_observations.item()} rank-batches); they will apply from the next training step: "
-            f"losses={task_means}, weights={task_weights}"
-        )
-
-    def forward(self, losses):
-        # Clone so the last calibration batch is still optimized with unit
-        # weights; calibrated weights take effect on the following step.
-        applied_weights = self.weights.clone()
-        weighted_losses = []
-        diagnostics = {
-            "weight": {},
-            "weighted_loss": {},
-        }
-        for task, weight in zip(self.tasks, applied_weights):
-            weighted_loss = weight * losses[task]
-            diagnostics["weight"][task] = weight
-            diagnostics["weighted_loss"][task] = weighted_loss
-            weighted_losses.append(weighted_loss)
-
-        if self.training:
-            self._record_calibration_losses(losses)
-        return sum(weighted_losses), diagnostics
-
-
 class FAMOTaskLossWeights(nn.Module):
     """FAMO (Liu et al., NeurIPS 2023) on four particle reconstruction objectives.
 
@@ -181,13 +99,12 @@ class FAMOTaskLossWeights(nn.Module):
 
 
 def make_task_loss_weighter(task_loss_weights):
-    settings = dict(task_loss_weights)
-    method = settings.pop("method", "calibrated")
+    method = task_loss_weights.get("method", "fixed")
+    if method == "fixed":
+        return None
     if method == "famo":
-        return FAMOTaskLossWeights(epsilon=settings.get("epsilon", 1e-8))
-    if method != "calibrated":
-        raise ValueError(f"Unknown task loss weighting method {method}")
-    return CalibratedTaskLossWeights(**settings)
+        return FAMOTaskLossWeights(epsilon=task_loss_weights.get("epsilon", 1e-8))
+    raise ValueError(f"Unknown task loss weighting method {method}")
 
 
 def _mask_no_target_regression(y, ypred):

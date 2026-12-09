@@ -10,6 +10,7 @@ import yaml
 import csv
 
 from mlpf.model.mlpf import MLPF
+from mlpf.model.losses import make_task_loss_weighter
 from mlpf.logger import _logger, _configLogger
 from mlpf.model.PFDataset import get_interleaved_dataloaders
 from mlpf.utils import create_comet_experiment
@@ -277,10 +278,7 @@ def train_ray_trial(config, args, outdir=None):
     mlpf_config = MLPFConfig.model_validate(config)
     seed_everything(mlpf_config.seed)
     model = MLPF(mlpf_config)
-    if mlpf_config.task_loss_weights.method == "famo":
-        from mlpf.model.losses import make_task_loss_weighter
-
-        model.task_loss_weighter = make_task_loss_weighter(mlpf_config.task_loss_weights.model_dump())
+    model.task_loss_weighter = make_task_loss_weighter(mlpf_config.task_loss_weights.model_dump())
 
     if world_size > 1:
         model = torch.nn.SyncBatchNorm.convert_sync_batchnorm(model)

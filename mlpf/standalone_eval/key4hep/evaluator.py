@@ -11,7 +11,7 @@ import vector
 
 from mlpf.model.mlpf import MLPF
 from mlpf.conf import MLPFConfig, CLASS_LABELS
-from mlpf.model.utils import load_checkpoint, unpack_predictions
+from mlpf.model.utils import load_model_weights, unpack_predictions
 
 # Import needed functions from postprocessing
 from mlpf.data.key4hep.postprocessing import (
@@ -63,7 +63,7 @@ def main():
         if args.config.endswith(".yaml"):
             with open(args.config, "r") as f:
                 config_dict = yaml.safe_load(f)
-            config = MLPFConfig(**config_dict)
+            config = MLPFConfig.from_saved(config_dict)
         elif args.config.endswith(".pkl"):
             with open(args.config, "rb") as f:
                 config = pkl.load(f)
@@ -80,8 +80,8 @@ def main():
     # Initialize model
     model = MLPF(config)
     print(f"Loading {args.checkpoint}")
-    checkpoint = torch.load(args.checkpoint, map_location="cpu")
-    load_checkpoint(checkpoint, model, None, strict=False)
+    checkpoint = torch.load(args.checkpoint, map_location="cpu", weights_only=False)
+    load_model_weights(checkpoint, model, strict=False, load_task_weights=False)
     model.to(device)
     model.eval()
 

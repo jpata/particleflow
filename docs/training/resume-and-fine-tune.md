@@ -70,10 +70,12 @@ uv run python3 mlpf/pipeline.py \
 
 `--load_weights_only true` restores model weights while starting a fresh optimizer, learning-rate schedule, random-number stream, loader state, and step count. The new recipe controls the learning rate and training duration.
 
-Task-loss calibration is stored in the model checkpoint and normally loads with
-the weights. For a new fine-tuning dataset, add `--reset_task_loss_weights true`
-to start its configured task-loss calibration from scratch. This requires
-`--load_weights_only true`; a full resume retains its existing calibration.
+Weights-only loading starts with the new recipe's task weights and never restores
+saved task-weight state. Fixed unit weights are the default. Set
+`--task_loss_weights.method famo` to use FAMO. A full resume retains FAMO's state
+and requires the same weighting method. Checkpoints trained with the retired
+calibration method can still be used for inference or weights-only fine-tuning.
+To resume the original objective, use the code revision that produced them.
 
 The `pf_fm_finetuning` [scenario](scenarios.md) applies this recipe to fine-tune a joint attention checkpoint on IDEA or on CLD granularity variants.
 

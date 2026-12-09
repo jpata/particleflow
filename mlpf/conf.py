@@ -1393,17 +1393,8 @@ class TaskLossWeights(BaseModel):
 
     model_config = ConfigDict(extra="forbid")
 
-    method: Literal["calibrated", "famo"] = "calibrated"
-    calibration_steps: int = Field(default=100, ge=1)
+    method: Literal["fixed", "famo"] = "fixed"
     epsilon: float = Field(default=1e-8, gt=0.0)
-    min_weight: float = Field(default=1e-2, gt=0.0)
-    max_weight: float = Field(default=1e3, gt=0.0)
-
-    @model_validator(mode="after")
-    def validate_weight_bounds(self):
-        if self.min_weight > self.max_weight:
-            raise ValueError("task loss min_weight must not exceed max_weight")
-        return self
 
 
 class LRFinderConfig(BaseModel):
@@ -1413,7 +1404,7 @@ class LRFinderConfig(BaseModel):
 
     start_lr: float = Field(default=1e-7, gt=0.0)
     end_lr: float = Field(default=1e-1, gt=0.0)
-    num_steps: int = Field(default=1000, ge=2)  # ramp length, after the task-weight calibration steps
+    num_steps: int = Field(default=1000, ge=2)  # ramp length
     smoothing: float = Field(default=0.98, ge=0.0, lt=1.0)  # EMA factor of the recorded loss
     divergence_factor: float = Field(default=4.0, gt=1.0)  # stop once the smoothed loss exceeds this x its minimum
 
@@ -1748,7 +1739,6 @@ class MLPFConfig(BaseModel):
     load: Optional[str] = None  # path to model and optimizer checkpoint to load
     relaxed_load: bool = False  # if enabled, skip layer mismatch and optimizer in loading
     load_weights_only: bool = False  # load only the model weights from --load; optimizer, LR schedule, RNG, sampler and step start fresh
-    reset_task_loss_weights: bool = False  # with weights-only loading, recalibrate task weights on the fine-tuning data
     sampler_from_scratch: bool = False  # start the sampler from scratch (without resuming the sampler state)
 
     # Logging
@@ -1916,6 +1906,19 @@ class MLPFConfig(BaseModel):
 
         _flatten(d, prefix)
         return items
+
+    @classmethod
+    def from_saved(cls, config: dict):
+        """Read archived metadata without enabling the retired training objective."""
+        config = dict(config)
+        config.pop("reset_task_loss_weights", None)
+        task_weights = config.get("task_loss_weights")
+        if isinstance(task_weights, dict):
+            task_weights = {key: value for key, value in task_weights.items() if key not in {"calibration_steps", "min_weight", "max_weight"}}
+            if task_weights.get("method") == "calibrated":
+                task_weights["method"] = "fixed"
+            config["task_loss_weights"] = task_weights
+        return cls.model_validate(config)
 
     @staticmethod
     def from_spec(

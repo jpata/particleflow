@@ -105,7 +105,7 @@ All use six shared attention layers of width 256, native Flash attention, input 
 | Joint | 10,000 | none |
 | Fine-tuning | 1,000 | 30 validations without improvement |
 
-Checkpoints are written every 2,000 updates, and the lowest-loss one is kept as `checkpoints/best.pth`. Fine-tuning loads weights only and recalibrates the task-loss weights; set `load` in the scenario, or pass `--set load=/path/to/joint/checkpoint.pth` to the direct runner.
+Checkpoints are written every 2,000 updates, and the lowest-loss one is kept as `checkpoints/best.pth`. Fine-tuning loads network weights and starts with the new recipe's task weighting. Set `load` in the scenario or pass `--set load=/path/to/joint/checkpoint.pth` to the direct runner. All scenarios default to fixed unit weights. Pass `--set task_loss_weights.method=famo` to opt in to FAMO.
 
 CLD granularity variants are `cld_ecal_{1p5mm,2mm,2p5mm,3mm,4mm,5p1mm}` (`cld_edm_z_tautau_pf`) and `cld_hcal_{10mm,12mm,15mm,20mm,25mm,30mm}` (`cld_edm_ttbar_pf`), all at 3.3.0 with configurations 1–10 and the nominal `cld_3.3.0` normalization statistics. Set the platform's `data_dir.cld_granularity` to the scan root; each variant appends its `data_subdir` (e.g. `ecal_3mm/tfds`).
 
