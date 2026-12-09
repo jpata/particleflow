@@ -43,7 +43,7 @@ def main():
     torch.backends.cuda.matmul.allow_tf32 = False
     torch.backends.cudnn.allow_tf32 = False
     manifest = json.loads((a.root / "attention/manifest.json").read_text())
-    config = MLPFConfig.model_validate(manifest["config"])
+    config = MLPFConfig.from_saved(manifest["config"])
     model = MLPF(config).float().eval()
     state = torch.load(manifest["checkpoint"]["path"], map_location="cpu", weights_only=True)["model_state_dict"]
     model.load_state_dict({k: v for k, v in state.items() if not k.startswith("task_loss_weighter.")}, strict=True)

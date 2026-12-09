@@ -5,8 +5,9 @@ hits separately, a target particle table and per-element truth labels (see
 mlpf/data/full_targets.py). Training selects an ordered list of element kinds; this
 module concatenates those kinds into ``X`` (element type = position in the list,
 starting at 1), writes ``particle_number`` into ``ytarget`` and returns the labels as
-``ylabel``. ``ytarget_set`` contains the target particles that own at least one
-selected element, so the target definition is the same for every selection.
+``ylabel``. ``ytarget_set`` is view-specific: it contains only target particles
+that own a selected element and can neutralize charged classes. The original
+``ytarget_particles`` table is the shared reference for evaluation.
 """
 
 from typing import Sequence

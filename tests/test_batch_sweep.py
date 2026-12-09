@@ -28,7 +28,7 @@ def test_batch_case_preserves_recipe_and_resolves_measurement_settings(training_
         assert job.global_batch_size == job.per_gpu_batch_size == batch
         assert config.num_steps == config.checkpoint_freq == config.val_freq == steps
         assert config.benchmark.enabled and config.benchmark.warmup_steps == warmup
-        assert config.task_loss_weights.calibration_steps == max(1, warmup)
+        assert config.task_loss_weights.method == "fixed"
 
 
 def test_failure_classification():

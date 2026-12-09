@@ -14,6 +14,7 @@ from mlpf.jet_utils import match_two_jet_collections
 from mlpf.plotting.plot_utils import (
     # get_class_names,
     # compute_met_and_ratio,
+    jet_response_metrics,
     load_eval_data,
     plot_jets,
     plot_jet_ratio,
@@ -31,7 +32,7 @@ from mlpf.plotting.plot_utils import (
 )
 
 from mlpf.logger import _logger
-from mlpf.model.utils import unpack_target
+from mlpf.model.utils import rank_device, unpack_target
 from mlpf.conf import JET_CONFIG, OutputMode
 
 
@@ -52,6 +53,12 @@ def gen_jet_vectors(genjets, jet_ptcut):
     return vector.awk(awkward.zip({"px": genjets.px, "py": genjets.py, "pz": genjets.pz, "E": genjets.E}))
 
 
+def _cluster_jets(pt, eta, phi, energy, jetdef, jet_ptcut):
+    vec = awkward.zip({"px": pt * np.cos(phi), "py": pt * np.sin(phi), "pz": pt * np.sinh(eta), "E": energy})
+    jets = fastjet.ClusterSequence(vec, jetdef).inclusive_jets(min_pt=jet_ptcut)
+    return vector.awk(awkward.zip({"px": jets.px, "py": jets.py, "pz": jets.pz, "E": jets.E}))
+
+
 def predict_one_batch(conv_type, model, i, batch, rank, jetdef, jet_ptcut, jet_match_dr, outpath, dir_name, sample):
 
     # skip prediction if output exists
@@ -60,7 +67,7 @@ def predict_one_batch(conv_type, model, i, batch, rank, jetdef, jet_ptcut, jet_m
         return
 
     # run model on batch
-    batch = batch.to(rank)
+    batch = batch.to(rank_device(rank))
 
     if hasattr(model, "module"):
         model_module = model.module
@@ -123,23 +130,23 @@ def predict_one_batch(conv_type, model, i, batch, rank, jetdef, jet_ptcut, jet_m
         phi = ydata["phi"][msk]
         energy = ydata["energy"][msk]
 
-        vec = awkward.zip(
-            {
-                "px": pt * np.cos(phi),
-                "py": pt * np.sin(phi),
-                "pz": pt * np.sinh(eta),
-                "E": energy,
-            }
-        )
-
-        cluster = fastjet.ClusterSequence(vec, jetdef)
-        jets = cluster.inclusive_jets(min_pt=jet_ptcut)
-        jets_coll[typ] = vector.awk(awkward.zip({"px": jets.px, "py": jets.py, "pz": jets.pz, "E": jets.E}))
+        jets_coll[typ] = _cluster_jets(pt, eta, phi, energy, jetdef, jet_ptcut)
 
     matched_jets = {
         "target_to_cand": match_two_jet_collections(jets_coll, "target", "cand", jet_match_dr),
         "target_to_pred": match_two_jet_collections(jets_coll, "target", "pred", jet_match_dr),
     }
+    if batch.ytarget_particles is not None:
+        # Cluster the original particle table with the same jet definition and
+        # threshold as predictions. It is not the log-scaled view target set.
+        truth = unpack_target(batch.ytarget_particles, model_module)
+        truth_mask = truth["cls_id"] != 0
+        truth_counts = truth_mask.sum(dim=1).cpu().numpy()
+        pt, eta, phi, energy = (
+            awkward.unflatten(truth[key][truth_mask].detach().cpu().contiguous().numpy(), truth_counts) for key in ("pt", "eta", "phi", "energy")
+        )
+        jets_coll["shared_truth"] = _cluster_jets(pt, eta, phi, energy, jetdef, jet_ptcut)
+        matched_jets["shared_truth_to_pred"] = match_two_jet_collections(jets_coll, "shared_truth", "pred", jet_match_dr)
     for gen in [typ for typ in ("gen", "gen_withpu") if typ in jets_coll]:
         for typ in ("pred_nopu", "pred", "cand", "target"):
             matched_jets[f"{gen}_to_{typ}"] = match_two_jet_collections(jets_coll, gen, typ, jet_match_dr)
@@ -229,6 +236,10 @@ def make_plots(outpath, sample, dataset, dir_name="", num_test_events=None, base
         baseline_yvals=baseline_yvals,
         response_rel_pt_cut=JET_CONFIG[ds_name].match_rel_pt,
     )
+    if "jet_ratio_shared_truth_to_pred_pt" in yvals:
+        ret_dict["jet_ratio"]["jet_ratio_shared_truth_to_pred_pt"] = jet_response_metrics(
+            yvals, "shared_truth", "pred", JET_CONFIG[ds_name].match_rel_pt
+        )
     _logger.info("Plotted jet ratio")
 
     # the same jet plots against the gen reference including pileup, where the dataset has one (ColliderML

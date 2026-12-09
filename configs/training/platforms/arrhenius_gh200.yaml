@@ -1,0 +1,11 @@
+name: arrhenius_gh200
+gpus: 1
+python_command: [python3]
+data_dir:
+  cld: ${MLPF_CLD_DATA_DIR}
+experiments_dir: ${ARRHENIUS_WORK_DIR}/experiments
+runtime_overrides:
+  dtype: bfloat16
+  num_workers: 4
+  prefetch_factor: 2
+  model.attention.use_flash_attn_varlen: false

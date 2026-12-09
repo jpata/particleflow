@@ -537,7 +537,7 @@ def load_eval_data(path, max_events=None):
             yvals[typ + "_py"] = yvals[typ + "_pt"] * yvals[typ + "_sin_phi"]
             yvals[typ + "_pz"] = yvals[typ + "_pt"] * np.sinh(yvals[typ + "_eta"])
 
-    for typ in ["gen", "gen_withpu", "cand", "pred", "target", "pred_nopu"]:
+    for typ in ["gen", "gen_withpu", "cand", "pred", "target", "pred_nopu", "shared_truth"]:
         if typ in data["jets"].fields:
             # Get the jet vectors
             jetvec = vector.awk(data["jets"][typ])
@@ -570,6 +570,8 @@ def compute_jet_ratio(data, yvals):
     # gen reference including pileup, where the predictions have one (ColliderML TFDS >= 1.4.0)
     if "gen_withpu_to_pred" in data["matched_jets"].fields:
         matches += [("gen_withpu", "pred"), ("gen_withpu", "pred_nopu"), ("gen_withpu", "cand"), ("gen_withpu", "target")]
+    if "shared_truth_to_pred" in data["matched_jets"].fields and "jets_shared_truth_pt" in yvals:
+        matches.append(("shared_truth", "pred"))
 
     for match1, match2 in matches:
         for val in ["pt", "eta"]:

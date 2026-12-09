@@ -1,6 +1,6 @@
 """
-Spec: the LR range test (mlpf/model/lr_finder.py, `pipeline.py lr-find`). Key assertions: the lr schedule holds
-start_lr through the calibration steps and then ramps exponentially to exactly end_lr, also when driven through
+Spec: the LR range test (mlpf/model/lr_finder.py, `pipeline.py lr-find`). Key assertions: the lr schedule
+ramps exponentially from start_lr to exactly end_lr, also when driven through
 torch's LambdaLR on an optimizer that already carries another scheduler; the tracker stops on divergence or a
 non-finite loss and suggests learning rates around the minimum of a synthetic loss curve; results are written as
 json + png; config validation rejects an empty lr range.
@@ -18,15 +18,15 @@ from mlpf.model.lr_finder import LRRangeTest, lr_at_step, suggest_lrs
 from mlpf.model.utils import get_lr_schedule
 
 
-def test_lr_schedule_holds_during_warmup_then_ramps_to_end_lr():
+def test_lr_schedule_ramps_from_first_step_to_end_lr():
     cfg = LRFinderConfig(start_lr=1e-6, end_lr=1e-1, num_steps=101)
-    lrs = [lr_at_step(i, cfg, warmup_steps=5) for i in range(5 + 101)]
+    lrs = [lr_at_step(i, cfg) for i in range(101)]
 
-    assert lrs[:6] == [1e-6] * 6  # warmup, then the first ramp step
+    assert lrs[0] == 1e-6
     assert lrs[-1] == pytest.approx(1e-1)
-    ratios = np.diff(np.log10(lrs[5:]))
+    ratios = np.diff(np.log10(lrs))
     np.testing.assert_allclose(ratios, 5 / 100)  # 5 decades in 100 equal log steps
-    assert lr_at_step(10_000, cfg, warmup_steps=5) == pytest.approx(1e-1)  # clamped past the end
+    assert lr_at_step(10_000, cfg) == pytest.approx(1e-1)  # clamped past the end
 
 
 def test_lambda_lr_reproduces_the_ramp_on_an_already_scheduled_optimizer():
@@ -41,14 +41,14 @@ def test_lambda_lr_reproduces_the_ramp_on_an_already_scheduled_optimizer():
 
     get_lr_schedule(Config, optimizer, 1000)  # what run() creates before the range test takes over
     base_lr = optimizer.param_groups[0].setdefault("initial_lr", optimizer.param_groups[0]["lr"])
-    schedule = torch.optim.lr_scheduler.LambdaLR(optimizer, lambda index: lr_at_step(index, cfg, 3) / base_lr)
+    schedule = torch.optim.lr_scheduler.LambdaLR(optimizer, lambda index: lr_at_step(index, cfg) / base_lr)
 
     seen = []
-    for _ in range(3 + cfg.num_steps):
+    for _ in range(cfg.num_steps):
         seen.append(optimizer.param_groups[0]["lr"])
         optimizer.step()
         schedule.step()
-    np.testing.assert_allclose(seen, [lr_at_step(i, cfg, 3) for i in range(3 + cfg.num_steps)], rtol=1e-12)
+    np.testing.assert_allclose(seen, [lr_at_step(i, cfg) for i in range(cfg.num_steps)], rtol=1e-12)
 
 
 def synthetic_loss(lr):

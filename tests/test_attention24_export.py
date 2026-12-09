@@ -89,6 +89,46 @@ def test_full_model_attention24_dynamic_padding(tmp_path, dtype, attention_dtype
             np.testing.assert_allclose(a[valid], b[valid], atol=1e-6, rtol=1e-6)
 
 
+@pytest.mark.parametrize("attention_format", ["decomposed", "attention24"])
+@pytest.mark.parametrize("provider", ["CPUExecutionProvider", "CUDAExecutionProvider"])
+def test_full_model_int8_export_uses_integer_projections(tmp_path, attention_format, provider):
+    if provider == "CUDAExecutionProvider":
+        if not torch.cuda.is_available() or provider not in ort.get_available_providers():
+            pytest.skip("requires a CUDA GPU and envs/ort-gpu")
+        ort.preload_dlls()
+    reference, config = make_model(fused=False)
+    config.model.quantization = "int8"
+    model = MLPF(config).eval()
+    model.load_state_dict(reference.state_dict(), strict=True)
+    path = tmp_path / "int8.onnx"
+    x, mask = make_batch(config, [7, 3], 8)
+    export_mlpf(model, x, mask, path, attention_format=attention_format)
+    graph = onnx.load(path)
+    integer_nodes = [node.name for node in graph.graph.node if node.op_type == "MatMulInteger"]
+    # Verify that integer GEMMs feed each head, not just the shared backbone.
+    for head in ("binary_particle", "pid", "pt", "eta", "sin_phi", "cos_phi", "energy"):
+        assert any(f"/nn_{head}/" in name for name in integer_nodes), head
+    assert {field.key: field.value for field in graph.metadata_props}["projection_quantization"] == "int8-matmul"
+    options = ort.SessionOptions()
+    options.enable_profiling = True
+    options.profile_file_prefix = str(tmp_path / "int8-profile")
+    session = create_session(path, provider, options)
+    x, mask = make_batch(config, [11, 6, 1], 15)
+    poisoned = torch.where(mask.bool().unsqueeze(-1), x, 1e5)
+    actual = session.run(None, {"Xfeat_normed": poisoned.numpy(), "mask": mask.numpy()})
+    with torch.inference_mode():
+        expected = model(x, mask)
+    valid = mask.bool().numpy()
+    for got, ref in zip(actual, expected, strict=True):
+        assert np.isfinite(got).all()
+        assert (got[~valid] == 0).all()
+        np.testing.assert_allclose(got[valid], ref.numpy()[valid], atol=0.01, rtol=0.01)
+    with open(session.end_profiling()) as handle:
+        profile = json.load(handle)
+    placements = {e["args"]["provider"] for e in profile if e.get("args", {}).get("op_name") == "MatMulInteger"}
+    assert placements == {provider}
+
+
 def test_dense_pytorch_padding_and_gradients():
     model, config = make_model(fused=False)
     x, mask = make_batch(config, [7, 3], 11)

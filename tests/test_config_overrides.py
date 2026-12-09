@@ -92,14 +92,26 @@ class TestConfigOverrides(unittest.TestCase):
         args.train = True
         args.test_datasets = []
 
-        extra_args = ["--model.gnnlsh.width", "128", "--num_steps", "200", "--task_loss_weights.calibration_steps", "20"]
+        extra_args = ["--model.gnnlsh.width", "128", "--num_steps", "200", "--task_loss_weights.method", "famo"]
 
         config_obj = MLPFConfig.from_spec(self.temp_spec.name, "test_model", "test_prod", args=args, extra_args=extra_args)
         config = config_obj.model_dump()
 
         self.assertEqual(config["model"]["gnnlsh"]["width"], 128)
         self.assertEqual(config["num_steps"], 200)
-        self.assertEqual(config["task_loss_weights"]["calibration_steps"], 20)
+        self.assertEqual(config["task_loss_weights"]["method"], "famo")
+
+    def test_archived_task_weight_config_does_not_enable_calibration(self):
+        fixed = MLPFConfig.from_spec(self.temp_spec.name, "test_model", "test_prod")
+        self.assertEqual(fixed.task_loss_weights.method, "fixed")
+        legacy = fixed.model_dump()
+        legacy["reset_task_loss_weights"] = True
+        legacy["task_loss_weights"] = {"method": "calibrated", "calibration_steps": 100, "min_weight": 0.01, "max_weight": 1e3, "epsilon": 1e-6}
+        self.assertEqual(MLPFConfig.from_saved(legacy).task_loss_weights.method, "fixed")
+        self.assertEqual(legacy["task_loss_weights"]["method"], "calibrated")
+        legacy["task_loss_weights"]["method"] = "famo"
+        self.assertEqual(MLPFConfig.from_saved(legacy).task_loss_weights.method, "famo")
+        self.assertEqual(MLPFConfig.from_saved(legacy).task_loss_weights.epsilon, 1e-6)
 
     def test_dataset_section_overrides_survive_the_dataset_build(self):
         args = argparse.Namespace(train=True, test_datasets=[])

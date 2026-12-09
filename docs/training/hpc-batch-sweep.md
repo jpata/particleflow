@@ -113,3 +113,62 @@ git history). New runs default to the HEPTv2-only `cld_hits_heptv2_benchmark`.
 Local shell tests use stubs for Slurm, modules and containers. They verify argument
 forwarding and visibility preservation, not remote runtime availability. Qualify
 the HEPTv2 hit model on each site using the final source commit before a full sweep.
+
+## Equal-exposure CLD hit scaling on LUMI and Flatiron
+
+The [portable scenario](../../configs/training/scenarios/cld_hits_equal_exposure.yaml)
+matches the Arrhenius run on the 365 GeV CLD ttbar, inclusive qq and fully hadronic
+WW samples. All runs use BF16, tracker and calorimeter hits, eight events and
+four loader workers **per rank**, prefetch factor two, and seed 12345. Each
+variant processes 160,000 event presentations (about 1.19 passes over the
+training pool), with a checkpoint halfway through
+and validation only at the end. Stage configurations 1–10, version 1.0.0,
+for all three samples. Configuration 1 is from the
+[Arrhenius Hugging Face revision](https://huggingface.co/datasets/jpata/particleflow/tree/199a0e38fcf51bb364b9e8c6f161536a1173208e/tensorflow_datasets/cld);
+configurations 2–10 are from the
+[Grid WebDAV](../datasets/webdav.md) campaign `cld/v1.4.0_50k_full`.
+Set `MLPF_CLD_DATA_DIR` to the local TFDS root containing the three sample
+directories. Training reads only the `train` shards (134,990 available events).
+Final validation reads all 15,000 held-out `test` events. See
+[Source and data](#source-and-data) for inventory verification.
+
+| Variant | GCDs or GPUs | Global batch | Updates | Peak LR |
+| --- | ---: | ---: | ---: | ---: |
+| `gpu_1` | 1 | 8 | 20,000 | 0.001 |
+| `gpu_2` | 2 | 16 | 10,000 | 0.002 |
+| `gpu_4` | 4 | 32 | 5,000 | 0.004 |
+| `gpu_8` | 8 | 64 | 2,500 | 0.008 |
+
+After preparing the site's Python environment, preview the Slurm commands:
+
+```bash
+bash scripts/lumi/train_scenario.sh cld_hits_equal_exposure \
+  configs/training/platforms/lumi_mi250x_equal_exposure.yaml --dry-run
+
+bash scripts/flatiron/train_scenario.sh cld_hits_equal_exposure \
+  configs/training/platforms/flatiron_h100_equal_exposure.yaml \
+  --variant gpu_1 --variant gpu_2 --variant gpu_4 \
+  --variant attention_gpu_1 --variant attention_gpu_2 --variant attention_gpu_4 --dry-run
+```
+
+Each GPU count has a HEPTv2 variant (`gpu_N`) and a matched packed global
+attention variant (`attention_gpu_N`). Both use six 512-wide layers (16 heads of width 32) and the
+same set decoder and training schedule. Results use a separate
+`_matched512_full10_160k` output namespace to preserve the earlier runs. Use the variant filters to preview
+or run only one backbone. Global attention has a different cost as hit
+multiplicity grows, so pilot it separately from HEPTv2.
+
+On LUMI, the profile uses `small-g` for 1, 2 and 4 GCDs and `standard-g` for
+a full 8-GCD node. Each GCD has 64 GB HBM. The 60 GB-per-GCD Slurm request on
+`small-g` is **host RAM**, not HBM. On Flatiron, keep the explicit variant
+filters so the shared scenario's eight-device run is not submitted there.
+Both launchers start one Slurm task per node and let ParticleFlow spawn one
+worker process per accelerator. Site-specific kernels and host CPU allocations
+are intentionally retained.
+
+Qualify batch 8 with short pilots on the target hardware before removing
+`--dry-run` for the full benchmark. Arrhenius memory measurements do not
+guarantee the ROCm path fits in 64 GB HBM. Collect aggregate steady-state
+events/s and hits/s from the benchmark recorder; report unweighted final
+validation loss as the main quality metric. Record wall time, device
+memory peaks and the exact code and data revisions alongside each result.

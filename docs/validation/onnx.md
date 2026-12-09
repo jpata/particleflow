@@ -17,6 +17,8 @@ Batch size and sequence length are dynamic. Masks must contain a valid prefix fo
 
 The exporter sanitizes padded features, excludes padded keys from attention, and materializes each output head with exactly zero values on padding. Consumers should still use the mask to select real predictions. Particle-set decoders have a different output contract and are explicitly rejected by this export helper.
 
+Checkpoints using [INT8-aware training](../training/quantization.md) preserve their quantization recipe in the exported graph, including the classification and momentum projections. The standard floating-point tolerance is not an INT8 qualification threshold.
+
 ### Models with input normalization
 
 When `model.input_normalization` is enabled, supply a `source_id` tensor to export and inference. The source IDs select the statistics configured in the saved model; batches may mix those datasets. The exporter embeds the clipping, log transforms, and standardization tables into the ONNX graph. Runtime inference needs no statistics YAML files. Models without normalization retain the two-input contract.

@@ -1,10 +1,7 @@
 import torch
 from mlpf.conf import MLPFConfig
+from mlpf.model.losses import FAMOTaskLossWeights
 from mlpf.optimizers import get_optimizer
-
-
-class _Weighter(torch.nn.Module):
-    pass
 
 
 class _Model(torch.nn.Module):
@@ -12,7 +9,7 @@ class _Model(torch.nn.Module):
         super().__init__()
         self.body = torch.nn.Linear(4, 4)
         if with_weighter:
-            self.task_loss_weighter = _Weighter()
+            self.task_loss_weighter = FAMOTaskLossWeights()
 
 
 def _config():
@@ -49,7 +46,7 @@ def test_optimizer_single_group_without_task_weighter():
     assert opt.param_groups[0]["weight_decay"] == cfg.weight_decay
 
 
-def test_calibrated_task_weighter_adds_no_optimizer_group():
+def test_famo_task_weighter_adds_no_optimizer_group():
     cfg = _config()
     opt = get_optimizer(_Model(with_weighter=True), cfg)
     assert len(opt.param_groups) == 1

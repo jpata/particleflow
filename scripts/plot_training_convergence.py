@@ -13,7 +13,7 @@ import numpy as np
 from tensorboard.backend.event_processing.event_accumulator import EventAccumulator
 
 LOSSES = (
-    "Total",
+    "Total_unweighted",
     "Classification_binary",
     "Classification",
     "Regression_pt",
@@ -34,17 +34,12 @@ def main():
     validation = [(int(p.stem.split("_")[-1]), json.loads(p.read_text())["valid"]) for p in histories]
     if not validation:
         raise ValueError("No validation histories found")
-    config = json.loads((root / "hyperparameters.json").read_text())
-    calibration = config["task_loss_weights"]["calibration_steps"]
     fig, axes = plt.subplots(2, 4, figsize=(16, 8), layout="constrained")
     for name, ax in zip(LOSSES, axes.flat):
         points = accumulator.Scalars("step/loss_" + name)
         x = np.array([point.step for point in points])
         y = np.array([point.value for point in points])
         assert np.isfinite(y).all(), name
-        # Weighted total is not comparable across task-weight calibration.
-        selected = x > calibration if name == "Total" else np.ones(len(x), dtype=bool)
-        x, y = x[selected], y[selected]
         ax.plot(x, y, color="C0", alpha=0.25, linewidth=1, label="Training batches")
         if len(y) >= 5:
             ax.plot(x[4:], np.convolve(y, np.ones(5) / 5, mode="valid"), color="C0", label="Train: 5-point mean")
@@ -55,15 +50,14 @@ def main():
         ax.set(title=name.replace("_", " "), xlabel="Optimizer step", ylabel="Loss")
         ax.grid(alpha=0.2)
     axes.flat[0].legend(fontsize=8)
-    fig.suptitle("ColliderML ttbar: 900 train / 100 held-out events\nTotal loss shown only after task-weight calibration", fontsize=14)
+    fig.suptitle("ColliderML ttbar: 900 train / 100 held-out events", fontsize=14)
     fig.savefig(root / "convergence.png", dpi=150)
     plt.close(fig)
     first, last = validation[0][1], validation[-1][1]
     summary = {
         "experiment_dir": str(root.resolve()),
-        "task_weight_calibration_step": calibration,
         "validation": [{"step": step, "losses": {key: float(losses[key]) for key in LOSSES}} for step, losses in validation],
-        "validation_total_relative_change": float(last["Total"] / first["Total"] - 1),
+        "validation_total_relative_change": float(last["Total_unweighted"] / first["Total_unweighted"] - 1),
         "caveat": "Training curves are sampled batches, validation is the full fixed held-out split. This tiny sample cannot establish physics convergence.",
     }
     (root / "convergence.json").write_text(json.dumps(summary, indent=2) + "\n")
