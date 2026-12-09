@@ -39,7 +39,6 @@ def case_scenario(base, batch_size, steps, warmup):
             "nvalid": 32,
             "ntest": 8,
             "tensorboard_step_freq": 20,
-            "task_loss_weights.calibration_steps": max(1, warmup),
             "benchmark.enabled": True,
             "benchmark.sample_interval_seconds": 1.0,
             "benchmark.warmup_steps": warmup,

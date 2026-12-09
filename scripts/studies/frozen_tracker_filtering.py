@@ -138,18 +138,17 @@ def extract(args):
     import yaml
     from mlpf.conf import MLPFConfig, Y_FEATURES
     from mlpf.model.mlpf import MLPF
-    from mlpf.model.losses import make_task_loss_weighter
+    from mlpf.model.utils import load_model_weights
     from mlpf.model.PFDataset import PFDataset
 
     torch.set_num_threads(4)
     torch.manual_seed(12345)
-    cfg = MLPFConfig.model_validate(yaml.safe_load((args.run / "train-config.yaml").read_text()))
+    cfg = MLPFConfig.from_saved(yaml.safe_load((args.run / "train-config.yaml").read_text()))
     cfg.model.attention.use_flash_attn_varlen = False
     model = MLPF(cfg)
-    model.task_loss_weighter = make_task_loss_weighter(cfg.task_loss_weights.model_dump())
     checkpoint = args.run / "checkpoints/checkpoint-50000.pth"
     state = torch.load(checkpoint, map_location="cpu", weights_only=False)
-    model.load_state_dict(state["model_state_dict"], strict=True)
+    load_model_weights(state, model, load_task_weights=False)
     del state
     model.requires_grad_(False).eval().cuda()
     args.output.mkdir(parents=True, exist_ok=False)

@@ -866,14 +866,6 @@ models:
     patience: 10000
     checkpoint_freq: 10000
     val_freq: 10000
-    # Average the initial unweighted task losses, then freeze weights that give
-    # each task the same contribution as the binary-classification loss.
-    task_loss_weights:
-      calibration_steps: 100
-      epsilon: 1.0e-8
-      min_weight: 1.0e-2
-      max_weight: 1.0e3
-
     raytune:
       local_dir:  # absolute path to store raytune results, e.g. "/scratch/local/user/raytune_results"
       sched: asha  # asha, hyperband, bohb, pbt, pb2

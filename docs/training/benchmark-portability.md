@@ -9,7 +9,7 @@ a small environment adapter rather than a copy of the benchmark driver.
 | Area | Shared contract | Platform-specific choices |
 | --- | --- | --- |
 | Scientific recipe | Dataset/config/version, feature engineering, model/decoder, optimizer, seed and loss definitions | None without a separately named comparison |
-| Measurement | Batch grid, steps, warmup, calibration, validation exposure, telemetry cadence and metric scopes | Missing hardware counters remain unavailable |
+| Measurement | Batch grid, steps, warmup, task-weighting method, validation exposure, telemetry cadence and metric scopes | Missing hardware counters remain unavailable |
 | Numerical mode | Recipe precision and compilation setting | Supported attention implementation, recorded as a runtime difference |
 | Input pipeline | Same data inventory and recorded event/hit exposure | Worker count, prefetching, file-sharing strategy and storage location |
 | Allocation | One process, one node and one visible device | Slurm account/partition, CPU count, RAM, GPU request syntax |

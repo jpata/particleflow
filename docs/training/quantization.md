@@ -19,7 +19,7 @@ for variant in unquantized int8; do
 done
 ```
 
-The scenario runs 100 updates per variant on CLD 3.4.0 tracks and clusters. It uses the same seed, data, and BF16 autocast setting for both variants. Compare the unweighted validation losses in `history/step_*.json`, including each regression coordinate, and the decoded particle metrics. The aggregate weighted loss changes scale when the task weights finish calibrating.
+The scenario runs 100 updates per variant on CLD 3.4.0 tracks and clusters. It uses the same seed, data, and BF16 autocast setting for both variants. Compare the unweighted validation losses in `history/step_*.json`, including each regression coordinate, and the decoded particle metrics.
 
 Training simulates INT8 rounding with straight-through gradients and keeps FP32 master parameters and optimizer state. An existing floating-point checkpoint can initialize an INT8 run with [weights-only loading](resume-and-fine-tune.md). Keep `model.quantization: int8` in the saved config when resuming the quantized run. The state-dict keys and tensor shapes are unchanged.
 

@@ -15,7 +15,6 @@ def test_convergence_plot_preserves_validation_and_relative_change(tmp_path, mon
     (tmp_path / "history").mkdir()
     for step, loss in ((225, 2.0), (450, 1.0)):
         (tmp_path / "history" / f"step_{step}.json").write_text(json.dumps({"valid": {name: loss for name in LOSSES}}))
-    (tmp_path / "hyperparameters.json").write_text(json.dumps({"task_loss_weights": {"calibration_steps": 100}}))
     monkeypatch.setattr(sys, "argv", ["plot_training_convergence.py", "--experiment-dir", str(tmp_path)])
     main()
     summary = json.loads((tmp_path / "convergence.json").read_text())

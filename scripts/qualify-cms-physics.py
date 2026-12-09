@@ -45,7 +45,7 @@ def config_for(root, model_type):
 
     value = json.loads((root / "checkpoints" / model_type / "hyperparameters.json").read_text())
     value.pop("num_mlpf_params", None)
-    config = MLPFConfig.model_validate(value)
+    config = MLPFConfig.from_saved(value)
     if config.dataset.value != "cms" or config.model.output_mode.value != "elementwise" or config.model.type.value != model_type:
         raise ValueError("This qualification requires the selected elementwise CMS model")
     if config.model.attention:

@@ -18,7 +18,7 @@ import yaml
 from scipy.optimize import linear_sum_assignment
 
 from mlpf.conf import MLPFConfig, Y_FEATURES
-from mlpf.model.losses import make_task_loss_weighter
+from mlpf.model.utils import load_model_weights
 from mlpf.model.mlpf import MLPF
 from mlpf.model.PFDataset import PFDataset
 from mlpf.model.tracker_group_readout import tracker_group_geometry
@@ -180,13 +180,12 @@ def main():
     args.output.mkdir(parents=True, exist_ok=False)
     torch.set_num_threads(4)
     torch.manual_seed(12345)
-    config = MLPFConfig.model_validate(yaml.safe_load((args.run / "train-config.yaml").read_text()))
+    config = MLPFConfig.from_saved(yaml.safe_load((args.run / "train-config.yaml").read_text()))
     config.model.attention.use_flash_attn_varlen = False
     model = MLPF(config)
-    model.task_loss_weighter = make_task_loss_weighter(config.task_loss_weights.model_dump())
     checkpoint = args.run / "checkpoints" / f"checkpoint-{args.step}.pth"
     state = torch.load(checkpoint, map_location="cpu", weights_only=False)
-    model.load_state_dict(state["model_state_dict"], strict=True)
+    load_model_weights(state, model, load_task_weights=False)
     del state
     model.requires_grad_(False).eval().to(args.device)
     manifest = dict(

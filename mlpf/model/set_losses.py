@@ -180,6 +180,45 @@ def set_event_loss(
     return losses, matches
 
 
+def set_decoder_losses(
+    targets,
+    predictions,
+    target_mask,
+    regression_weights,
+    *,
+    matcher_weights=None,
+    no_object_weight=1.0,
+    cardinality_loss_weight=0.0,
+    auxiliary_predictions=None,
+    auxiliary_loss_weight=0.0,
+    momentum_loss="mse",
+    momentum_huber_delta=0.2,
+):
+    """Return final losses and scaled mean auxiliary losses, sharing the final assignment."""
+    event_loss_kwargs = {
+        "matcher_weights": matcher_weights,
+        "no_object_weight": no_object_weight,
+        "cardinality_loss_weight": cardinality_loss_weight,
+        "momentum_loss": momentum_loss,
+        "momentum_huber_delta": momentum_huber_delta,
+    }
+    final_losses, matches = set_event_loss(targets, predictions, target_mask, regression_weights, **event_loss_kwargs)
+    if not auxiliary_predictions or auxiliary_loss_weight <= 0:
+        return final_losses, {}, matches
+
+    layer_losses = [
+        set_event_loss(targets, auxiliary, target_mask, regression_weights, matches=matches, **event_loss_kwargs)[0]
+        for auxiliary in auxiliary_predictions
+    ]
+    auxiliary_losses = {name: auxiliary_loss_weight * torch.stack([layer[name] for layer in layer_losses]).mean() for name in layer_losses[0]}
+    return final_losses, auxiliary_losses, matches
+
+
+def famo_set_task_losses(final_losses, auxiliary_losses):
+    """Combine the seven supervised terms without the fixed regularizers."""
+    return {task: final_losses[task] + auxiliary_losses[task] if auxiliary_losses else final_losses[task] for task in LOSS_TASKS}
+
+
 def set_mlpf_loss(
     targets,
     predictions,
@@ -214,7 +253,7 @@ def set_mlpf_loss(
         raise ValueError("Set prediction requires batch.ytarget_set and batch.target_mask")
 
     effective_regression_weights = regression_weights if task_loss_weighter is None else {feature: 1.0 for feature in REGRESSION_FEATURES}
-    losses, matches = set_event_loss(
+    losses, auxiliary_losses, matches = set_decoder_losses(
         targets,
         predictions,
         batch.target_mask,
@@ -222,17 +261,17 @@ def set_mlpf_loss(
         matcher_weights=matcher_weights,
         no_object_weight=no_object_weight,
         cardinality_loss_weight=cardinality_loss_weight,
+        auxiliary_predictions=auxiliary_predictions,
+        auxiliary_loss_weight=auxiliary_loss_weight,
         momentum_loss=momentum_loss,
         momentum_huber_delta=momentum_huber_delta,
     )
-    task_losses = {task: losses[task] for task in LOSS_TASKS}
     if task_loss_weighter is None:
-        loss_opt = sum(task_losses.values())
+        loss_opt = sum(losses[task] for task in LOSS_TASKS)
         diagnostics = None
     else:
-        # Keep the same task names so the existing one-time calibration can be
-        # evaluated for set mode rather than introducing a second mechanism.
-        loss_opt, diagnostics = task_loss_weighter(task_losses)
+        # FAMO measures the same final-plus-auxiliary objective it optimizes.
+        loss_opt, diagnostics = task_loss_weighter(famo_set_task_losses(losses, auxiliary_losses))
 
     if "Cardinality" in losses:
         loss_opt = loss_opt + losses["Cardinality"]
@@ -285,31 +324,16 @@ def set_mlpf_loss(
         losses["EventConsistency"] = event_consistency_loss_weight * event_consistency_loss(targets, predictions, batch.target_mask)
         loss_opt = loss_opt + losses["EventConsistency"]
 
-    if auxiliary_predictions and auxiliary_loss_weight > 0:
-        auxiliary_losses = []
-        for auxiliary_prediction in auxiliary_predictions:
-            layer_losses, _ = set_event_loss(
-                targets,
-                auxiliary_prediction,
-                batch.target_mask,
-                effective_regression_weights,
-                matcher_weights=matcher_weights,
-                no_object_weight=no_object_weight,
-                cardinality_loss_weight=cardinality_loss_weight,
-                momentum_loss=momentum_loss,
-                momentum_huber_delta=momentum_huber_delta,
-                matches=matches,
-            )
-            if diagnostics is None:
-                auxiliary_losses.append(sum(layer_losses.values()))
-            else:
-                # Weight the intermediate layers like the final one, with this step's task weights.
-                layer_loss = sum(diagnostics["weight"][task] * layer_losses[task] for task in LOSS_TASKS)
-                if "Cardinality" in layer_losses:
-                    layer_loss = layer_loss + layer_losses["Cardinality"]
-                auxiliary_losses.append(layer_loss)
-        losses["Auxiliary"] = auxiliary_loss_weight * torch.stack(auxiliary_losses).mean()
-        loss_opt = loss_opt + losses["Auxiliary"]
+    if auxiliary_losses:
+        if diagnostics is None:
+            auxiliary_task_loss = sum(auxiliary_losses[task] for task in LOSS_TASKS)
+        else:
+            weights = task_loss_weighter.task_weights(diagnostics["weight"])
+            auxiliary_task_loss = sum(weights[task] * auxiliary_losses[task] for task in LOSS_TASKS)
+        auxiliary_cardinality = auxiliary_losses.get("Cardinality", 0.0)
+        losses["Auxiliary"] = auxiliary_task_loss + auxiliary_cardinality
+        # The FAMO objective already includes the auxiliary task losses.
+        loss_opt = loss_opt + (auxiliary_cardinality if diagnostics is not None else losses["Auxiliary"])
 
     losses["Total"] = loss_opt
     if not torch.isfinite(loss_opt):

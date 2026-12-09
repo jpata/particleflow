@@ -17,7 +17,8 @@ import torch.distributed as dist
 
 from mlpf.conf import JET_CONFIG, MLPFConfig, dataset_for_sample
 from mlpf.model.mlpf import MLPF
-from mlpf.model.training import JET_VALIDATION_METRICS, make_task_loss_weighter, run_test, seed_everything
+from mlpf.model.training import JET_VALIDATION_METRICS, run_test, seed_everything
+from mlpf.model.utils import load_model_weights
 from mlpf.plotting.plot_utils import jet_response_metrics, load_eval_data
 
 
@@ -30,12 +31,10 @@ def reevaluate_worker(rank, world_size, config, checkpoints, history_dir, output
         dist.init_process_group("nccl", init_method=(scratch_dir / "rendezvous").as_uri(), rank=rank, world_size=world_size, device_id=device)
     seed_everything(config.seed)
     model = MLPF(config)
-    model.task_loss_weighter = make_task_loss_weighter(config.task_loss_weights.model_dump())
     model = model.to(device).eval()
     if world_size > 1:
         model = torch.nn.SyncBatchNorm.convert_sync_batchnorm(model)
         model = torch.nn.parallel.DistributedDataParallel(model, device_ids=[rank])
-    model_module = model.module if world_size > 1 else model
     dtype = getattr(torch, config.dtype)
 
     for step, checkpoint_path in checkpoints:
@@ -43,7 +42,7 @@ def reevaluate_worker(rank, world_size, config, checkpoints, history_dir, output
         if primary:
             print(f"Reevaluating step {step} from {checkpoint_path}", flush=True)
         checkpoint = torch.load(checkpoint_path, map_location="cpu", weights_only=False)
-        model_module.load_state_dict(checkpoint["model_state_dict"])
+        load_model_weights(checkpoint, model, load_task_weights=False)
         del checkpoint
 
         prediction_dir = scratch_dir / "preds"
@@ -90,7 +89,7 @@ def reevaluate_worker(rank, world_size, config, checkpoints, history_dir, output
 def reevaluate_manifest(manifest_path):
     manifest = json.loads(manifest_path.read_text())
     run = manifest_path.parent
-    config = MLPFConfig.model_validate(manifest["resolved_config"])
+    config = MLPFConfig.from_saved(manifest["resolved_config"])
     if not config.enabled_test_datasets:
         raise ValueError(f"No test datasets enabled for {run}")
     output_dir = run / "history_reevaluated"

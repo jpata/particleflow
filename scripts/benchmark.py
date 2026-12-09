@@ -37,7 +37,7 @@ def main():
         }
 
         try:
-            config = MLPFConfig(**config_dict)
+            config = MLPFConfig.from_saved(config_dict)
             # Need to manually set elemtypes_nonzero and num_classes for cms
             config.input_dim = 41
             config.num_classes = 8

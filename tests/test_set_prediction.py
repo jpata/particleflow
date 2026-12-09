@@ -2,11 +2,17 @@ import pytest
 import torch
 
 from mlpf.conf import DatasetSample, MLPFConfig, PhysicalDataset
+from mlpf.model.losses import LOSS_TASKS, FAMOTaskLossWeights
 from mlpf.model.mlpf import MLPF
 from mlpf.model.PFDataset import PFBatch
 from mlpf.model.set_decoder import _flash_multihead_attention, _phi_sector
-from mlpf.model.losses import LOSS_TASKS, CalibratedTaskLossWeights
-from mlpf.model.set_losses import hit_grouping_loss, hungarian_match, set_event_loss, set_mlpf_loss
+from mlpf.model.set_losses import (
+    SetMatcherWeights,
+    hit_grouping_loss,
+    hungarian_match,
+    set_event_loss,
+    set_mlpf_loss,
+)
 from mlpf.model.utils import unpack_predictions, unpack_target
 
 REGRESSION_WEIGHTS = {feature: 1.0 for feature in ("pt", "eta", "sin_phi", "cos_phi", "energy")}
@@ -729,7 +735,7 @@ def test_cardinality_loss_penalizes_excess_present_slots():
     assert calibrated_losses["Cardinality"] < excess_losses["Cardinality"]
 
 
-def test_auxiliary_loss_uses_calibrated_task_weights():
+def test_fixed_weights_sum_primary_and_auxiliary_losses():
     torch.manual_seed(5)
     target_tensor = make_target_tensor(num_targets=2)
     batch = PFBatch(X=torch.ones(1, 5, 15), ytarget_set=target_tensor)
@@ -743,37 +749,89 @@ def test_auxiliary_loss_uses_calibrated_task_weights():
         }
 
     predictions, auxiliary = random_predictions(), random_predictions()
-    weighter = CalibratedTaskLossWeights()
-    weighter.weights.copy_(torch.arange(1.0, len(LOSS_TASKS) + 1.0))
-    weighter.calibrated.fill_(True)
-
-    _, losses, diagnostics = set_mlpf_loss(
+    total, losses, diagnostics = set_mlpf_loss(
         targets,
         predictions,
         batch,
         REGRESSION_WEIGHTS,
-        task_loss_weighter=weighter,
         cardinality_loss_weight=0.05,
         auxiliary_predictions=[auxiliary],
         auxiliary_loss_weight=0.25,
     )
 
-    matches = hungarian_match(targets, predictions, batch.target_mask)
+    final_losses, matches = set_event_loss(targets, predictions, batch.target_mask, REGRESSION_WEIGHTS, cardinality_loss_weight=0.05)
     layer_losses, _ = set_event_loss(targets, auxiliary, batch.target_mask, REGRESSION_WEIGHTS, cardinality_loss_weight=0.05, matches=matches)
-    weighted = sum(weighter.weights[i] * layer_losses[task] for i, task in enumerate(LOSS_TASKS)) + layer_losses["Cardinality"]
-    torch.testing.assert_close(losses["Auxiliary"], 0.25 * weighted)
-    assert all(diagnostics["weight"][task] == weighter.weights[i] for i, task in enumerate(LOSS_TASKS))
+    assert diagnostics is None
+    torch.testing.assert_close(losses["Auxiliary"], 0.25 * sum(layer_losses.values()))
+    torch.testing.assert_close(total, sum(final_losses.values()) + 0.25 * sum(layer_losses.values()))
 
-    _, unweighted_losses, _ = set_mlpf_loss(
+
+@pytest.mark.parametrize("auxiliary_weight", [0.0, 0.25])
+def test_famo_set_objective_balances_final_and_auxiliary_tasks_once(auxiliary_weight, monkeypatch):
+    torch.manual_seed(12)
+    target_tensor = make_target_tensor(num_targets=2)
+    batch = PFBatch(X=torch.ones(1, 5, 15), ytarget_set=target_tensor)
+    targets = unpack_target(target_tensor, None)
+
+    def random_predictions():
+        return {
+            "cls_binary": torch.randn(1, 4, 2, requires_grad=True),
+            "cls_id_onehot": torch.randn(1, 4, 6, requires_grad=True),
+            **{feature: torch.randn(1, 4, requires_grad=True) for feature in REGRESSION_WEIGHTS},
+        }
+
+    predictions = random_predictions()
+    auxiliary = [random_predictions(), random_predictions()]
+    fixed_options = {
+        "matcher_weights": SetMatcherWeights(geometry=0.25, energy=0.5),
+        "no_object_weight": 0.4,
+        "cardinality_loss_weight": 0.05,
+        "momentum_loss": "huber",
+        "momentum_huber_delta": 0.3,
+    }
+    grouping_weight = 0.1
+    raw_grouping_loss = torch.tensor(2.0)
+    monkeypatch.setattr("mlpf.model.set_losses.hit_grouping_loss", lambda *args, **kwargs: raw_grouping_loss)
+
+    # Make the groups visibly unequal and check against the manual component objective.
+    weighter = FAMOTaskLossWeights()
+    weighter.logits.copy_(torch.tensor([0.3, -0.5, 0.9, 0.1]))
+    objective, losses, diagnostics = set_mlpf_loss(
         targets,
         predictions,
         batch,
-        REGRESSION_WEIGHTS,
-        cardinality_loss_weight=0.05,
-        auxiliary_predictions=[auxiliary],
-        auxiliary_loss_weight=0.25,
+        dict.fromkeys(REGRESSION_WEIGHTS, 99.0),  # Attached weighters use unit regression multipliers.
+        task_loss_weighter=weighter,
+        auxiliary_predictions=auxiliary,
+        auxiliary_loss_weight=auxiliary_weight,
+        hit_grouping=object(),
+        hit_grouping_loss_weight=grouping_weight,
+        **fixed_options,
     )
-    torch.testing.assert_close(unweighted_losses["Auxiliary"], 0.25 * sum(layer_losses.values()))
+    final, matches = set_event_loss(targets, predictions, batch.target_mask, REGRESSION_WEIGHTS, **fixed_options)
+    layer_losses = [set_event_loss(targets, layer, batch.target_mask, REGRESSION_WEIGHTS, matches=matches, **fixed_options)[0] for layer in auxiliary]
+    auxiliary_means = {key: auxiliary_weight * (layer_losses[0][key] + layer_losses[1][key]) / 2 for key in layer_losses[0]}
+    combined = {task: final[task] + auxiliary_means[task] for task in LOSS_TASKS}
+    expected_groups = torch.stack([sum(combined[task] for task in keys) / len(keys) for keys in weighter.groups.values()])
+    torch.testing.assert_close(weighter.before, expected_groups.detach())
+    task_weights = {task: diagnostics["weight"][name] / len(keys) for name, keys in weighter.groups.items() for task in keys}
+    weighted_final = sum(task_weights[task] * final[task] for task in LOSS_TASKS) + final["Cardinality"]
+    weighted_auxiliary = sum(task_weights[task] * auxiliary_means[task] for task in LOSS_TASKS) + auxiliary_means["Cardinality"]
+    expected = weighted_final + weighted_auxiliary + grouping_weight * raw_grouping_loss
+    torch.testing.assert_close(losses["HitGrouping"], grouping_weight * raw_grouping_loss)
+    torch.testing.assert_close(losses["Cardinality"], final["Cardinality"].detach())
+    torch.testing.assert_close(objective, expected)
+    if auxiliary_weight:
+        torch.testing.assert_close(losses["Auxiliary"], weighted_auxiliary.detach())
+    else:
+        assert "Auxiliary" not in losses
+    grad_inputs = (*predictions.values(), *(tensor for layer in auxiliary for tensor in layer.values()))
+    for actual, reference in zip(
+        torch.autograd.grad(objective, grad_inputs, allow_unused=True, materialize_grads=True),
+        torch.autograd.grad(expected, grad_inputs),
+        strict=True,
+    ):
+        torch.testing.assert_close(actual, reference)
 
 
 def test_predict_particles_restores_absolute_set_kinematics():
@@ -1118,3 +1176,38 @@ def test_validation_particle_metrics_split_mixed_batches_by_sample(monkeypatch):
     assert metrics["metrics/particle/event_samples"] == 3
     assert metrics["metrics/particle/matching/f1"] == pytest.approx(0.8)
     assert metrics["metrics/particle/event/met_abs_error"] == pytest.approx(19 / 3)
+
+
+@pytest.mark.parametrize("auxiliary_weight", [0.0, 0.25])
+def test_famo_remeasures_same_stochastic_set_objective_after_optimizer_step(auxiliary_weight):
+    from mlpf.model.training import UNIT_REGRESSION_WEIGHTS, train_step
+
+    torch.manual_seed(187)
+    config = make_attention_config()
+    config.model.set_decoder.num_layers = 3
+    config.model.set_decoder.dropout = 0.1
+    config.model.set_decoder.auxiliary_loss_weight = auxiliary_weight
+    config.model.set_decoder.cardinality_loss_weight = 0.05
+    config.model.set_decoder.no_object_weight = 0.4
+    config.model.set_decoder.momentum_loss = "huber"
+    model = MLPF(config)
+    model.task_loss_weighter = FAMOTaskLossWeights()
+    x = torch.randn(1, 10, config.input_dim)
+    x[..., 0] = torch.tensor([1, 2] * 5)
+    x[..., 1] = x[..., 1].abs() + 0.1
+    x[..., 5] = x[..., 5].abs() + 0.1
+    batch = PFBatch(X=x, ytarget_set=make_target_tensor())
+    opt = torch.optim.Adam(model.parameters(), lr=0.0)
+    scaler = torch.amp.GradScaler("cpu", enabled=False)
+
+    def update(step):
+        return train_step("cpu", 1, model, opt, batch, None, step, UNIT_REGRESSION_WEIGHTS, device_type="cpu", scaler=scaler)
+
+    losses, _, _ = update(1)
+    assert ("Auxiliary" in losses) == (auxiliary_weight > 0)
+    # A zero model update must show zero progress despite decoder dropout.
+    torch.testing.assert_close(model.task_loss_weighter.logits, torch.zeros(4))
+    opt.param_groups[0]["lr"] = 0.001
+    update(2)
+    assert model.task_loss_weighter.updates.item() == 2
+    assert model.task_loss_weighter.logits.abs().max().item() > 0

@@ -61,6 +61,7 @@ from mlpf.model.utils import (
     unpack_target,
     load_checkpoint,
     load_model_weights,
+    TASK_LOSS_WEIGHER_PREFIX,
     save_checkpoint,
     save_HPs,
     get_lr_schedule,
@@ -88,13 +89,15 @@ from mlpf.model.PFDataset import (
     set_worker_sharing_strategy,
 )
 from mlpf.model.losses import (
+    FAMOTaskLossWeights,
     LOSS_TASKS,
     REGRESSION_FEATURES,
+    event_loss,
     make_task_loss_weighter,
     mlpf_loss,
     particle_loss,
 )
-from mlpf.model.set_losses import SetMatcherWeights, hungarian_match, set_mlpf_loss
+from mlpf.model.set_losses import SetMatcherWeights, famo_set_task_losses, hungarian_match, set_decoder_losses, set_mlpf_loss
 from mlpf.model.reconstruction_diagnostics import compute_hit_grouping_metrics
 from mlpf.model.validation_metrics import (
     compute_set_slot_metrics,
@@ -314,8 +317,8 @@ def _finalize_diagnostics(accum, world_size):
 def _add_unweighted_total(losses):
     """Log-only plain sum of the rank-averaged raw task losses.
 
-    Unlike "Total", whose task weights are calibrated per run, this is a fixed scalarization
-    comparable across runs.
+    Unlike "Total", this excludes regularizers and auxiliary losses and is
+    comparable across task-weighting methods.
     """
     losses[UNWEIGHTED_TOTAL] = sum(losses[task] for task in LOSS_TASKS)
 
@@ -381,17 +384,25 @@ def _get_task_loss_weighter(model):
     return getattr(model_module, "task_loss_weighter", None)
 
 
-def _set_loss_kwargs(model_module, raw_predictions):
+def _set_decoder_task_loss_kwargs(model_module, raw_predictions):
     config = model_module.config.set_decoder
-    auxiliary_predictions = [unpack_predictions(prediction) for prediction in raw_predictions.auxiliary_predictions]
     return {
         "matcher_weights": SetMatcherWeights(**config.matcher.model_dump()),
         "no_object_weight": config.no_object_weight,
-        "cardinality_loss_weight": config.cardinality_loss_weight,
-        "auxiliary_predictions": auxiliary_predictions,
+        "auxiliary_predictions": (
+            [unpack_predictions(prediction) for prediction in raw_predictions.auxiliary_predictions] if config.auxiliary_loss_weight > 0 else None
+        ),
         "auxiliary_loss_weight": config.auxiliary_loss_weight,
         "momentum_loss": config.momentum_loss,
         "momentum_huber_delta": config.momentum_huber_delta,
+    }
+
+
+def _set_loss_kwargs(model_module, raw_predictions):
+    config = model_module.config.set_decoder
+    return {
+        **_set_decoder_task_loss_kwargs(model_module, raw_predictions),
+        "cardinality_loss_weight": config.cardinality_loss_weight,
         "hit_grouping": raw_predictions.hit_grouping,
         "hit_grouping_loss_weight": config.hit_grouping_loss_weight,
         "hit_grouping_chunk_size": config.hit_grouping_chunk_size,
@@ -607,6 +618,44 @@ def optimizer_step(model, loss_opt, optimizer, lr_schedule, scaler):
             lr_schedule.step()
 
 
+def _famo_rng_state(model, device):
+    if not isinstance(_get_task_loss_weighter(model), FAMOTaskLossWeights):
+        return None
+    return torch.get_rng_state(), torch.cuda.get_rng_state(device) if device.type == "cuda" else None
+
+
+@torch.no_grad()
+def _famo_post_step(model, batch, target, rng_state, dtype):
+    """Remeasure the same supervised objective after the optimizer update."""
+    device = batch.X.device
+    with torch.random.fork_rng(devices=[device] if device.type == "cuda" else []):
+        cpu_rng, cuda_rng = rng_state
+        torch.set_rng_state(cpu_rng)
+        if cuda_rng is not None:
+            torch.cuda.set_rng_state(cuda_rng, device)
+        with torch.autocast(device_type=device.type, dtype=dtype, enabled=device.type == "cuda"):
+            raw = model(batch.X, batch.mask, source_id=batch.source_id)
+            predictions = unpack_predictions(raw)
+            if model.output_mode == OutputMode.SET:
+                final, auxiliary, _ = set_decoder_losses(
+                    target,
+                    predictions,
+                    batch.target_mask,
+                    UNIT_REGRESSION_WEIGHTS,
+                    **_set_decoder_task_loss_kwargs(model, raw),
+                )
+                losses = famo_set_task_losses(final, auxiliary)
+            else:
+                losses = event_loss(
+                    target,
+                    predictions,
+                    batch,
+                    UNIT_REGRESSION_WEIGHTS,
+                    binary_focal_gamma=model.config.binary_classification_focal_gamma,
+                )
+    model.task_loss_weighter.update(losses)
+
+
 def train_step(
     rank: int | str,
     world_size: int,
@@ -678,6 +727,7 @@ def train_step(
     if log_this_step:
         _collect_step_memory(rank, "after_batch_to_device", diagnostics)
 
+    rng_state = _famo_rng_state(model, batch.X.device)
     phase_start = time.perf_counter()
     with torch.autocast(device_type=device_type, dtype=dtype, enabled=device_type == "cuda"):
         _logger.debug(f"model_step X={batch.X.shape}")
@@ -725,9 +775,15 @@ def train_step(
     if log_this_step:
         _collect_step_memory(rank, "after_backward", diagnostics)
 
+    scale_before = scaler.get_scale() if rng_state is not None else None
     scaler.step(optimizer)
     scaler.update()
     phase_start = _record_phase_time_if_enabled(diagnostics.get("time", {}), "optimizer_step", phase_start, device_type, log_this_step)
+
+    if scale_before is not None and scaler.get_scale() >= scale_before:
+        del ypred_raw, ypred, loss_opt
+        _famo_post_step(model_module, batch, ytarget, rng_state, dtype)
+        phase_start = _record_phase_time_if_enabled(diagnostics.get("time", {}), "famo_post_step", phase_start, device_type, log_this_step)
 
     if lr_schedule:
         if not isinstance(lr_schedule, torch.optim.lr_scheduler.ReduceLROnPlateau):
@@ -1728,7 +1784,7 @@ def train_all_steps(
                 f"LR: {current_lr:.2e} | "
                 f"DataLoad Time: {data_load_time:.4f}s | "
                 f"Model Forward Time: {model_forward_time:.4f}s | "
-                f"Phase Times: {_format_compact_diagnostic(step_time_summary, ['max_pre_step_barrier', 'max_batch_to_device', 'max_forward', 'max_loss', 'max_backward', 'max_optimizer_step', 'max_tensorboard_logging', 'max_tensorboard_flush', 'max_post_step_barrier'])} | "
+                f"Phase Times: {_format_compact_diagnostic(step_time_summary, ['max_pre_step_barrier', 'max_batch_to_device', 'max_forward', 'max_loss', 'max_backward', 'max_optimizer_step', 'max_famo_post_step', 'max_tensorboard_logging', 'max_tensorboard_flush', 'max_post_step_barrier'])} | "
                 f"Memory: {_format_compact_memory(step_memory_summary)}"
             )
 
@@ -1935,12 +1991,17 @@ def restore_checkpoint(checkpoint, model, optimizer, lr_schedule, config: MLPFCo
 
     Returns the step to start training from: the one after the checkpoint's, or 1 (as for a fresh run) if weights_only.
     """
-    reset_task_weights = getattr(config, "reset_task_loss_weights", False)
-    if reset_task_weights and not weights_only:
-        raise ValueError("reset_task_loss_weights requires load_weights_only; a full resume must retain its calibration")
     model_module = model.module if hasattr(model, "module") else model
     model_state_dict = model_module.state_dict()
     checkpoint_state_dict = checkpoint["model_state_dict"]
+    if weights_only:
+        model_state_dict = {key: value for key, value in model_state_dict.items() if not key.startswith(TASK_LOSS_WEIGHER_PREFIX)}
+        checkpoint_state_dict = {key: value for key, value in checkpoint_state_dict.items() if not key.startswith(TASK_LOSS_WEIGHER_PREFIX)}
+    else:
+        current_task_state = {key for key in model_state_dict if key.startswith(TASK_LOSS_WEIGHER_PREFIX)}
+        saved_task_state = {key for key in checkpoint_state_dict if key.startswith(TASK_LOSS_WEIGHER_PREFIX)}
+        if current_task_state != saved_task_state:
+            raise ValueError("Checkpoint task weighting differs from the current objective; use --load_weights_only true")
     missing_keys, strict = [], True
     for k in model_state_dict.keys():
         shp0 = model_state_dict[k].shape
@@ -1952,20 +2013,9 @@ def restore_checkpoint(checkpoint, model, optimizer, lr_schedule, config: MLPFCo
         if shp0 != shp1:
             raise Exception(f"shape mismatch in {k}, {shp0}!={shp1}")
 
-    unexpected_keys = [key for key in checkpoint_state_dict if key not in model_state_dict]
-    obsolete_task_weight_keys = [key for key in unexpected_keys if key.startswith("task_loss_weighter.")]
-    if obsolete_task_weight_keys and len(obsolete_task_weight_keys) == len(unexpected_keys):
-        _logger.warning("Checkpoint contains obsolete learned task weights; recalibrating task weights", color="bold")
-        strict = False
-
     if len(missing_keys) > 0:
         _logger.warning(f"The following parameters are missing in the checkpoint file {missing_keys}", color="red")
-        missing_task_loss_weight_keys = [key for key in missing_keys if key.startswith("task_loss_weighter.")]
-        missing_non_task_loss_weight_keys = [key for key in missing_keys if not key.startswith("task_loss_weighter.")]
-        if missing_task_loss_weight_keys and not missing_non_task_loss_weight_keys:
-            _logger.warning("Task loss calibration state missing from checkpoint; starting calibration from scratch", color="bold")
-            strict = False
-        elif config.relaxed_load:
+        if config.relaxed_load:
             _logger.warning("Optimizer checkpoint will not be loaded", color="bold")
             strict = False
         else:
@@ -1973,11 +2023,7 @@ def restore_checkpoint(checkpoint, model, optimizer, lr_schedule, config: MLPFCo
             raise KeyError
 
     if weights_only:
-        load_model_weights(checkpoint, model, strict)
-        if reset_task_weights:
-            device = model_module.task_loss_weighter.weights.device
-            model_module.task_loss_weighter = make_task_loss_weighter(config.task_loss_weights.model_dump()).to(device)
-            _logger.info("Reset task loss weights for calibration on the fine-tuning data", color="bold")
+        load_model_weights(checkpoint, model, strict, load_task_weights=False)
         _logger.info("Loaded only the model weights, starting training from step 1", color="bold")
         return 1
 
@@ -2070,7 +2116,10 @@ def run(
     if config.load:
         with benchmark_phase("checkpoint_load", path=str(config.load), bytes=Path(config.load).stat().st_size):
             checkpoint = torch.load(config.load, map_location=rank_device(rank))
-            start_step = restore_checkpoint(checkpoint, model, optimizer, lr_schedule, config, weights_only=config.load_weights_only)
+            inference_only = config.test and not config.train and not config.lr_find
+            start_step = restore_checkpoint(
+                checkpoint, model, optimizer, lr_schedule, config, weights_only=config.load_weights_only or inference_only
+            )
         _logger.info(f"Loaded model weights from {config.load}", color="bold")
 
     if config.compile:
