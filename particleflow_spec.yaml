@@ -1377,6 +1377,8 @@ models:
     architecture:
       <<: *pyg_cld_hits_heptv2_set_architecture
       type: attention
+      # Keep the input encoding of the original runs for all three views.
+      hit_type_encoding: raw
       attention:
         num_convs: 3
         num_heads: 4

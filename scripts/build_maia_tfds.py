@@ -5,7 +5,7 @@ import argparse
 import json
 import os
 from concurrent.futures import ProcessPoolExecutor, as_completed
-from contextlib import ExitStack
+from contextlib import ExitStack, closing
 from multiprocessing import get_context
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -14,11 +14,11 @@ import awkward as ak
 import numpy as np
 import pyarrow.parquet as pq
 import tensorflow_datasets as tfds
+from array_record.python.array_record_module import ArrayRecordReader, ArrayRecordWriter
 from tensorflow_datasets.proto import tf_example_pb2
 
 from mlpf.heptfds.edm4hep_utils.utils_pf import track_cluster_examples
 from mlpf.heptfds.full_utils.utils import REQUIRED, convert_event
-from mlpf.heptfds.key4hep_direct import PF_FIELDS, Shards, record_reader
 from mlpf.heptfds.maia_full.ttbar import MaiaEdmTtbarFull
 from mlpf.heptfds.maia_pf_edm4hep.ttbar import MaiaEdmTtbarPf
 
@@ -27,8 +27,48 @@ SOURCE_URL = f"https://uaf-3.t2.ucsd.edu/~atuna/muoncollider/data/mlpf/{PRODUCTI
 CONFIGS = tuple(str(i) for i in range(1, 6))
 FILES_PER_CONFIG = {"train": 8, "test": 2}
 ROWS_PER_FILE = 400
+SHARD_BYTES = 256 * 1024**2
 SOURCE_NAMES = tuple(f"ttbar_reco_{i}_{i + 39}.parquet" for i in range(100000, 102000, 40))
 VIEWS = {"pf": MaiaEdmTtbarPf, "full": MaiaEdmTtbarFull}
+VERSIONS = {"pf": "1.3.0", "full": "1.0.0"}
+PF_FIELDS = {"X_track", "X_cluster", "ytarget_track", "ytarget_cluster", "ycand_track", "ycand_cluster", "genmet", "genjet", "targetjet"}
+
+
+class Shards:
+    """Stream serialized events into bounded ArrayRecord shards for one split."""
+
+    def __init__(self, path, split):
+        self.path = path
+        self.split = split
+        self.lengths = []
+        self.num_bytes = 0
+        self.current_bytes = 0
+        self.writer = None
+
+    def add(self, data):
+        if self.writer is None or self.current_bytes >= SHARD_BYTES:
+            self.close()
+            self.writer = ArrayRecordWriter(str(self.temporary_path(len(self.lengths))), "group_size:1")
+            self.lengths.append(0)
+            self.current_bytes = 0
+        self.writer.write(data)
+        self.lengths[-1] += 1
+        self.current_bytes += len(data)
+        self.num_bytes += len(data)
+
+    def temporary_path(self, index):
+        return self.path / f".{self.split}.{index}"
+
+    def close(self):
+        if self.writer is not None:
+            self.writer.close()
+            self.writer = None
+
+    def finish(self, name):
+        self.close()
+        for index in range(len(self.lengths)):
+            self.temporary_path(index).rename(self.path / f"{name}-{self.split}.array_record-{index:05d}-of-{len(self.lengths):05d}")
+        return tfds.core.SplitInfo(self.split, self.lengths, self.num_bytes)
 
 
 def plan_shards(source):
@@ -113,7 +153,7 @@ def verify_pair(paths, manifest):
             if len(files) != len(lengths) or sum(lengths) != expected or len(sources[view]) != expected:
                 raise ValueError(f"{paths[view]}: unexpected {split} shard or event counts")
             for path, length in zip(files, lengths):
-                with record_reader(path) as reader:
+                with closing(ArrayRecordReader(str(path))) as reader:
                     if reader.num_records() != length:
                         raise ValueError(f"{path}: ArrayRecord count differs from TFDS metadata")
                     reader.read([0, length - 1])
@@ -136,7 +176,7 @@ def build_config(config, splits, output):
     }
     with TemporaryDirectory(prefix=f".maia-{config}-", dir=output) as temp, ExitStack() as stack:
         stage = Path(temp)
-        builders = {view: cls(config=config, data_dir=str(stage)) for view, cls in VIEWS.items()}
+        builders = {view: cls(config=config, version=VERSIONS[view], data_dir=str(stage)) for view, cls in VIEWS.items()}
         paths = {view: Path(builder.data_dir) for view, builder in builders.items()}
         destinations = {view: output / path.relative_to(stage) for view, path in paths.items()}
         if all(path.is_dir() for path in destinations.values()):

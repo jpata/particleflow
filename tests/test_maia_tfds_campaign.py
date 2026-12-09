@@ -42,7 +42,8 @@ def test_plan_uses_all_shards_once_with_disjoint_configs(tmp_path):
 
 
 def test_paired_config_roundtrip(tmp_path, monkeypatch):
-    monkeypatch.setattr(campaign, "ROWS_PER_FILE", 1)
+    monkeypatch.setattr(campaign, "ROWS_PER_FILE", 2)
+    monkeypatch.setattr(campaign, "SHARD_BYTES", 1)
     widths = x_features("maia")
     event = {f"X_{kind}": [[0.0] * len(features)] for kind, features in widths.items()}
     event.update({f"ylabel_{kind}": [[0.0] * 7] for kind in widths})
@@ -59,12 +60,16 @@ def test_paired_config_roundtrip(tmp_path, monkeypatch):
         target_energy_accounting=[0.0] * 4,
     )
     train, test = tmp_path / "train.parquet", tmp_path / "test.parquet"
-    ak.to_parquet(ak.Array([event]), train)
-    ak.to_parquet(ak.Array([dict(event, genmet=2.0)]), test)
+    ak.to_parquet(ak.Array([event, dict(event, genmet=2.0)]), train)
+    ak.to_parquet(ak.Array([dict(event, genmet=3.0), dict(event, genmet=4.0)]), test)
     splits = {"train": [train], "test": [test]}
     manifest = campaign.build_config("1", splits, tmp_path)
     assert manifest["files"] == {"train": ["train.parquet"], "test": ["test.parquet"]}
-    assert manifest["events"] == {"train": 1, "test": 1}
+    assert manifest["events"] == {"train": 2, "test": 2}
+    for path in ("maia_edm_ttbar_pf/1/1.3.0", "maia_edm_ttbar_full/1/1.0.0"):
+        builder = tfds.builder_from_directory(str(tmp_path / path))
+        assert builder.info.splits["train"].shard_lengths == [1, 1]
+        assert builder.info.splits["test"].shard_lengths == [1, 1]
     assert campaign.build_config("1", splits, tmp_path) == manifest
     with pytest.raises(ValueError, match="different source files"):
         campaign.build_config("1", {"train": [test], "test": [train]}, tmp_path)

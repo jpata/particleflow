@@ -22,6 +22,7 @@ X_FEATURES_TRK = EDM4HEP.DETECTORS["maia"].track_feature_names()
 
 class MaiaEdmTtbarPf(tfds.core.GeneratorBasedBuilder):
     VERSION = tfds.core.Version("1.4.0")
+    SUPPORTED_VERSIONS = [tfds.core.Version("1.3.0")]
     RELEASE_NOTES = {
         "1.0.0": "MAIA ttbar track/cluster dataset with shared target building.",
         "1.1.0": "Add num_muon_hits and energy_muon cluster features (#511); input width 17 -> 19, regenerate",
