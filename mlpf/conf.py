@@ -72,6 +72,7 @@ class SetQueryInit(Enum):
 class DatasetSamplerMode(Enum):
     SHARD_CONSECUTIVE = "shard-consecutive"
     INTERLEAVED_SHARDS = "interleaved-shards"
+    SEQUENTIAL_STREAM = "sequential-stream"
 
 
 SOURCE_IDS = {
@@ -1743,6 +1744,7 @@ class MLPFConfig(BaseModel):
     validation_test_mode: Literal["all", "final", "disabled"] = "all"
     sort_data: bool = False
     sampler_mode: DatasetSamplerMode = DatasetSamplerMode.SHARD_CONSECUTIVE  # use interleaved-shards for groups of several samples
+    train_webdav_url: str | None = None  # optional HTTPS mirror for sequential-stream training; metadata and validation remain local
     load: Optional[str] = None  # path to model and optimizer checkpoint to load
     relaxed_load: bool = False  # if enabled, skip layer mismatch and optimizer in loading
     load_weights_only: bool = False  # load only the model weights from --load; optimizer, LR schedule, RNG, sampler and step start fresh
