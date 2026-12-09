@@ -59,9 +59,13 @@ jetdef = fastjet.JetDefinition(fastjet.antikt_algorithm, 0.4)
 jet_ptcut = 3.0
 
 # Target assignment rules (target_building.assign_genparticles_to_obj_and_merge). The parquet
-# metadata records the rule, so resume never mixes outputs of different rules.
-ASSIGNMENTS = ("majority_energy", "greedy")
-DEFAULT_ASSIGNMENT = "majority_energy"
+# metadata records the rule, so resume never mixes outputs of different rules. The default,
+# majority_deposit with same_origin merging, is what colliderml_*_pf >= 1.6.0 are built from.
+ASSIGNMENTS = ("majority_energy", "majority_deposit", "greedy")
+DEFAULT_ASSIGNMENT = "majority_deposit"
+# merge policy of the particles left without an input (assign_genparticles_to_obj_and_merge)
+MERGE_POLICIES = ("any", "same_origin")
+DEFAULT_MERGE_POLICY = "same_origin"
 
 particle_feature_order = [
     "PDG",
@@ -179,6 +183,7 @@ def _event_record_one(
     clue_params: Dict[int, Dict[str, float]] | None = None,
     clue_options: Dict[str, Any] | None = None,
     assignment: str = DEFAULT_ASSIGNMENT,
+    merge_policy: str = DEFAULT_MERGE_POLICY,
     event_index: int = -1,
     shard_label: str = "",
     all_pileup: bool = False,
@@ -269,7 +274,7 @@ def _event_record_one(
         jet_ptcut=jet_ptcut,
     )
     gpdata_cleaned, gp_to_obj, gp_to_hit_idx, track_to_gp_inclusive, cluster_to_gp_inclusive, hit_to_gp_inclusive = (
-        assign_genparticles_to_obj_and_merge(gpdata, assignment=assignment)
+        assign_genparticles_to_obj_and_merge(gpdata, assignment=assignment, merge_policy=merge_policy)
     )
     n_gp = len(gpdata_cleaned.gen_features["PDG"])
 
@@ -536,9 +541,12 @@ def _batch_arrow_arrays(events_batch: List[Dict[str, Any]]):
     return [(k, _from_events(k, [r[k] for r in events_batch])) for k in events_batch[0]]
 
 
-def _assignment_tag(assignment: str) -> bytes:
-    """Parquet metadata value recording the target assignment rule that wrote a file."""
-    return f"{assignment}-v1".encode()
+def _assignment_tag(assignment: str, merge_policy: str = DEFAULT_MERGE_POLICY) -> bytes:
+    """Parquet metadata value recording the target assignment rule and merge policy that wrote a
+    file. The any policy keeps the plain rule tag of the files written before merge policies
+    existed (e.g. majority_energy-v1), independent of which setting is the default."""
+    rule = assignment if merge_policy == "any" else f"{assignment}+{merge_policy}"
+    return f"{rule}-v1".encode()
 
 
 def _forward_truth_tag() -> bytes:
@@ -548,7 +556,9 @@ def _forward_truth_tag() -> bytes:
     return f"drop-eta{truth.OUT_OF_ACCEPTANCE_ABS_ETA:g}-v1".encode() if truth.drop_out_of_acceptance else b"none-v1"
 
 
-def _parquet_usable(ofn: Path, expected_rows: int | None = None, assignment: str = DEFAULT_ASSIGNMENT) -> bool:
+def _parquet_usable(
+    ofn: Path, expected_rows: int | None = None, assignment: str = DEFAULT_ASSIGNMENT, merge_policy: str = DEFAULT_MERGE_POLICY
+) -> bool:
     """Check current target metadata, readability and the expected event count.
 
     Outputs predating pileup truth or the out-of-acceptance truth handling, legacy greedy outputs, corrupted
@@ -561,7 +571,7 @@ def _parquet_usable(ofn: Path, expected_rows: int | None = None, assignment: str
 
         parquet = pq.ParquetFile(ofn)
         metadata = parquet.metadata
-        if (metadata.metadata or {}).get(b"mlpf.target_assignment") != _assignment_tag(assignment):
+        if (metadata.metadata or {}).get(b"mlpf.target_assignment") != _assignment_tag(assignment, merge_policy):
             return False
         if (metadata.metadata or {}).get(b"mlpf.pileup_truth") != b"energy-fraction-v1":
             return False
@@ -586,10 +596,10 @@ def _parquet_usable(ofn: Path, expected_rows: int | None = None, assignment: str
     return expected_rows is None or n_rows == expected_rows
 
 
-def _shard_done(ofn: Path, source_fns: List[Path], assignment: str = DEFAULT_ASSIGNMENT) -> bool:
+def _shard_done(ofn: Path, source_fns: List[Path], assignment: str = DEFAULT_ASSIGNMENT, merge_policy: str = DEFAULT_MERGE_POLICY) -> bool:
     """A full-shard output is done iff it is readable and holds every source event present in
     all four tables (the reader drops the rare event missing from one)."""
-    return _parquet_usable(ofn, expected_rows=n_shard_events(source_fns), assignment=assignment)
+    return _parquet_usable(ofn, expected_rows=n_shard_events(source_fns), assignment=assignment, merge_policy=merge_policy)
 
 
 def process_one_file(
@@ -608,9 +618,10 @@ def process_one_file(
     clue_options: Dict[str, Any] | None = None,
     assignment: str = DEFAULT_ASSIGNMENT,
     all_pileup: bool = False,
+    merge_policy: str = DEFAULT_MERGE_POLICY,
 ) -> None:
     source_fns = [particles_fn, tracks_fn, calo_fn, tracker_fn]
-    if num_events == -1 and _shard_done(ofn, source_fns, assignment):
+    if num_events == -1 and _shard_done(ofn, source_fns, assignment, merge_policy):
         print(f"[shard {shard_index + 1}/{job_total_shards}] {Path(ofn).name} already exists, skipping")
         return
     if os.path.isfile(ofn) and num_events == -1:
@@ -652,7 +663,7 @@ def process_one_file(
             table = table.replace_schema_metadata(
                 {
                     **(table.schema.metadata or {}),
-                    b"mlpf.target_assignment": _assignment_tag(assignment),
+                    b"mlpf.target_assignment": _assignment_tag(assignment, merge_policy),
                     b"mlpf.pileup_truth": b"energy-fraction-v1",
                     b"mlpf.forward_truth": _forward_truth_tag(),
                 }
@@ -688,6 +699,7 @@ def process_one_file(
                 clue_params=clue_params,
                 clue_options=clue_options,
                 assignment=assignment,
+                merge_policy=merge_policy,
                 event_index=i,
                 shard_label=Path(ofn).name,
                 all_pileup=all_pileup,
@@ -789,9 +801,19 @@ def main():
         type=str,
         choices=ASSIGNMENTS,
         default=DEFAULT_ASSIGNMENT,
-        help="target assignment (target_building.assign_genparticles_to_obj_and_merge): majority_energy = majority-owned "
-        "tracks, then a bipartite cluster matching with the energy score (particle energy + shared deposit); "
-        "greedy = the former energy-ordered rule",
+        help="target assignment (target_building.assign_genparticles_to_obj_and_merge): majority_deposit (default) = "
+        "majority-owned tracks, then clusters greedily by shared deposit; majority_energy = majority-owned tracks, then a "
+        "bipartite cluster matching with the energy score (particle energy + shared deposit), the rule up to "
+        "colliderml_*_pf 1.5.0; greedy = the former energy-ordered rule",
+    )
+    parser.add_argument(
+        "--merge-policy",
+        type=str,
+        choices=MERGE_POLICIES,
+        default=DEFAULT_MERGE_POLICY,
+        help="particles left without an input: same_origin (default) = merge only into a target of the same origin "
+        "(hard scatter / pileup), drop otherwise; any = merge into the target owning their largest-deposit cluster, "
+        "the policy up to colliderml_*_pf 1.5.0",
     )
     parser.add_argument("--num-events", type=int, default=-1, help="cap number of events per shard (for tests)")
     args = parser.parse_args()
@@ -862,7 +884,7 @@ def main():
     for i, (p, t, c, tracker_fn) in enumerate(shards):
         out_name = Path(args.outpath) / (p.stem + ".parquet")
         # --num-events is a debug cap: always (re)write, and never count a capped output as done
-        if args.num_events == -1 and _shard_done(out_name, [p, t, c, tracker_fn], args.assignment):
+        if args.num_events == -1 and _shard_done(out_name, [p, t, c, tracker_fn], args.assignment, args.merge_policy):
             n_done += 1
             print(f"[shard {i + 1}/{n_files}] {out_name.name} already exists, skipping")
             continue
@@ -882,6 +904,7 @@ def main():
             clue_options=clue_options,
             assignment=args.assignment,
             all_pileup=all_pileup,
+            merge_policy=args.merge_policy,
         )
     print(
         f"all {n_files} shards accounted for ({n_done} already present, {n_files - n_done} newly converted"

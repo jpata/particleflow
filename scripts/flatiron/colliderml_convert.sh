@@ -21,6 +21,8 @@
 #   sbatch scripts/flatiron/colliderml_convert.sh 0 64 pu0 /path/outdir  # custom output dir
 #
 #   sbatch scripts/flatiron/colliderml_convert.sh 0 1000 zee_pu200   # any Release-1 sample
+#   sbatch scripts/flatiron/colliderml_convert.sh 0 1000 pu200 /path/outdir majority_energy any
+#                                                                # target assignment + merge policy
 #
 # Third arg is the sample, <process>_<pileup> (a bare pu0/pu200 means ttbar_<pileup>; default
 # pu0); output goes to mlpf_parquet/clue/<sample>/ unless a 4th arg overrides it.
@@ -46,6 +48,13 @@ PU="${SAMPLE##*_}"
 # Optional 4th positional arg: output dir override. Note the job runs with --export=NONE, so
 # COLLIDERML_OUT_DIR below never survives sbatch — it only helps direct/local runs.
 OUTDIR_ARG="${4:-}"
+# Optional 5th/6th positional args: the converter's --assignment and --merge-policy (defaults
+# majority_deposit / same_origin, the targets of colliderml_*_pf >= 1.6.0; majority_energy / any
+# gives the targets up to 1.5.0). Outputs record them in their metadata and resume reconverts a
+# file written with other settings in place, so give another setting its own output dir, and move
+# older outputs aside first if they should be kept.
+ASSIGNMENT="${5:-majority_deposit}"
+MERGE_POLICY="${6:-same_origin}"
 
 if [ -z "${SLURM_NTASKS:-}" ]; then
   echo "expected to run under sbatch --ntasks" >&2
@@ -59,7 +68,7 @@ if [ "$PER_RANK" -eq 0 ]; then
   echo "shard range [${S0}, ${S1}) has ${RANGE} shards, fewer than n_tasks=${N}; lower --ntasks" >&2
   exit 2
 fi
-echo "host $(hostname) sample=${SAMPLE} shards [${S0}, ${S1}); ranks=${N}; ${EXTRA} rank(s) get ${PER_RANK}+1 shards, the rest ${PER_RANK}"
+echo "host $(hostname) sample=${SAMPLE} shards [${S0}, ${S1}); assignment=${ASSIGNMENT} merge_policy=${MERGE_POLICY}; ranks=${N}; ${EXTRA} rank(s) get ${PER_RANK}+1 shards, the rest ${PER_RANK}"
 
 # allocation summary, printed before srun so it lands in the job log
 for ((r=0; r<N; r++)); do
@@ -102,6 +111,8 @@ srun --kill-on-bad-exit=1 /bin/bash -c "
     --shards \"\$START:\$END\" \
     --algorithm clue \
     --clue-preset $CLUE_PRESET \
+    --assignment $ASSIGNMENT \
+    --merge-policy $MERGE_POLICY \
     > \"${LOGDIR}/colliderml_convert.${SLURM_JOB_ID}.rank\${RANK}.out\"
 "
 echo "done"
