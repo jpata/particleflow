@@ -35,7 +35,17 @@ except Exception as e:
 
 
 class TFDSDataSource:
-    def __init__(self, ds, sort, pad_to_multiple=None, feature_dim=None, max_open_readers=None, build_target_set=False, full_elements=None):
+    def __init__(
+        self,
+        ds,
+        sort,
+        pad_to_multiple=None,
+        feature_dim=None,
+        max_open_readers=None,
+        build_target_set=False,
+        full_elements=None,
+        include_full_truth=False,
+    ):
         self.ds = ds
         tmp = self.ds.dataset_info
         self.ds.dataset_info = SimpleNamespace()
@@ -48,6 +58,7 @@ class TFDSDataSource:
         self.max_open_readers = max_open_readers
         self.build_target_set = build_target_set
         self.full_elements = tuple(full_elements) if full_elements is not None else DEFAULT_FULL_ELEMENTS
+        self.include_full_truth = include_full_truth
 
     def _close_extra_readers(self):
         # ArrayRecordDataSource caches one reader per shard file forever, so the
@@ -89,7 +100,9 @@ class TFDSDataSource:
         if is_full_example(ret):
             # Training on full datasets uses the set output mode (MLPFConfig rejects other modes);
             # analysis readers without a target set still get X, ytarget and ylabel.
-            raw_keys = [key for key in ret if key.startswith(("X_", "ylabel_"))] + ["ytarget_particles", "target_instances"]
+            raw_keys = [key for key in ret if key.startswith(("X_", "ylabel_"))] + ["target_instances"]
+            if not self.include_full_truth:
+                raw_keys.append("ytarget_particles")
             ret.update(materialize_full_example(ret, self.full_elements))
             for key in raw_keys:
                 ret.pop(key, None)
@@ -217,6 +230,7 @@ class PFDataset:
         max_open_readers=None,
         build_target_set=False,
         full_elements=None,
+        include_full_truth=False,
     ):
         """
         Args
@@ -245,6 +259,7 @@ class PFDataset:
             max_open_readers=max_open_readers,
             build_target_set=build_target_set,
             full_elements=full_elements,
+            include_full_truth=include_full_truth,
         )
 
         if num_samples and num_samples < len(self.ds):
@@ -263,6 +278,8 @@ class PFBatch:
         self.X = kwargs["X"]
         self.ytarget = kwargs.get("ytarget")
         self.ytarget_set = kwargs.get("ytarget_set")
+        # Physical units and original classes, unlike the view-specific ytarget_set.
+        self.ytarget_particles = kwargs.get("ytarget_particles")
         # per-element truth labels of full datasets (mlpf.data.full_targets.LABEL_FEATURES)
         self.ylabel = kwargs.get("ylabel")
         self.ytarget_pt_orig = kwargs.get("ytarget_pt_orig", None)
@@ -857,6 +874,8 @@ def get_interleaved_dataloaders(world_size, rank, config: MLPFConfig, use_cuda, 
                 loaders[split].append(loader)
                 samplers[split].append(loader.dataset)
                 continue
+            full_samples = {name for name in physical_ds.samples if name.endswith("_full")}
+            include_full_truth = split == "valid" and config.validation_particle_metrics
             for sample_name, sample in physical_ds.samples.items():
                 version = sample.version
                 split_configs = sample.splits
@@ -882,6 +901,7 @@ def get_interleaved_dataloaders(world_size, rank, config: MLPFConfig, use_cuda, 
                         max_open_readers=config.max_open_readers,
                         build_target_set=config.model.output_mode == OutputMode.SET,
                         full_elements=config.full_elements,
+                        include_full_truth=include_full_truth and sample_name in full_samples,
                     ).ds
 
                     if subset_rng is not None:
@@ -918,8 +938,10 @@ def get_interleaved_dataloaders(world_size, rank, config: MLPFConfig, use_cuda, 
             per_particle_keys = ["X", "ytarget"]
             if config.model.output_mode == OutputMode.SET:
                 per_particle_keys.append("ytarget_set")
-            if any(sample_name.endswith("_full") for sample_name in physical_ds.samples):
+            if full_samples:
                 per_particle_keys.append("ylabel")
+                if include_full_truth:
+                    per_particle_keys.append("ytarget_particles")
             loader_generator = torch.Generator()
             rank_index = int(rank) if isinstance(rank, int) else 0
             split_offset = 0 if split == "train" else 1000

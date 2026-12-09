@@ -38,4 +38,27 @@ All four were introduced in version 1.2.0.
 
 ## Production and validation
 
+### Build the 8a4c7740 Parquet production
+
+The [8a4c7740 source](https://uaf-3.t2.ucsd.edu/~atuna/muoncollider/data/mlpf/8a4c7740/) contains
+20,000 `ttbar` events in 50 shards with both the track/cluster and general views.
+Build `maia_edm_ttbar_pf` (1.3.0) and `maia_edm_ttbar_full` (1.0.0) together
+without reprocessing ROOT files.
+
+```bash
+uv run python3 scripts/build_maia_tfds.py \
+  --source /path/to/8a4c7740 \
+  --output /path/to/8a4c7740_tfds
+```
+
+In source filename order, the first 40 shards go to train and the last ten to
+test. Configs 1–5 each get eight train shards (3,200 events) and two test shards
+(800 events), identical for both views. The output's `manifest.json` and each
+config's TFDS metadata record the shard assignments. Use the campaign output
+directory as `data_dir`. The usual config-10 smoke workflow is unchanged.
+Use `--config 2 --config 4` to retry only those configs. A subsequent run with
+no `--config` verifies completed pairs and writes the campaign-wide manifest.
+
+### Convert EDM4hep inputs
+
 Review `productions.maia` in `particleflow_spec.yaml` before following [dataset generation](generate.md). MAIA has no generator here: the production converts existing EDM4hep files placed as `<workspace_dir>/gen/ttbar/root/reco_ttbar_<seed>.root`, with `seed_range` set to the seeds present, and `PROD=maia pixi run tfds_full` builds the general dataset from at least two files. The builder is under `mlpf/heptfds/maia_pf_edm4hep/`. The [general dataset](full.md) `maia_edm_ttbar_full` (builder `mlpf/heptfds/maia_full/`) adds the raw tracker and calorimeter hits with truth labels for the `pyg-maia-hits-heptv2-set-v1` recipe. `scripts/local_test_maia.sh` converts the local sample, builds TFDS, and trains for two CPU steps. The script continues past failed Parquet checks; the sample still fails some gates (tracker-hit momentum, calorimeter-hit energy, baseline particle energy); the supplied ROOT file contains only 10 events. A passing smoke run does not resolve these data limitations; see the [detector-comparison runbook](../validation/detector-comparison.md).

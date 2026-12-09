@@ -229,9 +229,10 @@ def test_tfds_roundtrip_and_loader(tmp_path, monkeypatch):
     for split in ("train", "test"):
         (manual / split).mkdir(parents=True)
         event = parquet_event()
-        ak.to_parquet(
-            ak.Array([{k: (v.tolist() if isinstance(v, np.ndarray) else v) for k, v in event.items()}]), manual / split / f"{split}.parquet"
-        )
+        rows = [{k: (v.tolist() if isinstance(v, np.ndarray) else v) for k, v in event.items()}]
+        if split == "test":
+            rows.extend([{**rows[0], "genmet": 2.0}, {**rows[0], "genmet": 3.0}])
+        ak.to_parquet(ak.Array(rows), manual / split / f"{split}.parquet")
     builder = CldEdmTtbarFull(config="10", data_dir=tmp_path / "tfds")
     builder.download_and_prepare(download_config=tfds.download.DownloadConfig(manual_dir=manual, try_download_gcs=False))
     assert builder.name == "cld_edm_ttbar_full"
@@ -243,11 +244,16 @@ def test_tfds_roundtrip_and_loader(tmp_path, monkeypatch):
     assert adapted["ytarget_set"].shape == (2, len(Y))
     assert adapted["input_type_id"] == INPUT_TYPE_IDS["hits"]
     assert not any(key.startswith("X_") for key in adapted)
+    assert "ytarget_particles" not in adapted  # training does not carry the validation reference
     # analysis readers without a target set still get the materialized inputs and labels
     plain = TFDSDataSource(source, sort=False, build_target_set=False)[0]
     assert plain["X"].shape == (8, 15) and plain["ylabel"].shape == (8, len(LABEL_FEATURES))
     mixed = TFDSDataSource(source, sort=False, build_target_set=True, full_elements=["track", "hit_calo"])[0]
     assert mixed["input_type_id"] == INPUT_TYPE_IDS["full"]
+    expected_truth = convert_event(event)["ytarget_particles"]
+    for elements in (["track", "cluster"], ["track", "hit_calo"], ["hit_tracker", "hit_calo"], ["hit_calo"]):
+        with_truth = TFDSDataSource(source, sort=False, build_target_set=True, full_elements=elements, include_full_truth=True)[0]
+        np.testing.assert_array_equal(with_truth["ytarget_particles"], expected_truth)
 
     sample = builder.name
     config = full_model_config(["track", "cluster"])
@@ -262,14 +268,18 @@ def test_tfds_roundtrip_and_loader(tmp_path, monkeypatch):
 
     monkeypatch.setattr(training, "run_predictions", collect_batches)
     monkeypatch.setattr(training.dist, "get_world_size", lambda: 2)
-    monkeypatch.setattr(training.dist, "get_rank", lambda: 1)
     monkeypatch.setattr(training.dist, "barrier", lambda: None)
     # A nonzero rank can start prediction before rank zero reaches run_test.
+    monkeypatch.setattr(training.dist, "get_rank", lambda: 1)
     training.run_test(1, 2, config, tmp_path, None, sample, "_test", torch.bfloat16)
     assert len(batches) == 1
     batch = batches[0]
     expected = materialize_full_example(convert_event(parquet_event()), config.full_elements)
     np.testing.assert_allclose(batch.X[batch.mask].numpy(), expected["X"])
+    np.testing.assert_array_equal(batch.ytarget_particles[0].numpy(), expected_truth)
+    monkeypatch.setattr(training.dist, "get_rank", lambda: 0)
+    training.run_test(0, 2, config, tmp_path, None, sample, "_test", torch.bfloat16)
+    assert sorted(value for batch in batches for value in batch.genmet.tolist()) == [1, 2, 3]
 
 
 def grouping_batch():

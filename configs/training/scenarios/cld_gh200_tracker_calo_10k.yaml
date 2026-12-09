@@ -14,7 +14,6 @@ training:
     num_steps: 10000
     checkpoint_freq: 2000
     val_freq: 2000
-    task_loss_weights.calibration_steps: 2
     sampler_mode: interleaved-shards
     pad_to_multiple_elements: 128
     make_plots: false

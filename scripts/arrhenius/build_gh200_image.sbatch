@@ -67,7 +67,7 @@ for variant in gh200_1 attention_gh200_1; do
     --platform configs/training/platforms/arrhenius_gh200.yaml --variant "$variant" \
     --experiments-dir "$evidence/experiments" \
     --set num_steps=2 --set val_freq=2 --set checkpoint_freq=2 \
-    --set ntrain=32 --set nvalid=8 --set task_loss_weights.calibration_steps=1 \
+    --set ntrain=32 --set nvalid=8 \
     --set benchmark.enabled=false 2>&1 | tee "$evidence/$variant.log"
   grep -q 'VALIDATION | Step=2/2' "$evidence/$variant.log"
 done
