@@ -50,9 +50,7 @@ def test_topup_plan_is_disjoint_from_baseline(topup, image, tmp_path):
 def planned_run(topup, image, tmp_path):
     workspace = tmp_path / "run"
     stat = image.stat()
-    waves = {
-        name: {"detector": "cld", "sample": "ttbar", "memory_mib": 2800, "shards": 4} for name in ("wave1", "wave2")
-    }
+    waves = {name: {"detector": "cld", "sample": "ttbar", "memory_mib": 2800, "shards": 4} for name in ("wave1", "wave2")}
     manifest = {
         "mode": "topup-100k",
         "run_id": "test",

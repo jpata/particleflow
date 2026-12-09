@@ -1,7 +1,6 @@
 """Publish validated Key4hep shards through the repository's WebDAV client."""
 
 import sys
-from pathlib import Path
 
 from lumi_key4hep import HERE, digest_file, load_wave, lock, read_json, write_json
 

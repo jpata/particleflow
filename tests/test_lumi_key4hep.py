@@ -88,9 +88,7 @@ def mark_ready(workspace, shard):
     directory = shard.ready_dir(workspace)
     directory.mkdir(parents=True)
     (directory / f"{shard.stem}.root").write_bytes(payload)
-    (directory / "shard.json").write_text(
-        json.dumps({"size": len(payload), "sha256": hashlib.sha256(payload).hexdigest()})
-    )
+    (directory / "shard.json").write_text(json.dumps({"size": len(payload), "sha256": hashlib.sha256(payload).hexdigest()}))
     return payload
 
 
@@ -102,9 +100,7 @@ def test_stage_resumes_partial_transfer_and_publishes_manifest_last(job_cli, mon
     storage = MemoryWebDAV()
     session.mount("https://example.org", storage)
     monkeypatch.setattr(WebDAV, "session", lambda self: session)
-    monkeypatch.setattr(
-        stage_root, "put_with_curl", lambda client, url, source: client.put(url, source, source.stat().st_size)
-    )
+    monkeypatch.setattr(stage_root, "put_with_curl", lambda client, url, source: client.put(url, source, source.stat().st_size))
     proxy = tmp_path / "proxy.pem"
     proxy.touch()
     workspace = tmp_path / "demo"

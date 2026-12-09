@@ -54,11 +54,7 @@ TERMINAL = {
 
 
 def command(*args):
-    env = (
-        {key: value for key, value in os.environ.items() if not key.startswith("SBATCH_")}
-        if args[0] == "sbatch"
-        else None
-    )
+    env = {key: value for key, value in os.environ.items() if not key.startswith("SBATCH_")} if args[0] == "sbatch" else None
     return subprocess.run(args, check=True, capture_output=True, text=True, timeout=60, env=env).stdout
 
 
@@ -280,9 +276,7 @@ def submit(args, manifest):
                 slots -= len(attempt["tasks"])
                 continue
             if len(wave.attempts) >= args.max_attempts:
-                raise ValueError(
-                    f"{wave.name} has unfinished shards after {len(wave.attempts)} attempts; inspect slurm/ and logs/"
-                )
+                raise ValueError(f"{wave.name} has unfinished shards after {len(wave.attempts)} attempts; inspect slurm/ and logs/")
             retries.append((wave.name, wave.attempts, wave.missing_tasks))
         if slots <= 0:
             print("Admission paused: task slots are reserved while Slurm accounting catches up")
@@ -293,9 +287,7 @@ def submit(args, manifest):
             total = manifest["waves"][wave]["shards"]
             tasks = list(range((total + manifest["shards_per_task"] - 1) // manifest["shards_per_task"]))
             if len(tasks) > args.max_active_tasks:
-                raise ValueError(
-                    f"{wave} needs {len(tasks)} task slots; use a smaller wave or increase --max-active-tasks"
-                )
+                raise ValueError(f"{wave} needs {len(tasks)} task slots; use a smaller wave or increase --max-active-tasks")
             if len(tasks) <= slots:
                 candidate = (wave, [], tasks)
         if candidate is None:
@@ -303,9 +295,7 @@ def submit(args, manifest):
             return
         free_bytes, free_files = quota_remaining(workspace)
         if free_bytes < args.min_free_gib * 1024**3 or free_files < args.min_free_files:
-            raise ValueError(
-                f"scratch admission paused: {free_bytes / 1024**3:.1f} GiB and {free_files:,} file slots free"
-            )
+            raise ValueError(f"scratch admission paused: {free_bytes / 1024**3:.1f} GiB and {free_files:,} file slots free")
         wave, attempts, tasks = candidate
         attempt = {
             "name": f"k4100-{manifest['run_id']}-{wave}-{len(attempts) + 1}",
@@ -370,9 +360,7 @@ def status(args, manifest):
     for wave in opened:
         attempt = wave.attempts[-1]
         wave_jobs = Counter(state for _, _, state, name in project_jobs if name == attempt["name"])
-        label = dict(sorted(wave_jobs.items())) or (
-            "waiting for stage" if not wave.missing_tasks else "accounting/retry"
-        )
+        label = dict(sorted(wave_jobs.items())) or ("waiting for stage" if not wave.missing_tasks else "accounting/retry")
         print(
             f"  {wave.name}: ready {wave.ready}, verified {wave.verified}, attempt {len(wave.attempts)}, Slurm {attempt.get('job_id', attempt['name'])} {label}"
         )

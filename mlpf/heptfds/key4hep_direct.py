@@ -248,10 +248,7 @@ def publish_sample(plan, chunks, output_root):
                         writers_stack.callback(shards.close)
                         writers[config, split] = shards
                 for chunk, receipt in zip(chunks, receipts):
-                    source = (
-                        cached_record(client, cache, plan, chunk, view, receipt)
-                        if client else nullcontext(chunk / f"{view}.array_record")
-                    )
+                    source = cached_record(client, cache, plan, chunk, view, receipt) if client else nullcontext(chunk / f"{view}.array_record")
                     with source as path, record_reader(path) as reader:
                         if reader.num_records() != len(receipt["events"]):
                             raise ValueError(f"{chunk}/{view}: records do not match receipt")

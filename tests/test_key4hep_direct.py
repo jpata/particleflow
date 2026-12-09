@@ -174,8 +174,7 @@ def test_generation_retries_the_seed_and_uses_scratch(tmp_path, monkeypatch):
 
 
 def test_lumi_generation_uses_the_offline_entry_point(tmp_path, monkeypatch):
-    plan = {"lumi": True, "detector": "cld", "process": "p8_ee_WW_fullhad_ecm365", "events_per_seed": 10,
-            "gen_image": "offline.sif"}
+    plan = {"lumi": True, "detector": "cld", "process": "p8_ee_WW_fullhad_ecm365", "events_per_seed": 10, "gen_image": "offline.sif"}
 
     def run(command, **kwargs):
         assert command[:2] == ["singularity", "run"]
@@ -284,8 +283,13 @@ def test_webdav_starts_with_one_pack_before_the_main_waves(tmp_path, monkeypatch
     monkeypatch.setattr(workflow, "snakemake", lambda args, plan, path, config, target: observed.extend(config["chunks"]))
     args = SimpleNamespace(dry_run=True, wave_seeds=25000)
     plan = {
-        "detector": "cld", "sample": "ww_fullhad", "events": 1_000_000, "events_per_seed": 10,
-        "seed_range": [400000, 450000], "legacy_only": False, "seeds_per_job": 10,
+        "detector": "cld",
+        "sample": "ww_fullhad",
+        "events": 1_000_000,
+        "events_per_seed": 10,
+        "seed_range": [400000, 450000],
+        "legacy_only": False,
+        "seeds_per_job": 10,
         "webdav": {"initial_wave_seeds": 250},
     }
     workflow.run_sample(args, plan, tmp_path)
