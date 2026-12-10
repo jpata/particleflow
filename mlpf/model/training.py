@@ -1383,7 +1383,7 @@ def _log_and_checkpoint_step(
                     "diagnostic/log_and_checkpoint/time_checkpoint_save", time.perf_counter() - checkpoint_start, step
                 )
 
-            # Clean up old checkpoints, keeping the last num_patience and never the one just written
+            # Clean up old checkpoints, keeping the last num_patience; the one just written is never removed
             cleanup_start = time.perf_counter()
             checkpoints = sorted(Path(checkpoint_dir).glob("checkpoint-*.pth"), key=os.path.getmtime)
             for old_checkpoint in checkpoints[: max(len(checkpoints) - num_patience, 0)]:
