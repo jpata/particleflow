@@ -795,10 +795,26 @@ def _train_mix_iterator(physical_groups, data_loaders, world_size):
     return WeightedMixIterator(data_loaders, weights=None if weights[0] is None else weights, names=names, world_size=world_size)
 
 
+def _group_train_fraction(physical_ds, config):
+    """The train group's own train_fraction, or the global one when the group sets none."""
+    return config.train_fraction if physical_ds.train_fraction is None else physical_ds.train_fraction
+
+
+def _train_subset_indices(num_events, fraction, seed, sample_name, split_config):
+    """Sorted indices of the events kept from one training configuration.
+
+    The permutation is seeded from (seed, sample, configuration) alone, so the selection does not depend on
+    which other groups or samples are loaded, and every fraction keeps a prefix of the same permutation (nested subsets).
+    """
+    rng = np.random.default_rng([seed, *f"{sample_name}/{split_config}".encode()])
+    size = max(1, math.floor(num_events * fraction))
+    return np.sort(rng.permutation(num_events)[:size]).tolist()
+
+
 def _stream_training_loader(physical_ds, world_size, rank, config):
     from mlpf.model.tfds_stream import ArrayRecordStreamDataset, StreamShard
 
-    if config.ntrain is not None or config.train_fraction != 1.0:
+    if config.ntrain is not None or _group_train_fraction(physical_ds, config) != 1.0:
         raise ValueError("sequential-stream needs full training shards; select TFDS configs instead of ntrain or train_fraction")
     shards, decoders = [], []
     for sample_name, sample in physical_ds.samples.items():
@@ -864,7 +880,6 @@ def get_interleaved_dataloaders(world_size, rank, config: MLPFConfig, use_cuda, 
         dataset_config = getattr(config, f"{split}_dataset")
         if dataset_config is None:
             continue
-        subset_rng = np.random.default_rng(config.seed) if split == "train" and config.train_fraction < 1.0 else None
 
         for type_ in dataset_config[config.dataset.value]:
             dataset = []
@@ -874,6 +889,7 @@ def get_interleaved_dataloaders(world_size, rank, config: MLPFConfig, use_cuda, 
                 loaders[split].append(loader)
                 samplers[split].append(loader.dataset)
                 continue
+            train_fraction = _group_train_fraction(physical_ds, config) if split == "train" else 1.0
             full_samples = {name for name in physical_ds.samples if name.endswith("_full")}
             include_full_truth = split == "valid" and config.validation_particle_metrics
             for sample_name, sample in physical_ds.samples.items():
@@ -904,14 +920,14 @@ def get_interleaved_dataloaders(world_size, rank, config: MLPFConfig, use_cuda, 
                         include_full_truth=include_full_truth and sample_name in full_samples,
                     ).ds
 
-                    if subset_rng is not None:
-                        # Take a prefix of the same seeded permutation for every fraction.
-                        size = max(1, math.floor(len(ds) * config.train_fraction))
-                        indices = np.sort(subset_rng.permutation(len(ds))[:size]).tolist()
-                        ds = torch.utils.data.Subset(ds, indices)
+                    if train_fraction < 1.0:
+                        ds = torch.utils.data.Subset(ds, _train_subset_indices(len(ds), train_fraction, config.seed, sample_name, split_config))
 
                     if (rank == 0) or (rank == "cpu"):
-                        _logger.info(f"{split}_dataset: {sample_name}, {len(ds)}", color="blue")
+                        _logger.info(
+                            f"{split}_dataset: {sample_name}, {len(ds)}" + (f" (train_fraction={train_fraction:g})" if train_fraction < 1.0 else ""),
+                            color="blue",
+                        )
 
                     dataset.append(ds)
             dataset = torch.utils.data.ConcatDataset(dataset)
