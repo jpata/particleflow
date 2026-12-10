@@ -188,6 +188,19 @@ selection), and the batch's `input_type_id` is `full`. In mixed selections the
 hit feature engineering runs only on hit rows; tracks and clusters keep their raw
 features. Batches expose the labels as `batch.ylabel`.
 
+### Tracks and clusters
+
+`full_elements: [track, cluster]` gives the column layout of the detector's
+track/cluster (`*_pf`) datasets: tracks are type 1 and clusters type 2. Without
+hit elements no hit features are engineered, so the input encoder and backbone
+are those of a `*_pf` model. Such a model can use the detector's own dataset
+(for example `dataset: cld`, with the samples of the `*_full` datasets and
+`model.output_mode: set`) or a hit recipe with `--full_elements [track,cluster]`.
+Input normalization and the feature bag apply, with the statistics of the
+general dataset (`<detector>_full_<version>.yaml`). Checkpoints of these
+selections that still have the all-zero hit-feature input columns load
+unchanged: the columns are dropped on load.
+
 ### Categorical hit types
 
 New model recipes default to `model.hit_type_encoding: categorical` whenever they select tracker or calorimeter hits, regardless of the backbone. The model decodes and zeros the original `type` column on hit rows, then appends 27 bounded features to the encoder input. Track and cluster rows in mixed selections get zeros in the new columns and keep every original feature. Track-and-cluster-only selections do not add any columns. The raw TFDS format, decoder inputs other than the masked column, and original `subdetector`, `system`, `side`, and `layer` features stay unchanged.

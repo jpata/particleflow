@@ -50,10 +50,10 @@ def synthetic_stats(tmp_path, monkeypatch):
     write_stats("clic_full", "1.0.0", 0.0)
 
 
-def full_config(samples, elements=("track", "cluster"), feature_bag=True):
+def full_config(samples, elements=("track", "cluster"), feature_bag=True, dataset="cld_hits"):
     return MLPFConfig.model_validate(
         {
-            "dataset": "cld_hits",
+            "dataset": dataset,
             "data_dir": "/tmp",
             "full_elements": list(elements),
             "model": {
@@ -83,8 +83,9 @@ def test_full_tracks_and_clusters_have_the_track_cluster_layout(source):
         assert set(names[len(features[kind]) :]) <= {"Null"}
 
 
-def test_set_model_with_feature_bag_and_normalization_on_full_tracks_and_clusters(synthetic_stats):
-    config = full_config(["cld_edm_ttbar_full", "clic_edm_qq_full"])
+@pytest.mark.parametrize("dataset", ["cld", "cld_hits"])
+def test_set_model_with_feature_bag_and_normalization_on_full_tracks_and_clusters(synthetic_stats, dataset):
+    config = full_config(["cld_edm_ttbar_full", "clic_edm_qq_full"], dataset=dataset)
     assert config.dataset_versions() == {"cld": "1.0.0", "clic": "1.0.0"}
     assert config.normalization_versions() == {"cld_full": "1.0.0", "clic_full": "1.0.0"}
     assert config.input_dim == 19 and config.elemtypes_nonzero == [1, 2]
@@ -160,7 +161,9 @@ def test_statistics_script_reads_full_tracks_and_clusters_as_training_does(tmp_p
     rng = np.random.default_rng(0)
     events = [full_event(rng) for _ in range(3)]
     monkeypatch.setattr(conf, "STATS_DIR", tmp_path)
-    monkeypatch.setattr(stats_script, "open_builds", lambda dataset, version, data_dir, samples: [FakeFullBuilder("cld_edm_ttbar_full/1/1.0.0", events)])
+    monkeypatch.setattr(
+        stats_script, "open_builds", lambda dataset, version, data_dir, samples: [FakeFullBuilder("cld_edm_ttbar_full/1/1.0.0", events)]
+    )
     for step in (stats_script.map_shard, stats_script.reduce_shards):
         step(SimpleNamespace(dataset="cld_full", version="1.0.0", data_dir=None, samples=None, work_dir=tmp_path / "work", shard=0, num_shards=1))
 

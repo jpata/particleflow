@@ -1794,8 +1794,19 @@ class MLPFConfig(BaseModel):
             if self.elemtypes_nonzero is None:
                 self.elemtypes_nonzero = ELEM_TYPES_NONZERO[self.dataset.value]
         if self.model.output_mode == OutputMode.SET:
+            # Set targets come from the general *_full datasets: hit models read them with a *_hits
+            # dataset, track/cluster models (the *_pf model layout) with the detector's own dataset.
             if self.dataset not in HIT_TYPE_DATASETS:
-                raise ValueError("model.output_mode='set' is supported only for the hit datasets (*_hits)")
+                if self.dataset.value not in TRACK_CLUSTER_SOURCES:
+                    raise ValueError("model.output_mode='set' is supported only for the hit datasets (*_hits) and track/cluster detector datasets")
+                not_full = sorted(name for name, _ in self._samples() if dataset_input_type_id(name) != INPUT_TYPE_IDS["full"])
+                if not_full or self.full_elements != TRACK_CLUSTER_FULL_ELEMENTS:
+                    raise ValueError(
+                        f"model.output_mode='set' with dataset {self.dataset.value} needs only general *_full samples and "
+                        f"full_elements={TRACK_CLUSTER_FULL_ELEMENTS}, got full_elements={self.full_elements}"
+                        + (f" and the samples {not_full}" if not_full else "")
+                        + f"; hit inputs use the {self.dataset.value}_hits dataset"
+                    )
             if self.model.set_decoder is None:
                 self.model.set_decoder = SetDecoderConfig()
             if self.model.backbone.mode != BackboneMode.SHARED:

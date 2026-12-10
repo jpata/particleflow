@@ -1281,7 +1281,7 @@ class MLPF(nn.Module):
         self.mask_hit_type = bool(self.hit_element_codes) and (getattr(self.config, "zero_hit_type", False) or self.hit_type_encoder is not None)
         self.raw_input_dim = config.input_dim
         hit_feature_config = config.model.hit_feature_engineering
-        # Input normalization takes only tracks and clusters, which have no engineered hit features.
+        # Hit features exist only on hit rows: selections without hits get none.
         self.feature_engineering = (
             HitFeatureEngineering(
                 geometry=hit_feature_config.geometry,
@@ -1290,7 +1290,7 @@ class MLPF(nn.Module):
                 tracker_doublets=hit_feature_config.tracker_doublets,
                 calorimeter_neighborhood=hit_feature_config.calorimeter_neighborhood,
             )
-            if self.is_hit_dataset and hit_feature_config.enabled and not config.model.input_normalization
+            if self.is_hit_dataset and hit_feature_config.enabled and self.hit_element_codes
             else nn.Identity()
         )
         self.input_dim = self.raw_input_dim + (self.feature_engineering.num_output_features if self.uses_hit_feature_engineering else 0)

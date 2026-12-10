@@ -327,8 +327,9 @@ def test_set_config_rejects_object_formation_for_global_queries(override):
         make_config(**override)
 
 
-def test_set_config_rejects_non_hit_datasets():
-    with pytest.raises(ValueError, match="supported only for the hit datasets"):
+def test_set_config_rejects_track_cluster_datasets_without_full_track_cluster_samples():
+    # track/cluster datasets take the set output only on the tracks and clusters of general datasets
+    with pytest.raises(ValueError, match="needs only general \\*_full samples and full_elements=\\['track', 'cluster'\\]"):
         MLPFConfig.model_validate(
             {
                 "dataset": "cld",

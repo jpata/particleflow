@@ -60,6 +60,7 @@ from mlpf.model.utils import (
     unpack_predictions,
     unpack_target,
     load_checkpoint,
+    drop_zero_hit_feature_columns,
     load_model_weights,
     TASK_LOSS_WEIGHER_PREFIX,
     save_checkpoint,
@@ -2046,6 +2047,7 @@ def restore_checkpoint(checkpoint, model, optimizer, lr_schedule, config: MLPFCo
     Returns the step to start training from: the one after the checkpoint's, or 1 (as for a fresh run) if weights_only.
     """
     model_module = model.module if hasattr(model, "module") else model
+    drop_zero_hit_feature_columns(checkpoint, model_module)
     model_state_dict = model_module.state_dict()
     checkpoint_state_dict = checkpoint["model_state_dict"]
     if weights_only:
