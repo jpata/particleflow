@@ -910,6 +910,9 @@ X_FEATURES = {
 
 # Datasets whose elements are tracks (1) and clusters (2), the sources model.feature_bag supports.
 TRACK_CLUSTER_SOURCES = tuple(source for source in SOURCE_IDS if source in X_FEATURES and ELEM_TYPES_NONZERO.get(source) == [1, 2])
+# full_elements of the general *_full datasets that read in the X_FEATURES layout of their source's
+# track/cluster datasets: tracks as element type 1 and clusters as 2, with the same columns.
+TRACK_CLUSTER_FULL_ELEMENTS = ["track", "cluster"]
 
 
 @dataclass(frozen=True, slots=True)
@@ -1056,9 +1059,14 @@ ELEMENT_TYPES = {1: "track", 2: "cluster"}
 STATS_DIR = Path(__file__).parent / "model" / "input_normalization_stats"
 
 
+def stats_source(dataset):
+    """Source of a statistics dataset: "<source>" (track/cluster datasets) or "<source>_full" (tracks and clusters of the general datasets)."""
+    return dataset.removesuffix("_full")
+
+
 def column_names(dataset, elemtype):
     """Name of each input column of one element type; X_FEATURES writes "<track> | <cluster>" where they differ."""
-    return [name.split(" | ")[elemtype - 1] if " | " in name else name for name in X_FEATURES[dataset]]
+    return [name.split(" | ")[elemtype - 1] if " | " in name else name for name in X_FEATURES[stats_source(dataset)]]
 
 
 def column_transform(name):
@@ -1800,15 +1808,21 @@ class MLPFConfig(BaseModel):
             unsupported = sorted(
                 name
                 for name, _ in self._samples()
-                if dataset_input_type_id(name) != INPUT_TYPE_IDS["pf"] or SOURCE_LABELS.get(dataset_source_id(name)) not in TRACK_CLUSTER_SOURCES
+                if not self._is_track_cluster(name) or SOURCE_LABELS.get(dataset_source_id(name)) not in TRACK_CLUSTER_SOURCES
             )
             if unsupported:
-                raise ValueError(f"model.feature_bag supports track/cluster samples of {list(TRACK_CLUSTER_SOURCES)}, not {unsupported}")
+                raise ValueError(
+                    f"model.feature_bag supports track/cluster samples of {list(TRACK_CLUSTER_SOURCES)} "
+                    f"(*_full samples with full_elements={TRACK_CLUSTER_FULL_ELEMENTS}), not {unsupported}"
+                )
         if self.model.input_normalization:
-            hits = sorted(name for name, _ in self._samples() if dataset_input_type_id(name) != INPUT_TYPE_IDS["pf"])
+            hits = sorted(name for name, _ in self._samples() if not self._is_track_cluster(name))
             if hits:
-                raise ValueError(f"model.input_normalization supports track/cluster samples, not {hits}")
-            for dataset, version in self.dataset_versions().items():
+                raise ValueError(
+                    f"model.input_normalization supports track/cluster samples (*_full samples with full_elements={TRACK_CLUSTER_FULL_ELEMENTS}), "
+                    f"not {hits} with full_elements={self.full_elements}"
+                )
+            for dataset, version in self.normalization_versions().items():
                 load_stats(dataset, version)
         if isinstance(self.data_dir, dict):
             missing = sorted(name for name, _ in self._samples() if SOURCE_LABELS[dataset_source_id(name)] not in self.data_dir)
@@ -1856,6 +1870,21 @@ class MLPFConfig(BaseModel):
                 for physical in by_type.values():
                     samples.update((name, sample.version) for name, sample in physical.samples.items())
         return samples
+
+    def _is_track_cluster(self, sample_name):
+        """True for track/cluster samples, and for general *_full samples read as tracks and clusters only."""
+        input_type = dataset_input_type_id(sample_name)
+        return input_type == INPUT_TYPE_IDS["pf"] or (input_type == INPUT_TYPE_IDS["full"] and self.full_elements == TRACK_CLUSTER_FULL_ELEMENTS)
+
+    def normalization_versions(self):
+        """{statistics dataset: version} of the samples, e.g. {"cld": "3.4.0"} or {"cld_full": "1.0.0"} (see stats_source)."""
+        datasets = {}
+        for name, _ in self._samples():
+            source = SOURCE_LABELS[dataset_source_id(name)]
+            dataset = f"{source}_full" if dataset_input_type_id(name) == INPUT_TYPE_IDS["full"] else source
+            if datasets.setdefault(source, dataset) != dataset:
+                raise ValueError(f"input normalization takes the {source} samples from either the *_pf or the *_full datasets, not both")
+        return {datasets[source]: version for source, version in self.dataset_versions().items()}
 
     def dataset_versions(self):
         """{dataset: version} of the samples, e.g. {"cld": "3.2.1"}; the samples of a dataset share one version."""

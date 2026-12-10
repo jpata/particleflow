@@ -146,13 +146,13 @@ For sample ordering, weighted groups, and per-group losses, see [Dataset mixing]
 
 ## Input normalization
 
-Track and cluster features span very different ranges: energies from MeV to TeV, track parameters with occasional failed-fit outliers. With `model.input_normalization: true`, the model clips a few track parameters to physical bounds, applies `log1p` to positive, heavy-tailed quantities such as energies and hit counts, and standardizes every column with the mean and standard deviation of the dataset's training split. The release checkpoints and the `pf_fm_*` scenarios use it for all track/cluster models. Hit datasets do not support it.
+Track and cluster features span very different ranges: energies from MeV to TeV, track parameters with occasional failed-fit outliers. With `model.input_normalization: true`, the model clips a few track parameters to physical bounds, applies `log1p` to positive, heavy-tailed quantities such as energies and hit counts, and standardizes every column with the mean and standard deviation of the dataset's training split. The release checkpoints and the `pf_fm_*` scenarios use it for all track/cluster models. Hit inputs do not support it. The [general datasets](../datasets/full.md) support it, and the feature bag, with `full_elements: [track, cluster]`: their tracks and clusters then have the columns of the detector's track/cluster datasets, standardized with the statistics `<detector>_full_<version>.yaml` of the general dataset. Hit feature engineering is off for normalized models, since they have no hit rows.
 
 ```bash
 ... train --model.input_normalization true
 ```
 
-The statistics are committed per dataset version in `mlpf/model/input_normalization_stats/<dataset>_<version>.yaml` (CMS 2.8.0, CLD and CLIC 3.3.0 and 3.4.0, ColliderML 1.5.0, IDEA 0.1.0–0.5.0, ILD 0.2.0). Training fails with a clear error if the file for a selected version is missing. Compute it for a new version from the full training split:
+The statistics are committed per dataset version in `mlpf/model/input_normalization_stats/<dataset>_<version>.yaml` (CMS 2.8.0, CLD and CLIC 3.3.0 and 3.4.0, ColliderML 1.5.0, IDEA 0.1.0–0.5.0, ILD 0.2.0, and the general datasets `cld_full`, `clic_full`, `ild_full`, `idea_full`, `maia_full` and `colliderml_full` 1.0.0, from a sample of their train events). Training fails with a clear error if the file for a selected version is missing. Compute it for a new version from the full training split:
 
 ```bash
 uv run python3 scripts/compute_input_normalization_stats.py map cld 3.4.0 \

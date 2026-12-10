@@ -4,6 +4,8 @@ The mean and std of each track/cluster input column, after its transform, over t
 split of every <dataset>_*_pf sample and config of that version in the data directory, written
 with the name and transform of each column to mlpf/model/input_normalization_stats/<dataset>_<version>.yaml.
 Saved values are then used in the normalization module mlpf/model/input_normalization.py.
+The dataset <source>_full reads the tracks and clusters of the general <source>_*_full samples, in the
+layout training gives them with full_elements=[track, cluster].
 
 In a single process:
     python scripts/compute_input_normalization_stats.py map idea 0.1.0 --data-dir DATA_DIR --work-dir WORK_DIR
@@ -12,6 +14,9 @@ In a single process:
 CMS 2.8.0 has 28 million train events. To inspect a reproducible spread across every config:
     python scripts/compute_input_normalization_stats.py map cms 2.8.0 --data-dir DATA_DIR --work-dir WORK_DIR --max-events-per-build 100
     python scripts/compute_input_normalization_stats.py reduce cms 2.8.0 --work-dir WORK_DIR
+
+The general datasets store hits as well, so a sample of their events is usually enough:
+    python scripts/compute_input_normalization_stats.py map cld_full 1.0.0 --data-dir DATA_DIR --work-dir WORK_DIR --max-events-per-build 1000
 """
 
 import argparse
@@ -23,7 +28,11 @@ import numpy as np
 import tensorflow_datasets as tfds
 import yaml
 
-from mlpf.conf import ELEMENT_TYPES, X_FEATURES, column_names, column_transform, stats_path
+from mlpf.conf import ELEMENT_TYPES, TRACK_CLUSTER_FULL_ELEMENTS, TRACK_CLUSTER_SOURCES, X_FEATURES, column_names, column_transform, stats_path
+from mlpf.model.full_view import materialize_full_example
+
+# Statistics datasets: the track/cluster datasets and the tracks and clusters of the general datasets.
+DATASETS = sorted([*X_FEATURES, *(f"{source}_full" for source in TRACK_CLUSTER_SOURCES)])
 
 # Events read and summed at once.
 CHUNK_EVENTS = 256
@@ -46,9 +55,12 @@ DEBUG_ARGS = [
 def open_builds(dataset, version, data_dir, samples=None):
     """TFDS builders of every config of the version of the track/cluster samples in the data directory, all by default."""
     paths = []
-    # CMS names its samples cms_pf_<process>; the other PF datasets use <detector>_<process>_pf.
+    # CMS names its samples cms_pf_<process>; the other PF datasets use <detector>_<process>_pf, the general ones <detector>_<process>_full.
     if dataset == "cms":
         sample_names = [f"cms_pf_{sample}" for sample in samples] if samples else ["cms_pf_*"]
+    elif dataset.endswith("_full"):
+        source = dataset.removesuffix("_full")
+        sample_names = [f"{source}_{sample}_full" for sample in samples] if samples else [f"{source}_*_full"]
     else:
         sample_names = [f"{dataset}_{sample}_pf" for sample in samples] if samples else [f"{dataset}_*_pf"]
     for sample in sample_names:
@@ -58,6 +70,21 @@ def open_builds(dataset, version, data_dir, samples=None):
             raise SystemExit(f"No {sample} samples of version {version} in {data_dir}")
         paths += matches
     return [tfds.builder(f"{path.parent.parent.name}/{path.parent.name}:{version}", data_dir=data_dir) for path in paths]
+
+
+def num_input_columns(builder):
+    """Width of X: of the selected tracks and clusters for the general datasets."""
+    features = builder.info.features
+    if "X" in features:
+        return features["X"].shape[-1]
+    return max(features[f"X_{kind}"].shape[-1] for kind in TRACK_CLUSTER_FULL_ELEMENTS)
+
+
+def event_inputs(example):
+    """X of one event; the tracks and clusters of a general dataset as training reads them."""
+    if "X" in example:
+        return example["X"]
+    return materialize_full_example(example, TRACK_CLUSTER_FULL_ELEMENTS)["X"]
 
 
 def shard_path(work_dir, dataset, version, shard):
@@ -73,7 +100,7 @@ def map_shard(args):
     # Shards are contiguous ranges of the train events of all builds, taken one after the other.
     start, stop = (sum(sizes) * shard // args.num_shards for shard in (args.shard, args.shard + 1))
 
-    num_columns = builders[0].info.features["X"].shape[-1]
+    num_columns = num_input_columns(builders[0])
     # log1p(x / scale) where scale is not NaN.
     scale = np.full((3, num_columns), np.nan)
     low, high = np.full((3, num_columns), -np.inf), np.full((3, num_columns), np.inf)
@@ -99,7 +126,7 @@ def map_shard(args):
         indices = np.linspace(0, full_size - 1, size, dtype=np.int64) if max_events else None
         for chunk in range(first, last, CHUNK_EVENTS):
             selected = indices[chunk : min(chunk + CHUNK_EVENTS, last)] if indices is not None else range(chunk, min(chunk + CHUNK_EVENTS, last))
-            X = np.concatenate([source[int(i)]["X"] for i in selected]).astype(np.float64)
+            X = np.concatenate([event_inputs(source[int(i)]) for i in selected]).astype(np.float64)
             for t in ELEMENT_TYPES:
                 # CMS has several calorimeter element IDs (2..11); inference maps all of them
                 # to the shared cluster normalization table.
@@ -205,7 +232,7 @@ def main():
     reduce_parser = steps.add_parser("reduce", help="combine the sums of all shards into the statistics")
     reduce_parser.set_defaults(run=reduce_shards)
     for step_parser in (map_parser, reduce_parser):
-        step_parser.add_argument("dataset", choices=sorted(X_FEATURES))
+        step_parser.add_argument("dataset", choices=DATASETS)
         step_parser.add_argument("version")
         step_parser.add_argument("--work-dir", type=Path, required=True, help="directory of the per-shard sums")
     args = parser.parse_args(sys.argv[1:] or DEBUG_ARGS)

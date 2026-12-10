@@ -2,20 +2,21 @@
 
 Each column is clipped to CLIP_BOUNDS, transformed, either x -> log1p(x / scale) or x -> x depending
 on LOG1P_SCALES, then standardized with the mean and std of its transformed values in the dataset
-version it comes from. These statistics are committed in input_normalization_stats/<dataset>_<version>.yaml,
+version it comes from. These statistics are committed in input_normalization_stats/<dataset>_<version>.yaml
+(<dataset>_full_<version>.yaml for the tracks and clusters of the general *_full datasets),
 written by scripts/compute_input_normalization_stats.py with the name and transform of each column.
 """
 
 import torch
 import torch.nn as nn
 
-from mlpf.conf import ELEMENT_TYPES, SOURCE_IDS, load_stats
+from mlpf.conf import ELEMENT_TYPES, SOURCE_IDS, load_stats, stats_source
 
 
 def build_normalization_tables(input_dim, versions):
     """[num source ids, 3 element types, input_dim] clip bounds, log1p flag and scale, mean and inverse std of each column.
 
-    versions: {dataset: version of its statistics}. Other datasets are left unchanged.
+    versions: {statistics dataset: version}, e.g. {"cld": "3.4.0"} or {"cld_full": "1.0.0"}. Other datasets are left unchanged.
     """
     shape = (max(SOURCE_IDS.values()) + 1, 3, input_dim)
     low = torch.full(shape, -torch.inf)
@@ -28,7 +29,7 @@ def build_normalization_tables(input_dim, versions):
         stats = load_stats(dataset, version)
         for elemtype, name in ELEMENT_TYPES.items():
             for column in stats[name]:
-                index = (SOURCE_IDS[dataset], elemtype, column["column"])
+                index = (SOURCE_IDS[stats_source(dataset)], elemtype, column["column"])
                 if column["clip"] is not None:
                     low[index], high[index] = column["clip"]
                 if column["log1p_scale"] is not None:
