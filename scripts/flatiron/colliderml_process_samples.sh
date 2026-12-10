@@ -12,7 +12,7 @@
 #   2. colliderml_convert.sh    one whole gen node, 64 ranks over shards 0-1000 (afterok:1)
 #      -> mlpf_parquet/clue/<sample>/
 #   3. colliderml_tfds.sh       --array=1-10  one task per TFDS config (afterok:2)
-#      -> tensorflow_datasets/colliderml/colliderml_<process>_{nopu,pu200}_pf/<config>/1.5.0
+#      -> shared/mlpf/colliderml/tfds/colliderml_<process>_{nopu,pu200}_pf/<config>/1.5.0
 # Downloads run in --lanes parallel chains (default 1): sample i waits (afterany) for sample
 # i-LANES, and each sample downloads --dl-parallel tables at once (default 1), so at most
 # LANES x DL_PARALLEL download streams run. Keep the defaults: SCC asked us (2026-10-30) to stay
