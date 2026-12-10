@@ -136,11 +136,11 @@ def test_jet_axis_acceptance_and_threshold_config_are_checked():
 
 def test_full_hgcal_forward_band_and_eta_endpoint_are_included():
     result = make_result()
-    vectors = np.array([four_vector(40, eta, phi, 40*np.cosh(eta)) for eta, phi in [(3.1,0),(-3.2,2)]])
-    result['gen'] = [Particle(i, 211, 1, p) for i,p in enumerate(vectors)]
-    result['target_p4'] = vectors.copy()
-    event = analyze_event(result,0,ResponseConfig())
-    assert event['gen_particles'] == 2
-    assert event['target_particles'] == 2
-    assert len(event['jet_matches']) == 2
-    assert all(p['response'] == pytest.approx(1) for p in event['jet_matches'])
+    vectors = np.array([four_vector(40, eta, phi, 40 * np.cosh(eta)) for eta, phi in [(3.1, 0), (-3.2, 2)]])
+    result["gen"] = [Particle(i, 211, 1, p) for i, p in enumerate(vectors)]
+    result["target_p4"] = vectors.copy()
+    event = analyze_event(result, 0, ResponseConfig())
+    assert event["gen_particles"] == 2
+    assert event["target_particles"] == 2
+    assert len(event["jet_matches"]) == 2
+    assert all(p["response"] == pytest.approx(1) for p in event["jet_matches"])

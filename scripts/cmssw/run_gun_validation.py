@@ -31,7 +31,9 @@ def prepare(directory, events, specialized_events, samples=None, threads=2, stre
         run = directory / name
         run.mkdir(exist_ok=True)
         count = events if name == "mixed" else specialized_events
-        manifest[name] = dict(**settings, events=count, antiparticles=True, threads=threads, streams=streams, first_event=first_event, directory=str(run))
+        manifest[name] = dict(
+            **settings, events=count, antiparticles=True, threads=threads, streams=streams, first_event=first_event, directory=str(run)
+        )
         sources = [SOURCE / "SinglePiFlatPt0p7To10_cfi_GEN_SIM.py", *sorted(SOURCE.glob("step2_*.py")), *sorted(SOURCE.glob("step3_*.py"))]
         for stage, source in enumerate(sources, start=1):
             text = source.read_text()

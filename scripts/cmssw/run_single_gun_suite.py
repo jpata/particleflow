@@ -39,25 +39,32 @@ def main():
         parser.error("Counts must be positive and streams must not exceed threads")
     if args.resume and args.run_dir:
         parser.error("Choose --resume or --run-dir")
-    run = (args.resume or args.run_dir or REPO / "logs/cmssw" / (
-        datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ") + "-single-guns-10000ev-8threads"
-    )).resolve()
+    run = (
+        args.resume or args.run_dir or REPO / "logs/cmssw" / (datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ") + "-single-guns-10000ev-8threads")
+    ).resolve()
     os.environ["PYTHONPATH"] = str(REPO) + os.pathsep + os.environ.get("PYTHONPATH", "")
     os.environ["MPLCONFIGDIR"] = "/tmp/particleflow-matplotlib"
     if not args.resume:
         run.mkdir(parents=True, exist_ok=False)
-        manifest = dict(events_per_species=args.events, threads=args.threads, streams=args.streams,
-                        chunk_events=args.chunk_events, pt=[0.7, 10.0], eta=[-3.0, 3.0], antiparticles=True,
-                        pileup=0, geometry="ExtendedRun4D121", samples={})
+        manifest = dict(
+            events_per_species=args.events,
+            threads=args.threads,
+            streams=args.streams,
+            chunk_events=args.chunk_events,
+            pt=[0.7, 10.0],
+            eta=[-3.0, 3.0],
+            antiparticles=True,
+            pileup=0,
+            geometry="ExtendedRun4D121",
+            samples={},
+        )
         for species_index, (name, pid) in enumerate(SPECIES.items()):
             chunks = []
             for chunk_index, first in enumerate(range(1, args.events + 1, args.chunk_events)):
                 count = min(args.chunk_events, args.events - first + 1)
                 directory = run / name / f"chunk_{chunk_index:03d}"
-                settings = dict(ids=[pid], pt=manifest["pt"], eta=manifest["eta"],
-                                seed=285001 + species_index * 1000000 + chunk_index * 10000)
-                prepared = prepare(directory, count, count, samples={name: settings},
-                                   threads=args.threads, streams=args.streams, first_event=first)
+                settings = dict(ids=[pid], pt=manifest["pt"], eta=manifest["eta"], seed=285001 + species_index * 1000000 + chunk_index * 10000)
+                prepared = prepare(directory, count, count, samples={name: settings}, threads=args.threads, streams=args.streams, first_event=first)
                 chunks.append(prepared[name])
             manifest["samples"][name] = dict(pdg_id=pid, chunks=chunks)
         save(run / "manifest.json", manifest)
@@ -82,10 +89,19 @@ def main():
             _, ok = run_sample(name, settings)
             if not ok:
                 raise RuntimeError(f"Simulation/association stage failed: {chunk}")
-            checked([sys.executable, "-m", "mlpf.data.cms.postprocessing_truth",
-                     str(chunk / "step3_inNANOAODSIM.root"), "--associations",
-                     str(chunk / "truth_postprocessing_weights.json"), "--output", str(chunk / "events.pkl")],
-                    chunk / "postprocessing_run.log")
+            checked(
+                [
+                    sys.executable,
+                    "-m",
+                    "mlpf.data.cms.postprocessing_truth",
+                    str(chunk / "step3_inNANOAODSIM.root"),
+                    "--associations",
+                    str(chunk / "truth_postprocessing_weights.json"),
+                    "--output",
+                    str(chunk / "events.pkl"),
+                ],
+                chunk / "postprocessing_run.log",
+            )
             results = pickle.loads((chunk / "events.pkl").read_bytes())
             ids = [tuple(event["event_id"]) for event in results]
             expected = set(range(settings["first_event"], settings["first_event"] + settings["events"]))
@@ -102,8 +118,15 @@ def main():
                 if path.exists():
                     path.unlink()
                     removed.append(filename)
-            save(complete, dict(events=len(results), targets=sum(int((r["target_id"] > 0).sum()) for r in results),
-                                removed_intermediates=removed, finished=datetime.now(timezone.utc).isoformat()))
+            save(
+                complete,
+                dict(
+                    events=len(results),
+                    targets=sum(int((r["target_id"] > 0).sum()) for r in results),
+                    removed_intermediates=removed,
+                    finished=datetime.now(timezone.utc).isoformat(),
+                ),
+            )
             state["samples"][name] = dict(completed_events=settings["first_event"] + settings["events"] - 1)
             save(state_path, state)
             del results, meta
@@ -118,9 +141,20 @@ def main():
         with cached.open("wb") as handle:
             pickle.dump(assigned, handle, protocol=pickle.HIGHEST_PROTOCOL)
         del assigned
-        checked([sys.executable, str(REPO / "scripts/cmssw/validate_truth_postprocessing.py"), "--sample", name,
-                 sample["chunks"][0]["directory"], "--output", str(output), "--cached-events", str(cached)],
-                run / f"{name}_validation_run.log")
+        checked(
+            [
+                sys.executable,
+                str(REPO / "scripts/cmssw/validate_truth_postprocessing.py"),
+                "--sample",
+                name,
+                sample["chunks"][0]["directory"],
+                "--output",
+                str(output),
+                "--cached-events",
+                str(cached),
+            ],
+            run / f"{name}_validation_run.log",
+        )
         validation_path = target_directory / "validation.json"
         validation = json.loads(validation_path.read_text())
         validation.pop("source_nano", None)
