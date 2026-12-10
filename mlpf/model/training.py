@@ -1383,12 +1383,13 @@ def _log_and_checkpoint_step(
                     "diagnostic/log_and_checkpoint/time_checkpoint_save", time.perf_counter() - checkpoint_start, step
                 )
 
-            # Clean up old checkpoints, keeping the last num_patience
+            # Clean up old checkpoints, keeping the last num_patience and never the one just written
             cleanup_start = time.perf_counter()
             checkpoints = sorted(Path(checkpoint_dir).glob("checkpoint-*.pth"), key=os.path.getmtime)
-            for i in range(len(checkpoints) - num_patience):
-                _logger.info(f"removing old checkpoint {checkpoints[i]}")
-                os.remove(checkpoints[i])
+            for old_checkpoint in checkpoints[: max(len(checkpoints) - num_patience, 0)]:
+                if old_checkpoint.resolve() != checkpoint_path:
+                    _logger.info(f"removing old checkpoint {old_checkpoint}")
+                    os.remove(old_checkpoint)
             if log_this_step:
                 tensorboard_writer_train.add_scalar(
                     "diagnostic/log_and_checkpoint/time_checkpoint_cleanup", time.perf_counter() - cleanup_start, step
@@ -1846,7 +1847,7 @@ def train_all_steps(
 
         deadline_reached = deadline is not None and time.monotonic() >= deadline
         final_step = step == num_steps or deadline_reached
-        # A time-bounded run also needs a reloadable checkpoint at its actual final step.
+        # Every run ends with a reloadable checkpoint at its actual final step (num_steps or the time budget).
         _log_and_checkpoint_step(
             rank,
             world_size,
@@ -1858,7 +1859,7 @@ def train_all_steps(
             task_loss_diagnostics,
             tensorboard_writer_train,
             comet_experiment,
-            None if durable else (1 if deadline is not None and final_step else checkpoint_freq),
+            None if durable else (1 if final_step else checkpoint_freq),
             checkpoint_dir,
             train_loader,
             valid_loader,
