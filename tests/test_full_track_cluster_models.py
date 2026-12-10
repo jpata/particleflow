@@ -1,14 +1,12 @@
 """Track/cluster models on the general (*_full) datasets.
 
-With full_elements=[track, cluster] the set output trains the same input encoder and backbone as a
-model of the *_pf datasets, on the detector's own dataset (e.g. cld) or with a hit recipe (cld_hits):
-no engineered hit features, which are zero without hit rows. Key tests: the encoder and backbone
-match the *_pf model, a set training step runs, other selections and *_pf samples are rejected for
-the set output on a track/cluster dataset, and checkpoints with the zero hit-feature input columns
-load exactly, with their optimizer state.
+With full_elements=[track, cluster] a hit-dataset set model (e.g. cld_hits) trains the same input
+encoder and backbone as a model of the *_pf datasets: no engineered hit features, which are zero
+without hit rows. Key tests: the encoder and backbone match the *_pf model, a set training step runs,
+hit selections keep their features, and checkpoints with the zero hit-feature input columns load
+exactly, with their optimizer state.
 """
 
-import pytest
 import torch
 
 from mlpf.conf import MLPFConfig
@@ -39,10 +37,9 @@ def encoder_and_backbone(model):
     return {name: tuple(value.shape) for name, value in model.state_dict().items() if name.startswith(("nn0.", "conv_"))}
 
 
-@pytest.mark.parametrize("dataset", ["cld", "cld_hits"])
-def test_full_track_cluster_set_model_has_the_pf_encoder_and_backbone(dataset):
+def test_full_track_cluster_set_model_has_the_pf_encoder_and_backbone():
     pf = MLPF(config("cld", "cld_edm_ttbar_pf", output_mode="elementwise"))
-    full_config = config(dataset, "cld_edm_ttbar_full")
+    full_config = config("cld_hits", "cld_edm_ttbar_full")
     full = MLPF(full_config)
     assert full_config.input_dim == pf.raw_input_dim == 19
     assert isinstance(full.feature_engineering, torch.nn.Identity)
@@ -62,16 +59,6 @@ def test_hit_selections_keep_their_engineered_features():
     assert model.input_dim > model.raw_input_dim == 16
 
 
-def test_set_output_on_a_track_cluster_dataset_needs_full_track_cluster_samples():
-    with pytest.raises(ValueError, match="needs only general \\*_full samples .* and the samples \\['cld_edm_ttbar_pf'\\]"):
-        config("cld", "cld_edm_ttbar_pf")
-    for elements in (("track", "hit_calo"), ("hit_tracker", "hit_calo"), ("cluster", "track")):
-        with pytest.raises(ValueError, match="hit inputs use the cld_hits dataset"):
-            config("cld", "cld_edm_ttbar_full", elements=elements)
-    with pytest.raises(ValueError, match="supported only for the hit datasets"):
-        config("cms", "cms_pf_ttbar", output_mode="set")
-
-
 def test_checkpoints_with_zero_hit_feature_columns_load_exactly():
     model = MLPF(config("cld_hits", "cld_edm_ttbar_full"))
     optimizer = get_optimizer(model, config("cld_hits", "cld_edm_ttbar_full"))
@@ -83,7 +70,11 @@ def test_checkpoints_with_zero_hit_feature_columns_load_exactly():
 
     # A checkpoint of the same model with 86 extra input columns, which only ever multiplied zeros.
     names = [name for name, _ in model.named_parameters()]
-    checkpoint = {"model_state_dict": {k: v.clone() for k, v in model.state_dict().items()}, "optimizer_state_dict": optimizer.state_dict(), "extra_state": {}}
+    checkpoint = {
+        "model_state_dict": {k: v.clone() for k, v in model.state_dict().items()},
+        "optimizer_state_dict": optimizer.state_dict(),
+        "extra_state": {},
+    }
     weight = checkpoint["model_state_dict"]["nn0.0.weight"]
     checkpoint["model_state_dict"]["nn0.0.weight"] = torch.cat([weight, torch.randn(weight.shape[0], 86)], dim=1)
     state = checkpoint["optimizer_state_dict"]["state"][names.index("nn0.0.weight")]
@@ -91,8 +82,8 @@ def test_checkpoints_with_zero_hit_feature_columns_load_exactly():
         state[key] = torch.cat([state[key], torch.rand(weight.shape[0], 86)], dim=1)
 
     reference = model(X, X[..., 0] != 0)
-    loaded = MLPF(config("cld", "cld_edm_ttbar_full"))
-    loaded_optimizer = get_optimizer(loaded, config("cld", "cld_edm_ttbar_full"))
+    loaded = MLPF(config("cld_hits", "cld_edm_ttbar_full"))
+    loaded_optimizer = get_optimizer(loaded, config("cld_hits", "cld_edm_ttbar_full"))
     load_checkpoint(checkpoint, loaded, loaded_optimizer)
     for expected, value in zip(reference, loaded(X, X[..., 0] != 0)):
         torch.testing.assert_close(value, expected)

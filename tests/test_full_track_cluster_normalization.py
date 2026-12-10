@@ -50,10 +50,10 @@ def synthetic_stats(tmp_path, monkeypatch):
     write_stats("clic_full", "1.0.0", 0.0)
 
 
-def full_config(samples, elements=("track", "cluster"), feature_bag=True, dataset="cld_hits"):
+def full_config(samples, elements=("track", "cluster"), feature_bag=True):
     return MLPFConfig.model_validate(
         {
-            "dataset": dataset,
+            "dataset": "cld_hits",
             "data_dir": "/tmp",
             "full_elements": list(elements),
             "model": {
@@ -83,9 +83,8 @@ def test_full_tracks_and_clusters_have_the_track_cluster_layout(source):
         assert set(names[len(features[kind]) :]) <= {"Null"}
 
 
-@pytest.mark.parametrize("dataset", ["cld", "cld_hits"])
-def test_set_model_with_feature_bag_and_normalization_on_full_tracks_and_clusters(synthetic_stats, dataset):
-    config = full_config(["cld_edm_ttbar_full", "clic_edm_qq_full"], dataset=dataset)
+def test_set_model_with_feature_bag_and_normalization_on_full_tracks_and_clusters(synthetic_stats):
+    config = full_config(["cld_edm_ttbar_full", "clic_edm_qq_full"])
     assert config.dataset_versions() == {"cld": "1.0.0", "clic": "1.0.0"}
     assert config.normalization_versions() == {"cld_full": "1.0.0", "clic_full": "1.0.0"}
     assert config.input_dim == 19 and config.elemtypes_nonzero == [1, 2]
