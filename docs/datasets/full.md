@@ -191,10 +191,11 @@ features. Batches expose the labels as `batch.ylabel`.
 ### Tracks and clusters
 
 `full_elements: [track, cluster]` gives the column layout of the detector's
-track/cluster (`*_pf`) datasets: tracks are type 1 and clusters type 2. Without
-hit elements no hit features are engineered, so a hit recipe with
-`--full_elements [track,cluster]` has the input encoder and backbone of a `*_pf`
-model with the same model settings.
+track/cluster (`*_pf`) datasets: tracks are type 1 and clusters type 2. Engineered
+hit features exist only on hit rows, so selections without hits must set
+`--model.hit_feature_engineering.enabled false` (the configuration is rejected
+otherwise). A hit recipe with `--full_elements [track,cluster]` then has the
+input encoder and backbone of a `*_pf` model with the same model settings.
 Input normalization and the feature bag apply, with the statistics of the
 general dataset (`<detector>_full_<version>.yaml`). Checkpoints of these
 selections that still have the all-zero hit-feature input columns load

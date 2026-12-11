@@ -62,6 +62,7 @@ def full_config(samples, elements=("track", "cluster"), feature_bag=True):
                 "input_encoding": "split",
                 "input_normalization": True,
                 "feature_bag": feature_bag,
+                "hit_feature_engineering": {"enabled": any(kind.startswith("hit_") for kind in elements)},
                 "attention": {"num_convs": 1, "num_heads": 2, "head_dim": 8, "attention_type": "simple"},
                 "set_decoder": {"num_slots": 4, "num_layers": 1, "num_heads": 2},
             },

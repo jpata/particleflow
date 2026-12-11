@@ -3,10 +3,11 @@
 With full_elements=[track, cluster] a hit-dataset set model (e.g. cld_hits) trains the same input
 encoder and backbone as a model of the *_pf datasets: no engineered hit features, which are zero
 without hit rows. Key tests: the encoder and backbone match the *_pf model, a set training step runs,
-hit selections keep their features, and checkpoints with the zero hit-feature input columns load
+hit features without hit inputs are an error, hit selections keep their features, and checkpoints with the zero hit-feature input columns load
 exactly, with their optimizer state.
 """
 
+import pytest
 import torch
 
 from mlpf.conf import MLPFConfig
@@ -20,13 +21,17 @@ from tests.test_set_prediction import REGRESSION_WEIGHTS, make_target_tensor
 MODEL = {"type": "attention", "input_encoding": "split", "attention": {"num_convs": 1, "num_heads": 2, "head_dim": 8, "attention_type": "simple"}}
 
 
+def has_hits(elements):
+    return any(kind.startswith("hit_") for kind in elements)
+
+
 def config(dataset, sample, elements=("track", "cluster"), output_mode="set", **model):
     return MLPFConfig.model_validate(
         {
             "dataset": dataset,
             "data_dir": "/tmp",
             "full_elements": list(elements),
-            "model": {**MODEL, "output_mode": output_mode, **model},
+            "model": {**MODEL, "output_mode": output_mode, "hit_feature_engineering": {"enabled": has_hits(elements)}, **model},
             "conv_type": "attention",
             "test_dataset": {sample: {"version": "1.0.0", "splits": ["1"]}},
         }
@@ -52,6 +57,14 @@ def test_full_track_cluster_set_model_has_the_pf_encoder_and_backbone():
     loss, _, _, _, _, _ = model_step(PFBatch(X=X, ytarget_set=make_target_tensor(num_targets=2)), full, None, REGRESSION_WEIGHTS)
     loss.backward()
     assert torch.isfinite(loss) and full.nn0[0].weight.grad is not None
+
+
+@pytest.mark.parametrize("elements", [("track", "cluster"), ("cluster",)])
+def test_hit_features_without_hits_are_rejected(elements):
+    with pytest.raises(
+        ValueError, match="has no hits, so the engineered hit features would be all zeros: set model.hit_feature_engineering.enabled false"
+    ):
+        config("cld_hits", "cld_edm_ttbar_full", elements=elements, hit_feature_engineering={"enabled": True})
 
 
 def test_hit_selections_keep_their_engineered_features():

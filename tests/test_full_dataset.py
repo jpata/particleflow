@@ -320,7 +320,9 @@ def test_grouping_origins():
         hit_grouping_loss(grouping, batch, matches, origins=[ORIGIN_PRIMARY])
 
 
-def full_model_config(elements, hit_features=True):
+def full_model_config(elements, hit_features=None):
+    # hit features by default exactly when the selection has hits; without hits they are rejected
+    hit_features = any(kind.startswith("hit_") for kind in elements) if hit_features is None else hit_features
     from mlpf.conf import MLPFConfig
 
     samples = {"physical": {"batch_size": 1, "samples": {"cld_edm_ttbar_full": {"version": "1.0.0", "splits": ["10"]}}}}

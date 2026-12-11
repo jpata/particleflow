@@ -1840,6 +1840,12 @@ class MLPFConfig(BaseModel):
         widths = FULL_ELEMENT_WIDTHS_BY_SOURCE.get(self.dataset.value.split("_")[0], FULL_ELEMENT_WIDTHS)
         if self.input_dim is None:
             self.input_dim = max(widths[kind] for kind in self.full_elements)
+        # Hit features exist only on hit rows: selections without hits would get only all-zero columns.
+        if self.model.hit_feature_engineering.enabled and not set(self.full_elements) & {"hit_tracker", "hit_calo"}:
+            raise ValueError(
+                f"full_elements={self.full_elements} has no hits, so the engineered hit features would be all zeros: "
+                "set model.hit_feature_engineering.enabled false"
+            )
         if self.elemtypes_nonzero is None:
             self.elemtypes_nonzero = list(range(1, len(self.full_elements) + 1))
 
