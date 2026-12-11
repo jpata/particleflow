@@ -551,6 +551,10 @@ def find_scenario_continuation(job, platform):
             # Older manifests retain the original defaults for these settings.
             for field in ("validation_particle_metrics_max_events", "train_fraction", "valid_test_split"):
                 saved_config.setdefault(field, MLPFConfig.model_fields[field].default)
+            for section in ("train_dataset", "valid_dataset"):
+                for groups in (saved_config.get(section) or {}).values():
+                    for group in groups.values():
+                        group.setdefault("train_fraction", None)
             saved_config.pop("prefetch_factor", None)
         if (
             saved_job.get("scenario_name") != job.scenario_name

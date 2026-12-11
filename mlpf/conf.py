@@ -1457,6 +1457,9 @@ class PhysicalDataset(BaseModel):
     model_config = ConfigDict(extra="forbid")
     batch_size: int = 1
     weight: Optional[float] = Field(default=None, gt=0.0)
+    train_fraction: Optional[float] = Field(
+        default=None, gt=0.0, le=1.0, description="Fraction of each training configuration of this group to keep; None uses the global train_fraction"
+    )
     samples: Dict[str, DatasetSample]
 
 
@@ -1611,6 +1614,7 @@ def _build_physical_dataset_config(dataset_input, dataset_name, config):
         dataset_config[dataset_name][physical_name] = {
             "batch_size": physical_config.get("batch_size", config.get("batch_size", 1)),
             "weight": physical_config.get("weight"),
+            "train_fraction": physical_config.get("train_fraction"),
             "samples": samples,
         }
     return dataset_config
@@ -1759,7 +1763,12 @@ class MLPFConfig(BaseModel):
 
     # Sample limits
     ntrain: Optional[int] = None  # number of training events
-    train_fraction: float = Field(default=1.0, gt=0.0, le=1.0, description="Fraction of each training configuration to keep after sample limits")
+    train_fraction: float = Field(
+        default=1.0,
+        gt=0.0,
+        le=1.0,
+        description="Fraction of each training configuration to keep after sample limits, unless the train group sets its own",
+    )
     nvalid: Optional[int] = None  # number of validation events, ran at periodic intervals during training
     ntest: Optional[int] = None  # number of testing events, ran at the end of the training
     # Split the held-out TFDS "test" split of every configuration by event index: even events validate, odd events test.
@@ -1882,7 +1891,7 @@ class MLPFConfig(BaseModel):
 
     @model_validator(mode="after")
     def validate_dataset_weights(self) -> "MLPFConfig":
-        """Step weights go on every train group of a detector or on none, and never on validation groups."""
+        """Step weights go on every train group of a detector or on none; weights and train fractions never go on validation groups."""
         for detector, groups in (self.train_dataset or {}).items():
             weights = {name: group.weight for name, group in groups.items()}
             if len({weight is None for weight in weights.values()}) > 1:
@@ -1891,6 +1900,9 @@ class MLPFConfig(BaseModel):
             weighted = [name for name, group in groups.items() if group.weight is not None]
             if weighted:
                 raise ValueError(f"weight only applies to train groups, but valid_dataset.{detector} sets it on {weighted}")
+            subsampled = [name for name, group in groups.items() if group.train_fraction is not None]
+            if subsampled:
+                raise ValueError(f"train_fraction only applies to train groups, but valid_dataset.{detector} sets it on {subsampled}")
         return self
 
     def flatten_config(self, prefix=""):
