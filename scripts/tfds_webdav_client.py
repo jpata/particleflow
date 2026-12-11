@@ -22,6 +22,7 @@ from mlpf.data.webdav_client import (
     file_digest,
     https_url,
     parse_listing,
+    put_with_curl,
     retry,
     safe_component,
 )
@@ -42,6 +43,7 @@ __all__ = [
     "file_digest",
     "https_url",
     "parse_listing",
+    "put_with_curl",
     "retry",
     "safe_component",
 ]

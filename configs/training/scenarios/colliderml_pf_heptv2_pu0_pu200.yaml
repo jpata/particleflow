@@ -1,0 +1,44 @@
+# Train independent HEPTv2 track-and-cluster models on ColliderML PU0 and PU200.
+name: colliderml_pf_heptv2_pu0_pu200
+spec_file: particleflow_spec.yaml
+production_name: colliderml
+
+variants:
+  pu0:
+    model_name: pyg-colliderml-v1
+  pu200:
+    model_name: pyg-colliderml-pu200-v1
+
+seeds: [12345]
+
+training:
+  global_batch_size: 8
+  parameters:
+    lr: 0.0002
+    num_steps: 100000
+    val_freq: 10000
+    checkpoint_freq: 10000
+    nvalid: 512
+    ntest: 512
+    sampler_mode: interleaved-shards
+    pad_to_multiple_elements: 128
+    make_plots: true
+    load: null
+
+common_overrides:
+  model.type: heptv2
+  model.attention: null
+  model.heptv2.embedding_dim: 512
+  model.heptv2.width: 512
+  model.heptv2.num_convs: 3
+  model.heptv2.num_heads: 16
+  model.heptv2.dropout_ff: 0.0
+  model.heptv2.block_size: 128
+  model.heptv2.deterministic_hashing: true
+  model.heptv2.activation_checkpointing: true
+
+allowed_variant_differences:
+  - enabled_test_datasets
+  - train_dataset
+  - valid_dataset
+  - test_dataset

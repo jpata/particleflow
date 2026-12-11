@@ -46,14 +46,16 @@ These datasets have passed software and workflow checks, not physics
 validation. In particular, IDEA's fitted-track efficiency and the 91 GeV
 samples for all detectors still need to be qualified.
 
+(running-on-tallinn)=
 ## Running on Tallinn
 
-Build the simulation software once per host, following the
-[simulation build instructions](../../mlpf/data/key4hep/gen/README.md). The
-build uses the `mlpf/data/key4hep/gen` submodule at the commit pinned in this
-repository; it installs the patched ILD mass refitter and downloads the IDEA
-tracking model, which jobs then use automatically. Do not rebuild the shared
-libraries while production jobs are running.
+The four detectors share the development image at
+`mlpf/data/key4hep/gen/.local/key4hep-dev.sif`. Follow the
+[simulation build instructions](../../mlpf/data/key4hep/gen/README.md)
+with this image path and the pinned submodule's `idea/AlmaLinux9.def` recipe.
+Build the overlays and tracking model once for the pinned runtime. The jobs
+load the patched ILD refitter and the IDEA tracking model from that installation.
+Schedule any rebuild between production runs.
 
 From the repository root:
 
@@ -142,3 +144,173 @@ Each job attempt writes its logs to
 means that stage did not start. The Slurm output names the log directory and
 contains wrapper and output-validation errors. Jobs remove their node-local
 scratch directory on exit.
+
+(produce-paired-tfds-directly-on-tallinn)=
+## Produce paired TFDS directly on Tallinn
+
+Use the direct Snakemake runner to extend **one detector and sample at a time**
+when the only new data you need to keep are the final `_pf` and `_full` TFDS
+datasets. The target counts the same accepted events in both views, summed
+over configurations and splits. One million events means one million in each
+view, including the accepted events from existing ROOT files.
+
+The runner reads the original ROOT files in place and preserves their legacy
+train/test assignments. It simulates missing and new seeds on job scratch and
+converts them directly to paired ArrayRecord chunks without writing new
+Parquet. It retries failed generation and schedules additional seeds from a
+disjoint reserve block if needed. The chunks stay on shared storage until
+both views are repacked and verified, then the runner removes them. Budget for
+the chunks and the TFDS shards to coexist during repacking.
+
+### Prepare and launch
+
+Use the [Tallinn setup](#running-on-tallinn), including the pinned
+`key4hep-dev.sif` generation image and the Pixi environment. Check that the
+active site is `tallinn` in `particleflow_spec.yaml`, and that its analysis
+container, legacy ROOT directory, shared storage, and scratch paths are
+available from compute nodes. Pass `--generation-image /path/to/key4hep-dev.sif`
+to both the canary and production if the image is not at the configured path.
+Keep the checkout and images available and unchanged while the jobs run.
+
+The example below produces **CLD inclusive qq at 365 GeV**
+(`p8_ee_qq_ecm365`). Use the detector and sample keys in
+`particleflow_spec.yaml` for another run. All 1M CLD samples, including qq and
+ttbar, use **3.5.0 for `_pf` and 1.1.0 for `_full`**. Increment each view
+once per release, not once per sample. The runner sets the versions in
+[`key4hep_tfds.py`](../../mlpf/snakemake/key4hep_tfds.py), independently of
+the legacy 50k versions. Keep the 100k and 1M outputs in separate TFDS roots
+even though they share version numbers.
+
+From the repository root, preview a 500-job slice of the graph:
+
+```bash
+detector=cld
+sample=qq
+events=1000000
+sample_args=("$detector" "$sample" --events "$events")
+run_args=("${sample_args[@]}" --jobs 500 --chunk-runtime 480)
+pixi run python3 -m mlpf.snakemake.key4hep_tfds "${run_args[@]}" \
+  --wave-seeds 5000 --dry-run
+```
+
+In the same shell, submit a one-seed canary and then the production driver.
+Both use `main`. Specify the partition and time explicitly because the
+driver wrapper has different defaults.
+
+```bash
+mkdir -p logs_slurm
+canary=$(sbatch --parsable --partition=main --time=02:00:00 \
+  --job-name="$detector-$sample-tfds-canary" scripts/tallinn/key4hep_tfds_driver.sh \
+  "${sample_args[@]}" --canary)
+canary=${canary%%;*}
+
+driver=$(sbatch --parsable --partition=main --time=2-00:00:00 \
+  --dependency="afterok:$canary" --kill-on-invalid-dep=yes \
+  --job-name="$detector-$sample-tfds-1m" scripts/tallinn/key4hep_tfds_driver.sh \
+  "${run_args[@]}")
+driver=${driver%%;*}
+printf 'Canary %s, driver %s\n' "$canary" "$driver"
+```
+
+The canary should report `Generation canary passed` with 10 paired records
+for this CLD sample. The driver starts only after the canary succeeds.
+Snakemake keeps up to 500 workers queued or running on the detector's
+configured partition (`main` for CLD). Each CLD worker handles 10 seeds of
+10 events, with an eight-hour time limit in this example. The production
+command omits `--wave-seeds` so Snakemake can keep the worker slots filled
+until the initial wave drains. Later waves make up the shortfall.
+Use `--wave-seeds N` to cap a wave at N seeds if needed. Smaller waves
+drain before the next starts and do not reduce the final repacking footprint.
+
+### Monitor, resume, and verify
+
+```bash
+squeue --jobs="$canary,$driver"
+squeue --user="$USER" --partition=main
+sacct -X --jobs="$canary,$driver" --format=JobID,State,Elapsed,ExitCode
+tail -n 40 "logs_slurm/key4hep_tfds_driver_${driver}.log"
+```
+
+The work directory is
+`<storage_root>/.key4hep_tfds/<detector>/<sample>/<events>/`, where
+`storage_root` comes from the active site in `particleflow_spec.yaml`.
+`plan.json` records the release versions, paths and resources. The driver
+log names the individual Slurm logs under `.snakemake/slurm_logs/`. Between
+wave summaries in the driver log, sum the accepted events from
+`chunks/*/receipt.json` to measure progress:
+
+```bash
+storage_root=/local/YOUR_ACCOUNT/mlpf  # Replace with the configured path.
+work="$storage_root/.key4hep_tfds/$detector/$sample/$events"
+python3 - "$work" <<'PY'
+import json
+import sys
+from pathlib import Path
+
+work = Path(sys.argv[1])
+plan = json.loads((work / "plan.json").read_text())
+published = work / "published.json"
+if published.is_file():
+    result = json.loads(published.read_text())
+    for view, dataset in plan["datasets"].items():
+        counts = [
+            sum(splits.values()) for path, splits in result["datasets"].items()
+            if Path(path).parents[1].name.endswith(f"_{view}")
+            and Path(path).name == dataset["version"]
+        ]
+        assert len(counts) == len(dataset["config_ids"]), (view, counts)
+        assert sum(counts) == plan["events"], (view, counts)
+        print(f"{view} {dataset['version']}: {sum(counts):,} published events")
+else:
+    accepted = sum(
+        len(json.loads(path.read_text())["events"])
+        for path in work.glob("chunks/*/receipt.json")
+    )
+    print(f"{accepted:,} / {plan['events']:,} paired events in completed chunks")
+print("TFDS root:", plan["output_root"])
+PY
+```
+
+Estimate events per hour from two readings during steady-state generation.
+Reusing old ROOT files is faster than simulating new seeds. Allow additional
+time for the last workers, top-ups and repacking after generation.
+
+If the driver fails or reaches its time limit, check its log and wait for any
+remaining workers from that attempt to exit. Resubmit the same production
+command without the canary dependency. Keep the work directory, plan and
+chunk receipts intact so completed chunks can be reused. Resume the active
+sample before starting a different one in the same work root. To run samples
+concurrently, give each driver its own `--work-root` and budget shared
+storage for all active samples.
+
+For 1M CLD, the final root is
+`<storage_root>/cld/v1.4.0/events_1000000/tfds/`. Expect ten configurations
+each under `cld_edm_qq_pf/<config>/3.5.0/` and
+`cld_edm_qq_full/<config>/1.1.0/`. A successful driver exit and
+`published.json` mean the publisher checked the count and read a record from
+each train and test split. Verify that both views total the requested event
+count with the command above. Run `du -sh` on the two dataset directories to
+check their disk use.
+
+For a 100k run, set `events=100000` before building the argument arrays.
+Its default TFDS root ends in `v1.4.0/100k/tfds/`. For a small integration
+test without simulation, pass `--legacy-only --events 100 --configs 1
+--legacy-dir /path/to/legacy/root` and use separate `--work-root` and
+`--output-root` directories.
+
+### Continue a run staged to Grid WebDAV
+
+For a run staged by the [LUMI direct workflow](../../lumi-gen/README.md),
+append `--import-grid-run "$grid_run_url"` to the Tallinn production
+arguments, not to the canary. Set `grid_run_url` to the run-ID collection
+itself, above the numbered chunk directories. Use the same detector, sample
+and seeds per worker as the source, keep the default wave size, and use a
+valid [Grid proxy](webdav.md#setup).
+
+The importer verifies the size, MD5 and record count for both files in each
+pair. Without the source receipts, it only reuses chunks with every expected
+entry, whose seed and entry IDs can be recovered in writer order. The
+original local ROOT files supply the legacy seed range. Snakemake schedules
+any remaining gaps and uses reserve seeds to reach the full target.
+`grid_import.json` reports the import result. Keep the same import URL when
+resuming. Allow shared space for the imported chunks and the TFDS repack.
