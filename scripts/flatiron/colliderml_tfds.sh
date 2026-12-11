@@ -54,7 +54,7 @@ PROCESS="${SAMPLE%_*}"
 PU="${SAMPLE##*_}"
 MANUAL_DIR="${2:-/mnt/ceph/users/ewulff/data/colliderml/mlpf_parquet/clue/${SAMPLE}}"
 VIEW="${3:-pf}"
-TFDS_DATA_DIR="/mnt/ceph/users/ewulff/tensorflow_datasets/colliderml"
+TFDS_DATA_DIR="/mnt/ceph/users/ewulff/shared/mlpf/colliderml/tfds"
 
 case "${VIEW}:${PU}" in
     pf:pu0) BUILDER="mlpf/heptfds/colliderml_pf/${PROCESS}" ;;

@@ -14,7 +14,14 @@ from mlpf.model.losses import make_task_loss_weighter
 from mlpf.logger import _logger, _configLogger
 from mlpf.model.PFDataset import get_interleaved_dataloaders
 from mlpf.utils import create_comet_experiment
-from mlpf.model.training import get_optimizer, restore_checkpoint, restore_loader_states, seed_everything, train_all_steps
+from mlpf.model.training import (
+    check_checkpoint_valid_test_split,
+    get_optimizer,
+    restore_checkpoint,
+    restore_loader_states,
+    seed_everything,
+    train_all_steps,
+)
 from mlpf.conf import MLPFConfig
 
 from mlpf.model.utils import (
@@ -351,6 +358,7 @@ def train_ray_trial(config, args, outdir=None):
     elif mlpf_config.load:
         _logger.info(f"Loading checkpoint from {mlpf_config.load}")
         checkpoint = torch.load(mlpf_config.load, map_location=torch.device(rank))
+        check_checkpoint_valid_test_split(checkpoint, mlpf_config)
         start_step = restore_checkpoint(checkpoint, model, optimizer, lr_schedule, mlpf_config, weights_only=mlpf_config.load_weights_only)
         if not mlpf_config.load_weights_only:
             restore_loader_states(loaders, checkpoint, mlpf_config)

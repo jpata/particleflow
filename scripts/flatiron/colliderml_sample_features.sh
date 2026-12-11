@@ -10,7 +10,7 @@ set -euo pipefail
 
 NUM_EVENTS="${1:-100}"
 OUT="${2:-local_test_data/colliderml_sample_comparison}"
-TFDS_DIR=/mnt/ceph/users/ewulff/tensorflow_datasets/colliderml
+TFDS_DIR=/mnt/ceph/users/ewulff/shared/mlpf/colliderml/tfds
 CONFIG=1
 VERSION=1.5.0
 export PYTHONPATH="$(pwd)"

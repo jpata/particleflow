@@ -102,6 +102,7 @@ def _mixed_model(dataset, elements, encoding="categorical"):
                 "type": "heptv2",
                 "output_mode": "set",
                 "hit_type_encoding": encoding,
+                "hit_feature_engineering": {"enabled": any(kind.startswith("hit_") for kind in elements)},
                 "heptv2": {"num_convs": 1, "num_heads": 2, "embedding_dim": 16, "width": 16, "block_size": 8, "dropout_ff": 0.0},
                 "set_decoder": {"num_slots": 4, "num_layers": 1, "num_heads": 2, "query_init": "input-conditioned"},
             },

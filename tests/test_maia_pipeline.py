@@ -7,7 +7,12 @@ import pytest
 
 from mlpf.conf import Dataset, MLPFConfig, dataset_source_id
 from mlpf.heptfds.edm4hep_utils.utils_pf import N_X_FEATURES, N_Y_FEATURES, prepare_data_clic
+from mlpf.heptfds.maia_full.qq import MaiaEdmQqFull
+from mlpf.heptfds.maia_full.ttbar import MaiaEdmTtbarFull
+from mlpf.heptfds.maia_full.vbf_hbb import MaiaEdmVbfHbbFull
+from mlpf.heptfds.maia_pf_edm4hep.qq import MaiaEdmQqPf
 from mlpf.heptfds.maia_pf_edm4hep.ttbar import MaiaEdmTtbarPf
+from mlpf.heptfds.maia_pf_edm4hep.vbf_hbb import MaiaEdmVbfHbbPf
 from scripts.build_colliderml_comparison_tfds import write_smoke_shards
 
 
@@ -35,6 +40,19 @@ def test_maia_builder_serializes_common_tensor_contract(tmp_path):
     for key, value in event.items():
         np.testing.assert_array_equal(value, restored[key])
     assert builder.name == "maia_edm_ttbar_pf"
+
+
+@pytest.mark.parametrize("process,pf_cls,full_cls", [("vbf_hbb", MaiaEdmVbfHbbPf, MaiaEdmVbfHbbFull), ("qq", MaiaEdmQqPf, MaiaEdmQqFull)])
+def test_maia_process_builders_share_the_ttbar_schema(process, pf_cls, full_cls, tmp_path):
+    pf, full = pf_cls(config="10", data_dir=str(tmp_path)), full_cls(config="10", data_dir=str(tmp_path))
+    ttbar_pf, ttbar_full = MaiaEdmTtbarPf(config="10", data_dir=str(tmp_path)), MaiaEdmTtbarFull(config="10", data_dir=str(tmp_path))
+    assert (pf.name, full.name) == (f"maia_edm_{process}_pf", f"maia_edm_{process}_full")
+    assert (pf.version, full.version) == (ttbar_pf.version, ttbar_full.version)
+    assert pf.info.features.get_serialized_info() == ttbar_pf.info.features.get_serialized_info()
+    assert full.info.features.get_serialized_info() == ttbar_full.info.features.get_serialized_info()
+    assert pf.info.metadata == ttbar_pf.info.metadata
+    assert full.info.metadata["sample"] == process
+    assert dataset_source_id(pf.name) == dataset_source_id(full.name) == dataset_source_id("maia_edm_ttbar_pf")
 
 
 @pytest.mark.parametrize("record_layout", [False, True])

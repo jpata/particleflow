@@ -2,11 +2,15 @@
 
 MAIA provides a track/cluster workflow for a muon-collider detector study. Conversion, TFDS building, and local CPU training are implemented, but data validation retains failed gates and incomplete detector metadata.
 
-## Physics sample
+## Physics samples
 
 | Physics sample | TFDS dataset | Schema version | Model recipe |
 |---|---|---|---|
 | Top-quark pairs | `maia_edm_ttbar_pf` | 1.4.0 | `pyg-maia-v1` |
+| VBF Higgs, H → bb̄ | `maia_edm_vbf_hbb_pf` | 1.4.0 | None yet |
+| Light- and b-quark pairs, m(qq̄) > 1 TeV | `maia_edm_qq_pf` | 1.4.0 | None yet |
+
+All three are 10 TeV μ⁺μ⁻ samples of the [maia_mlpf_datasets](https://github.com/alexandertuna/maia_mlpf_datasets) production, which selects the process with `MAIA_MLPF_PROCESS` (`ttbar`, `vbf_hbb` or `qq`). `vbf_hbb` is μ⁺μ⁻ → H νν̄ through W⁺W⁻ fusion, the main Higgs production at 10 TeV, with jets of about 60 GeV. `qq` is s-channel γ*/Z → qq̄ (q = d u s c b); its m(qq̄) > 1 TeV cut removes the events that initial-state radiation returns to the Z, which leave almost nothing in the detector. Each has a general dataset with the same name ending in `_full`.
 
 Versions 1.3.0 and later are converted from the MuColl v3.2 reconstruction (`--detector maia`); earlier versions came from MuColl v2.9, which `--detector maia_v29` still reads. The v3.2 reconstruction has no dQdx collection, so from 1.4.0 the track `dEdx` is computed from the track's tracker hits: the mean of the lowest 70% of the hits' energy deposits per path length through the sensor, in MeV/cm (about 2.6 for a minimum-ionizing track), and `dEdxError` is its standard error.
 

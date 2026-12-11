@@ -60,6 +60,7 @@ from mlpf.model.utils import (
     unpack_predictions,
     unpack_target,
     load_checkpoint,
+    drop_zero_hit_feature_columns,
     load_model_weights,
     TASK_LOSS_WEIGHER_PREFIX,
     save_checkpoint,
@@ -1383,12 +1384,13 @@ def _log_and_checkpoint_step(
                     "diagnostic/log_and_checkpoint/time_checkpoint_save", time.perf_counter() - checkpoint_start, step
                 )
 
-            # Clean up old checkpoints, keeping the last num_patience
+            # Clean up old checkpoints, keeping the last num_patience; the one just written is never removed
             cleanup_start = time.perf_counter()
             checkpoints = sorted(Path(checkpoint_dir).glob("checkpoint-*.pth"), key=os.path.getmtime)
-            for i in range(len(checkpoints) - num_patience):
-                _logger.info(f"removing old checkpoint {checkpoints[i]}")
-                os.remove(checkpoints[i])
+            for old_checkpoint in checkpoints[: max(len(checkpoints) - num_patience, 0)]:
+                if old_checkpoint.resolve() != checkpoint_path:
+                    _logger.info(f"removing old checkpoint {old_checkpoint}")
+                    os.remove(old_checkpoint)
             if log_this_step:
                 tensorboard_writer_train.add_scalar(
                     "diagnostic/log_and_checkpoint/time_checkpoint_cleanup", time.perf_counter() - cleanup_start, step
@@ -1552,7 +1554,8 @@ def _run_validation_cycle(
     testing_start = time.perf_counter()
     log_memory("run_test_start", rank, tensorboard_writer_valid, step)
     for sample in test_samples:
-        run_test(rank, world_size, config, outdir, model, sample, testdir_name, dtype)
+        # Training never reads the test half: with valid_test_split these plots use the validation half.
+        run_test(rank, world_size, config, outdir, model, sample, testdir_name, dtype, split="valid")
     log_memory("run_test_end", rank, tensorboard_writer_valid, step)
     testing_time = time.perf_counter() - testing_start
 
@@ -1846,7 +1849,7 @@ def train_all_steps(
 
         deadline_reached = deadline is not None and time.monotonic() >= deadline
         final_step = step == num_steps or deadline_reached
-        # A time-bounded run also needs a reloadable checkpoint at its actual final step.
+        # Every run ends with a reloadable checkpoint at its actual final step (num_steps or the time budget).
         _log_and_checkpoint_step(
             rank,
             world_size,
@@ -1858,7 +1861,7 @@ def train_all_steps(
             task_loss_diagnostics,
             tensorboard_writer_train,
             comet_experiment,
-            None if durable else (1 if deadline is not None and final_step else checkpoint_freq),
+            None if durable else (1 if final_step else checkpoint_freq),
             checkpoint_dir,
             train_loader,
             valid_loader,
@@ -1928,7 +1931,7 @@ def train_all_steps(
 
 
 @record_phase("testing")
-def run_test(rank, world_size, config: MLPFConfig, outdir, model, sample, testdir_name, dtype):
+def run_test(rank, world_size, config: MLPFConfig, outdir, model, sample, testdir_name, dtype, split="test"):
     batch_size = config.test_dataset[sample].batch_size * config.gpu_batch_multiplier
     version = config.test_dataset[sample].version
 
@@ -1949,7 +1952,7 @@ def run_test(rank, world_size, config: MLPFConfig, outdir, model, sample, testdi
         ds = PFDataset(
             config.data_dir_for(sample),
             f"{sample}/{split_config}:{version}",
-            "test",
+            split,
             num_samples=ntest,
             pad_to_multiple=config.pad_to_multiple_elements,
             feature_dim=config.input_dim,
@@ -1957,6 +1960,7 @@ def run_test(rank, world_size, config: MLPFConfig, outdir, model, sample, testdi
             build_target_set=config.model.output_mode == OutputMode.SET,
             full_elements=config.full_elements,
             include_full_truth=include_full_truth,
+            valid_test_split=config.valid_test_split,
         ).ds
         dataset.append(ds)
     ds = torch.utils.data.ConcatDataset(dataset)
@@ -2040,12 +2044,24 @@ def run_test(rank, world_size, config: MLPFConfig, outdir, model, sample, testdi
         dist.barrier()  # block until all workers finished executing run_predictions()
 
 
+def check_checkpoint_valid_test_split(checkpoint, config: MLPFConfig):
+    # A resume or test must use the same held-out split as the training run; a fine-tune starts a new run.
+    if config.load_weights_only:
+        return
+    trained_with_split = (checkpoint.get("extra_state", {}).get("valid_loader_state_dict") or {}).get("valid_test_split", False)
+    if trained_with_split and not config.valid_test_split:
+        raise ValueError("The checkpoint was trained with valid_test_split; pass --valid_test_split true to test on the test half only")
+    if config.valid_test_split and not trained_with_split:
+        _logger.warning("valid_test_split is on, but the checkpoint was validated on every held-out event, including the test half", color="red")
+
+
 def restore_checkpoint(checkpoint, model, optimizer, lr_schedule, config: MLPFConfig, weights_only=False):
     """Loads the model weights from checkpoint and, unless weights_only, the training state (optimizer, RNG, LR schedule).
 
     Returns the step to start training from: the one after the checkpoint's, or 1 (as for a fresh run) if weights_only.
     """
     model_module = model.module if hasattr(model, "module") else model
+    drop_zero_hit_feature_columns(checkpoint, model_module)
     model_state_dict = model_module.state_dict()
     checkpoint_state_dict = checkpoint["model_state_dict"]
     if weights_only:
@@ -2170,6 +2186,7 @@ def run(
     if config.load:
         with benchmark_phase("checkpoint_load", path=str(config.load), bytes=Path(config.load).stat().st_size):
             checkpoint = torch.load(config.load, map_location=rank_device(rank))
+            check_checkpoint_valid_test_split(checkpoint, config)
             inference_only = config.test and not config.train and not config.lr_find
             start_step = restore_checkpoint(
                 checkpoint, model, optimizer, lr_schedule, config, weights_only=config.load_weights_only or inference_only

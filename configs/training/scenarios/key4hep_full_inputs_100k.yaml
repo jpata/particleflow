@@ -21,6 +21,7 @@ variants:
     overrides: &track_cluster
       full_elements: [track, cluster]
       model.heptv2.track_hash_at_calo: true
+      model.hit_feature_engineering.enabled: false
   clic_hits:
     model_name: pyg-clic-hits-heptv2-set-v1
     production_name: clic
@@ -119,6 +120,7 @@ allowed_variant_differences:
   - full_elements
   - input_dim
   - model.hit_type_encoding  # The track-and-cluster view has no hit categories.
+  - model.hit_feature_engineering.enabled  # ... and no hit features.
   - model.heptv2.track_hash_at_calo
   - model.set_decoder.tracker_group_magnetic_field
   - train_dataset

@@ -132,8 +132,33 @@ def print_optimizer_stats(optimizer, stage):
 TASK_LOSS_WEIGHER_PREFIX = "task_loss_weighter."
 
 
+INPUT_PROJECTIONS = ("nn0.0.weight", "_nn0_id.0.weight", "_nn0_reg.0.weight")
+
+
+def drop_zero_hit_feature_columns(checkpoint, model):
+    """Only for loading old checkpoints of hit-free selections, whose input projections still have the all-zero hit-feature columns: drops them in place."""
+    module = model.module if hasattr(model, "module") else model
+    if not hasattr(module, "raw_input_dim") or module.hit_element_codes or module.input_dim != module.raw_input_dim:
+        return checkpoint
+    state = checkpoint["model_state_dict"]
+    names = [name for name, _ in module.named_parameters()]
+    optimizer_state = (checkpoint.get("optimizer_state_dict") or {}).get("state", {})
+    for key in INPUT_PROJECTIONS:
+        if key not in state or key not in names or state[key].ndim != 2 or state[key].shape[1] <= module.input_dim:
+            continue
+        weight = state[key]
+        logging.warning(f"{key}: dropping {weight.shape[1] - module.input_dim} hit-feature input columns, which are zero without hit elements")
+        state[key] = weight[:, : module.input_dim].contiguous()
+        index = names.index(key)
+        for name, value in optimizer_state.get(index, {}).items():
+            if torch.is_tensor(value) and value.shape == weight.shape:
+                optimizer_state[index][name] = value[:, : module.input_dim].contiguous()
+    return checkpoint
+
+
 def load_model_weights(checkpoint, model, strict=True, *, load_task_weights=True):
     module = model.module if isinstance(model, torch.nn.parallel.DistributedDataParallel) else model
+    drop_zero_hit_feature_columns(checkpoint, module)
     state = checkpoint["model_state_dict"]
     if not load_task_weights:
         # Fine-tuning and inference load the network independently of the
