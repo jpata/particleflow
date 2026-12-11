@@ -10,7 +10,7 @@ written by scripts/compute_input_normalization_stats.py with the name and transf
 import torch
 import torch.nn as nn
 
-from mlpf.conf import ELEMENT_TYPES, SOURCE_IDS, load_stats, stats_source
+from mlpf.conf import ELEMENT_TYPES, SOURCE_IDS, load_stats
 
 
 def build_normalization_tables(input_dim, versions):
@@ -29,7 +29,7 @@ def build_normalization_tables(input_dim, versions):
         stats = load_stats(dataset, version)
         for elemtype, name in ELEMENT_TYPES.items():
             for column in stats[name]:
-                index = (SOURCE_IDS[stats_source(dataset)], elemtype, column["column"])
+                index = (SOURCE_IDS[dataset.removesuffix("_full")], elemtype, column["column"])
                 if column["clip"] is not None:
                     low[index], high[index] = column["clip"]
                 if column["log1p_scale"] is not None:

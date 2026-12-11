@@ -1059,14 +1059,12 @@ ELEMENT_TYPES = {1: "track", 2: "cluster"}
 STATS_DIR = Path(__file__).parent / "model" / "input_normalization_stats"
 
 
-def stats_source(dataset):
-    """Source of a statistics dataset: "<source>" (track/cluster datasets) or "<source>_full" (tracks and clusters of the general datasets)."""
-    return dataset.removesuffix("_full")
-
-
 def column_names(dataset, elemtype):
-    """Name of each input column of one element type; X_FEATURES writes "<track> | <cluster>" where they differ."""
-    return [name.split(" | ")[elemtype - 1] if " | " in name else name for name in X_FEATURES[stats_source(dataset)]]
+    """Name of each input column of one element type; X_FEATURES writes "<track> | <cluster>" where they differ.
+
+    "<source>_full" (the tracks and clusters of the general datasets) has the columns of "<source>".
+    """
+    return [name.split(" | ")[elemtype - 1] if " | " in name else name for name in X_FEATURES[dataset.removesuffix("_full")]]
 
 
 def column_transform(name):
@@ -1877,7 +1875,7 @@ class MLPFConfig(BaseModel):
         return input_type == INPUT_TYPE_IDS["pf"] or (input_type == INPUT_TYPE_IDS["full"] and self.full_elements == TRACK_CLUSTER_FULL_ELEMENTS)
 
     def normalization_versions(self):
-        """{statistics dataset: version} of the samples, e.g. {"cld": "3.4.0"} or {"cld_full": "1.0.0"} (see stats_source)."""
+        """{statistics dataset: version} of the samples, e.g. {"cld": "3.4.0"} or {"cld_full": "1.0.0"}, the statistics of the general datasets."""
         datasets = {}
         for name, _ in self._samples():
             source = SOURCE_LABELS[dataset_source_id(name)]
