@@ -1302,7 +1302,9 @@ class MLPF(nn.Module):
         self.input_dim = self.raw_input_dim + (self.feature_engineering.num_output_features if self.uses_hit_feature_engineering else 0)
         if self.hit_type_encoder is not None:
             self.input_dim += self.hit_type_encoder.num_output_features
-        self.input_normalization = InputNormalization(self.raw_input_dim, config.dataset_versions()) if config.model.input_normalization else None
+        self.input_normalization = (
+            InputNormalization(self.raw_input_dim, config.normalization_versions()) if config.model.input_normalization else None
+        )
         self.feature_bag = FeatureBag(self.raw_input_dim) if config.model.feature_bag else None
         if self.feature_bag is not None:
             self.input_dim = self.feature_bag.num_features

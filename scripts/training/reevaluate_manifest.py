@@ -68,6 +68,7 @@ def shared_validation_loaders(config, rank, world_size):
                     build_target_set=True,
                     full_elements=config.full_elements,
                     include_full_truth=True,
+                    valid_test_split=config.valid_test_split,
                 ).ds
                 datasets.append(source)
                 selection.append({"sample": name, "version": sample.version, "config": str(split_config), "split": "test", "events": len(source)})
@@ -186,6 +187,7 @@ def reevaluate_worker(rank, world_size, config, checkpoints, history_dir, output
             if shared_truth:
                 history["checkpoint_reevaluation"].update(
                     validation_selection=valid_selection,
+                    valid_test_split=config.valid_test_split,
                     test_selection={sample: config.test_dataset[sample].model_dump(mode="json") for sample in config.enabled_test_datasets},
                     ntest=config.ntest,
                     world_size=world_size,

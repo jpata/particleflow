@@ -664,6 +664,7 @@ def find_scenario_continuation(job, platform):
             for field in (
                 "validation_particle_metrics_max_events",
                 "train_fraction",
+                "valid_test_split",
                 "test_freq",
                 "gradient_accumulation_steps",
                 "normalize_effective_batch",
@@ -677,6 +678,10 @@ def find_scenario_continuation(job, platform):
                 # Older attention configs used the embedding dimension for both widths.
                 saved_attention.setdefault("width", None)
                 saved_attention.setdefault("ffn_dim", None)
+            for section in ("train_dataset", "valid_dataset"):
+                for groups in (saved_config.get(section) or {}).values():
+                    for group in groups.values():
+                        group.setdefault("train_fraction", None)
             saved_config.pop("prefetch_factor", None)
         if (
             saved_job.get("scenario_name") != job.scenario_name

@@ -1,6 +1,6 @@
 # This file contains the structure of the MLPF configuration and some generic defaults.
 # Dataset-specific overrides are in particleflow_spec.yaml
-from pydantic import BaseModel, Field, ConfigDict, model_validator
+from pydantic import BaseModel, Field, ConfigDict, ValidationInfo, model_validator
 from typing import List, Optional, Dict, Any, Tuple, Literal
 from dataclasses import dataclass, field, fields
 import math
@@ -911,6 +911,9 @@ X_FEATURES = {
 
 # Datasets whose elements are tracks (1) and clusters (2), the sources model.feature_bag supports.
 TRACK_CLUSTER_SOURCES = tuple(source for source in SOURCE_IDS if source in X_FEATURES and ELEM_TYPES_NONZERO.get(source) == [1, 2])
+# full_elements of the general *_full datasets that read in the X_FEATURES layout of their source's
+# track/cluster datasets: tracks as element type 1 and clusters as 2, with the same columns.
+TRACK_CLUSTER_FULL_ELEMENTS = ["track", "cluster"]
 
 
 @dataclass(frozen=True, slots=True)
@@ -1058,8 +1061,11 @@ STATS_DIR = Path(__file__).parent / "model" / "input_normalization_stats"
 
 
 def column_names(dataset, elemtype):
-    """Name of each input column of one element type; X_FEATURES writes "<track> | <cluster>" where they differ."""
-    return [name.split(" | ")[elemtype - 1] if " | " in name else name for name in X_FEATURES[dataset]]
+    """Name of each input column of one element type; X_FEATURES writes "<track> | <cluster>" where they differ.
+
+    "<source>_full" (the tracks and clusters of the general datasets) has the columns of "<source>".
+    """
+    return [name.split(" | ")[elemtype - 1] if " | " in name else name for name in X_FEATURES[dataset.removesuffix("_full")]]
 
 
 def column_transform(name):
@@ -1461,6 +1467,9 @@ class PhysicalDataset(BaseModel):
     model_config = ConfigDict(extra="forbid")
     batch_size: int = 1
     weight: Optional[float] = Field(default=None, gt=0.0)
+    train_fraction: Optional[float] = Field(
+        default=None, gt=0.0, le=1.0, description="Fraction of each training configuration of this group to keep; None uses the global train_fraction"
+    )
     samples: Dict[str, DatasetSample]
 
 
@@ -1615,6 +1624,7 @@ def _build_physical_dataset_config(dataset_input, dataset_name, config):
         dataset_config[dataset_name][physical_name] = {
             "batch_size": physical_config.get("batch_size", config.get("batch_size", 1)),
             "weight": physical_config.get("weight"),
+            "train_fraction": physical_config.get("train_fraction"),
             "samples": samples,
         }
     return dataset_config
@@ -1771,16 +1781,24 @@ class MLPFConfig(BaseModel):
 
     # Sample limits
     ntrain: Optional[int] = None  # number of training events
-    train_fraction: float = Field(default=1.0, gt=0.0, le=1.0, description="Fraction of each training configuration to keep after sample limits")
+    train_fraction: float = Field(
+        default=1.0,
+        gt=0.0,
+        le=1.0,
+        description="Fraction of each training configuration to keep after sample limits, unless the train group sets its own",
+    )
     nvalid: Optional[int] = None  # number of validation events, ran at periodic intervals during training
     ntest: Optional[int] = None  # number of testing events, ran at the end of the training
+    # Split the held-out TFDS "test" split of every configuration by event index: even events validate, odd events test.
+    # Off: validation and testing both read every held-out event. nvalid/ntest take the first events of their half.
+    valid_test_split: bool = False
     data_config: Optional[List[str]] = None  # used to limit the data loading to the specified configurations (e.g. config split 1 only)
 
     # Multi-GPU
     gpus: int = 0
 
     @model_validator(mode="after")
-    def populate_defaults(self) -> "MLPFConfig":
+    def populate_defaults(self, info: ValidationInfo) -> "MLPFConfig":
         self._validate_training_options()
         self.conv_type = ModelType(self.model.type)
         if self.model.backbone is None:
@@ -1790,7 +1808,7 @@ class MLPFConfig(BaseModel):
             if sub_config is not None and hasattr(sub_config, "num_convs"):
                 self.model.backbone.num_convs = sub_config.num_convs
         if self.uses_full_datasets():
-            self._populate_full_defaults()
+            self._populate_full_defaults(allow_legacy_zero_hit_features=bool((info.context or {}).get("allow_legacy_zero_hit_features")))
         if self.dataset.value in X_FEATURES:
             if self.input_dim is None:
                 self.input_dim = len(X_FEATURES[self.dataset.value])
@@ -1813,15 +1831,21 @@ class MLPFConfig(BaseModel):
             unsupported = sorted(
                 name
                 for name, _ in self._samples()
-                if dataset_input_type_id(name) != INPUT_TYPE_IDS["pf"] or SOURCE_LABELS.get(dataset_source_id(name)) not in TRACK_CLUSTER_SOURCES
+                if not self._is_track_cluster(name) or SOURCE_LABELS.get(dataset_source_id(name)) not in TRACK_CLUSTER_SOURCES
             )
             if unsupported:
-                raise ValueError(f"model.feature_bag supports track/cluster samples of {list(TRACK_CLUSTER_SOURCES)}, not {unsupported}")
+                raise ValueError(
+                    f"model.feature_bag supports track/cluster samples of {list(TRACK_CLUSTER_SOURCES)} "
+                    f"(*_full samples with full_elements={TRACK_CLUSTER_FULL_ELEMENTS}), not {unsupported}"
+                )
         if self.model.input_normalization:
-            hits = sorted(name for name, _ in self._samples() if dataset_input_type_id(name) != INPUT_TYPE_IDS["pf"])
+            hits = sorted(name for name, _ in self._samples() if not self._is_track_cluster(name))
             if hits:
-                raise ValueError(f"model.input_normalization supports track/cluster samples, not {hits}")
-            for dataset, version in self.dataset_versions().items():
+                raise ValueError(
+                    f"model.input_normalization supports track/cluster samples (*_full samples with full_elements={TRACK_CLUSTER_FULL_ELEMENTS}), "
+                    f"not {hits} with full_elements={self.full_elements}"
+                )
+            for dataset, version in self.normalization_versions().items():
                 load_stats(dataset, version)
         if isinstance(self.data_dir, dict):
             missing = sorted(name for name, _ in self._samples() if SOURCE_LABELS[dataset_source_id(name)] not in self.data_dir)
@@ -1840,7 +1864,7 @@ class MLPFConfig(BaseModel):
         if self.test_freq is not None and (self.val_freq <= 0 or self.test_freq % self.val_freq):
             raise ValueError("test_freq must be a multiple of a positive val_freq")
 
-    def _populate_full_defaults(self):
+    def _populate_full_defaults(self, *, allow_legacy_zero_hit_features):
         """Input layout of the general *_full datasets, which support only the set output."""
         if self.model.output_mode != OutputMode.SET:
             raise ValueError("the general *_full datasets support only model.output_mode='set'")
@@ -1852,6 +1876,15 @@ class MLPFConfig(BaseModel):
         widths = FULL_ELEMENT_WIDTHS_BY_SOURCE.get(self.dataset.value.split("_")[0], FULL_ELEMENT_WIDTHS)
         if self.input_dim is None:
             self.input_dim = max(widths[kind] for kind in self.full_elements)
+        # Hit features exist only on hit rows: selections without hits would get only all-zero columns.
+        if self.model.hit_feature_engineering.enabled and not set(self.full_elements) & {"hit_tracker", "hit_calo"}:
+            if not allow_legacy_zero_hit_features:
+                raise ValueError(
+                    f"full_elements={self.full_elements} has no hits, so the engineered hit features would be all zeros: "
+                    "set model.hit_feature_engineering.enabled false"
+                )
+            # Saved input projections can still contain the zero columns. The checkpoint loader trims those weights.
+            self.model.hit_feature_engineering.enabled = False
         if self.elemtypes_nonzero is None:
             self.elemtypes_nonzero = list(range(1, len(self.full_elements) + 1))
 
@@ -1881,6 +1914,21 @@ class MLPFConfig(BaseModel):
                     samples.update((name, sample.version) for name, sample in physical.samples.items())
         return samples
 
+    def _is_track_cluster(self, sample_name):
+        """True for track/cluster samples, and for general *_full samples read as tracks and clusters only."""
+        input_type = dataset_input_type_id(sample_name)
+        return input_type == INPUT_TYPE_IDS["pf"] or (input_type == INPUT_TYPE_IDS["full"] and self.full_elements == TRACK_CLUSTER_FULL_ELEMENTS)
+
+    def normalization_versions(self):
+        """{statistics dataset: version} of the samples, e.g. {"cld": "3.4.0"} or {"cld_full": "1.0.0"}, the statistics of the general datasets."""
+        datasets = {}
+        for name, _ in self._samples():
+            source = SOURCE_LABELS[dataset_source_id(name)]
+            dataset = f"{source}_full" if dataset_input_type_id(name) == INPUT_TYPE_IDS["full"] else source
+            if datasets.setdefault(source, dataset) != dataset:
+                raise ValueError(f"input normalization takes the {source} samples from either the *_pf or the *_full datasets, not both")
+        return {datasets[source]: version for source, version in self.dataset_versions().items()}
+
     def dataset_versions(self):
         """{dataset: version} of the samples, e.g. {"cld": "3.2.1"}; the samples of a dataset share one version."""
         versions = {}
@@ -1903,7 +1951,7 @@ class MLPFConfig(BaseModel):
 
     @model_validator(mode="after")
     def validate_dataset_weights(self) -> "MLPFConfig":
-        """Step weights go on every train group of a detector or on none, and never on validation groups."""
+        """Step weights go on every train group of a detector or on none; weights and train fractions never go on validation groups."""
         for detector, groups in (self.train_dataset or {}).items():
             weights = {name: group.weight for name, group in groups.items()}
             if len({weight is None for weight in weights.values()}) > 1:
@@ -1912,6 +1960,9 @@ class MLPFConfig(BaseModel):
             weighted = [name for name, group in groups.items() if group.weight is not None]
             if weighted:
                 raise ValueError(f"weight only applies to train groups, but valid_dataset.{detector} sets it on {weighted}")
+            subsampled = [name for name, group in groups.items() if group.train_fraction is not None]
+            if subsampled:
+                raise ValueError(f"train_fraction only applies to train groups, but valid_dataset.{detector} sets it on {subsampled}")
         return self
 
     def flatten_config(self, prefix=""):
@@ -1934,7 +1985,7 @@ class MLPFConfig(BaseModel):
 
     @classmethod
     def from_saved(cls, config: dict):
-        """Read archived metadata without enabling the retired training objective."""
+        """Load archived metadata without reviving retired losses or all-zero hit features."""
         config = dict(config)
         config.pop("reset_task_loss_weights", None)
         task_weights = config.get("task_loss_weights")
@@ -1943,7 +1994,7 @@ class MLPFConfig(BaseModel):
             if task_weights.get("method") == "calibrated":
                 task_weights["method"] = "fixed"
             config["task_loss_weights"] = task_weights
-        return cls.model_validate(config)
+        return cls.model_validate(config, context={"allow_legacy_zero_hit_features": True})
 
     @staticmethod
     def from_spec(

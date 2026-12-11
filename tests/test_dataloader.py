@@ -13,7 +13,7 @@ from unittest.mock import patch
 import pytest
 import torch
 import torch.optim as optim
-from tests.mock_data import MockDictDataset
+from tests.mock_data import MockDataset, MockDictDataset
 
 from mlpf.model.PFDataset import get_interleaved_dataloaders
 from mlpf.model.utils import save_checkpoint, load_checkpoint
@@ -57,6 +57,98 @@ def test_train_fraction_selects_nested_events_from_each_configuration(monkeypatc
         if fraction == 0.5:
             distributed, _ = get_interleaved_dataloaders(2, 1, config, use_cuda=False, use_ray=False)
             assert [set(shard) for shard in distributed["train"].data_loaders[0].dataset.datasets] == selected
+
+
+GROUP_SIZES = {"cld": ("cld_edm_ttbar_pf", 40), "clic": ("clic_edm_ttbar_pf", 60), "ild": ("ild_edm_ttbar_pf", 80)}
+
+
+def _group_fraction_config(groups, monkeypatch, train_fraction=1.0):
+    """Train groups {name: fraction or None}, two TFDS configurations each, of MockDataset events."""
+
+    def mock_dataset(data_dir, name, split, num_samples=None, **kwargs):
+        sample_name = name.split("/")[0]
+        size = next(size for sample, size in GROUP_SIZES.values() if sample == sample_name)
+        return SimpleNamespace(ds=MockDataset(size if num_samples is None else min(size, num_samples)))
+
+    monkeypatch.setattr("mlpf.model.PFDataset.PFDataset", mock_dataset)
+
+    def group(name, **kwargs):
+        sample = GROUP_SIZES[name][0]
+        return {"batch_size": 1, "samples": {sample: {"version": "1.0.0", "splits": ["1", "2"]}}, **kwargs}
+
+    return MLPFConfig.model_validate(
+        {
+            "dataset": "cld",
+            "data_dir": "/tmp/dummy_data",
+            "model": {"type": "attention", "attention": {"num_convs": 2}},
+            "conv_type": "attention",
+            "train_dataset": {"cld": {name: group(name, train_fraction=fraction) for name, fraction in groups.items()}},
+            "valid_dataset": {"cld": {"cld": group("cld")}},
+            "nvalid": 4,
+            "num_workers": 0,
+            "train_fraction": train_fraction,
+        }
+    )
+
+
+def _selected_train_events(config):
+    """{group: [kept indices of each TFDS configuration]}."""
+    loaders, _ = get_interleaved_dataloaders(1, "cpu", config, use_cuda=False, use_ray=False)
+    selected = {}
+    for name, loader in zip(loaders["train"].names, loaders["train"].data_loaders):
+        shards = loader.dataset.datasets
+        selected[name] = [list(shard.indices) if isinstance(shard, torch.utils.data.Subset) else list(range(len(shard))) for shard in shards]
+    return selected
+
+
+def test_group_train_fraction_overrides_the_global_fraction(monkeypatch):
+    selected = _selected_train_events(_group_fraction_config({"cld": 0.5, "clic": None, "ild": 1.0}, monkeypatch, train_fraction=0.25))
+    assert [len(shard) for shard in selected["cld"]] == [20, 20]
+    assert [len(shard) for shard in selected["clic"]] == [15, 15]  # global fallback
+    assert selected["ild"] == [list(range(80))] * 2
+    # the two configurations of a sample are subsampled independently
+    assert selected["cld"][0] != selected["cld"][1]
+
+
+def test_group_train_fraction_subsets_are_nested(monkeypatch):
+    previous = None
+    for fraction in (0.1, 0.25, 0.5, 0.9):
+        kept = _selected_train_events(_group_fraction_config({"cld": fraction}, monkeypatch))["cld"]
+        if previous is not None:
+            assert all(set(smaller) < set(larger) for smaller, larger in zip(previous, kept, strict=True))
+        previous = kept
+
+
+def test_group_train_fraction_selection_ignores_the_other_groups(monkeypatch):
+    alone = _selected_train_events(_group_fraction_config({"clic": 0.25}, monkeypatch))
+    mixed = _selected_train_events(_group_fraction_config({"ild": 0.5, "cld": 0.3, "clic": 0.25}, monkeypatch))
+    assert mixed["clic"] == alone["clic"]
+    # the same events whether the fraction is set on the group or globally
+    assert _selected_train_events(_group_fraction_config({"clic": None}, monkeypatch, train_fraction=0.25))["clic"] == alone["clic"]
+    # a different seed keeps other events
+    config = _group_fraction_config({"clic": 0.25}, monkeypatch)
+    config.seed += 1
+    assert _selected_train_events(config)["clic"] != alone["clic"]
+
+
+def test_train_mix_log_uses_the_subsampled_sizes(monkeypatch):
+    config = _group_fraction_config({"cld": 0.5, "clic": 0.25}, monkeypatch)
+    loaders, _ = get_interleaved_dataloaders(1, "cpu", config, use_cuda=False, use_ray=False)
+    assert loaders["train"].lens == [40, 30]
+    lines = loaders["train"].describe(70)
+    assert "batches_per_epoch=40 " in lines[0] and "expected_passes_in_70_steps=1.00" in lines[0]
+    assert "batches_per_epoch=30 " in lines[1] and "expected_passes_in_70_steps=1.00" in lines[1]
+
+
+def test_group_train_fraction_is_rejected_on_validation_groups(monkeypatch):
+    config = _group_fraction_config({"cld": 0.5}, monkeypatch).model_dump()
+    config["valid_dataset"]["cld"]["cld"]["train_fraction"] = 0.5
+    with pytest.raises(ValueError, match="train_fraction only applies to train groups"):
+        MLPFConfig.model_validate(config)
+    config["valid_dataset"]["cld"]["cld"]["train_fraction"] = None
+    config["train_dataset"]["cld"]["cld"]["train_fraction"] = 0.0
+    with pytest.raises(ValueError):
+        MLPFConfig.model_validate(config)
 
 
 class TestDataloaderRestoration(unittest.TestCase):

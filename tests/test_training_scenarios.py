@@ -515,9 +515,14 @@ def test_continuation_chooses_most_advanced_compatible_checkpoint(tmp_path):
         if suffix == "best":
             del manifest["resolved_config"]["validation_particle_metrics_max_events"]
             del manifest["resolved_config"]["train_fraction"]
+            del manifest["resolved_config"]["valid_test_split"]
             del manifest["resolved_config"]["test_freq"]
             del manifest["resolved_config"]["model"]["attention"]["width"]
             del manifest["resolved_config"]["model"]["attention"]["ffn_dim"]
+            for section in ("train_dataset", "valid_dataset"):
+                for groups in (manifest["resolved_config"][section] or {}).values():
+                    for group in groups.values():
+                        del group["train_fraction"]
             manifest["resolved_config"]["prefetch_factor"] = job.resolved_config.prefetch_factor + 1
         if suffix == "different_limit":
             manifest["resolved_config"]["validation_particle_metrics_max_events"] = 0
@@ -658,6 +663,7 @@ def test_full_inputs_layout_and_evaluation_cadence(scenario_name, layout, platfo
         assert config.lr == 0.001
         input_variant = job.variant_name.removesuffix("_attention")
         assert config.full_elements == expected_elements[input_variant.split("_", 1)[1]]
+        assert config.model.hit_feature_engineering.enabled == (not input_variant.endswith("_track_cluster"))
         assert config.num_workers == (4 if input_variant in {"ild_track_cluster", "colliderml_track_cluster"} else default_workers)
         assert config.model.backbone.num_convs == 6
         if config.model.type is ModelType.ATTENTION:

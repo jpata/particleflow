@@ -29,6 +29,7 @@ variants:
       lumi_mi250x: {gpus: 1, batch_size_per_gpu: 32, min_vram_gib_per_gpu: 32}
     overrides: &track_cluster
       full_elements: [track, cluster]
+      model.hit_feature_engineering.enabled: false
       model.heptv2.track_hash_at_calo: true
       num_workers: 4
   # Reuse each HEPTv2 variant's data, decoder and hardware layouts.
@@ -119,5 +120,6 @@ allowed_variant_differences:
   - full_elements
   - input_dim
   - model.hit_type_encoding  # The track-and-cluster view has no hit categories.
+  - model.hit_feature_engineering.enabled  # ... and no hit features.
   - model.heptv2.track_hash_at_calo
   - num_workers
