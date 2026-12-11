@@ -57,7 +57,7 @@ PYTHONPATH=. uv run python3 scripts/plot_full_datasets.py \
 | IDEA | `idea_edm_{ttbar,ww_fullhad,qq,z_qq,z_tautau}_full` | 10,000 | 1–10 |
 | ColliderML | `colliderml_ttbar_full` (no pileup) | 1,000,000 | 1–10 |
 | ColliderML | `colliderml_ttbar_pu200_full` | Builder only | 1–10 |
-| MAIA | `maia_edm_ttbar_full` | Builder only | 1–10 |
+| MAIA | `maia_edm_{ttbar,vbf_hbb,qq}_full` | Builder only | 1–10 |
 
 All builders are at version **1.0.0** and write ArrayRecord files, which are read
 with `as_data_source()`. Each configuration holds a tenth of the events, split

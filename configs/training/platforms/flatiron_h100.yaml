@@ -3,12 +3,12 @@ name: flatiron_h100
 gpus: 4
 gpu_hardware: {backend: cuda, name_contains: H100, min_vram_gib: 79}
 data_dir:
-  cld: /mnt/ceph/users/jpata/mlpf/cld/tfds
-  clic: /mnt/ceph/users/jpata/mlpf/clic/tfds
-  idea: /mnt/ceph/users/jpata/mlpf/idea/tfds
-  ild: /mnt/ceph/users/jpata/mlpf/ild/tfds
-  colliderml: /mnt/ceph/users/jpata/mlpf/colliderml/tfds
-  cld_granularity: /mnt/ceph/users/jpata/mlpf/cld/granularity_scan_2025-05-29
+  cld: /mnt/ceph/users/ewulff/shared/mlpf/cld/tfds
+  clic: /mnt/ceph/users/ewulff/shared/mlpf/clic/tfds
+  idea: /mnt/ceph/users/ewulff/shared/mlpf/idea/tfds
+  ild: /mnt/ceph/users/ewulff/shared/mlpf/ild/tfds
+  colliderml: /mnt/ceph/users/ewulff/shared/mlpf/colliderml/tfds
+  cld_granularity: /mnt/ceph/users/ewulff/shared/mlpf/cld/granularity_scan_2025-05-29
 experiments_dir: /mnt/ceph/users/${USER}/particleflow/experiments
 runtime_overrides:
   dtype: bfloat16
