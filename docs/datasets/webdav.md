@@ -78,6 +78,14 @@ uses equal full-batch counts across workers. The reader stops at the record
 count in TFDS metadata rather than reading the ArrayRecord footer. It supports
 simple chunks and does not check Riegeli chunk hashes.
 
+On a transient WebDAV error, a worker retries the same shard with backoff and
+jitter. It opens a fresh GET and verifies the already-read record prefix
+before continuing, so retries do not duplicate or skip training examples.
+The job fails if a shard cannot make progress for about 15 minutes. A
+successful reconnect that can only replay old records does not reset that
+timer. Authentication, missing files, and invalid or changed data fail
+without waiting out the retry window.
+
 ## Upload a campaign
 
 ```bash

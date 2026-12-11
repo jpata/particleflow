@@ -1,16 +1,24 @@
 """Forward-only streaming for the simple ArrayRecord chunks written by TFDS."""
 
+import hashlib
 import io
 import itertools
+import logging
 import random
 import struct
 from contextlib import contextmanager, nullcontext
 from dataclasses import dataclass
 from functools import lru_cache
 from pathlib import Path
+from time import monotonic
 
 import pyarrow as pa
 from torch.utils.data import IterableDataset, get_worker_info
+
+_logger = logging.getLogger(__name__)
+_WEBDAV_RECOVERY_SECONDS = 15 * 60
+_WEBDAV_IDLE_TIMEOUT_SECONDS = 30
+_RETRY_JITTER = random.SystemRandom()
 
 _BLOCK = 65536
 _BLOCK_HEADER = 24
@@ -158,14 +166,105 @@ def open_shard(shard, client=None):
         with shard.path.open("rb", buffering=2**20) as stream:
             yield stream
     else:
-        from mlpf.data.webdav_client import child_url, retry
+        from mlpf.data.webdav_client import child_url
 
         url = child_url(client.root, *shard.remote_parts)
-        with retry(lambda: client.request("GET", url, (200,), stream=True), client.attempts) as response:
+        with client.request("GET", url, (200,), stream=True) as response:
             if response.headers.get("Content-Encoding", "identity") != "identity":
                 raise ValueError(f"unexpected HTTP content encoding for {url}")
             with io.BufferedReader(response.raw, buffer_size=2**20) as stream:
                 yield stream
+
+
+def _hash_record(digest, record):
+    digest.update(struct.pack("<Q", len(record)))
+    digest.update(record)
+
+
+def _check_replayed_prefix(records, count, digest, shard_name):
+    if count:
+        replay = hashlib.sha256()
+        for record in itertools.islice(records, count):
+            _hash_record(replay, record)
+        if replay.digest() != digest.digest():
+            raise ValueError(f"WebDAV shard {shard_name} changed before record {count} during reconnect")
+
+
+def _wait_for_webdav_retry(client, shard_name, record_index, error, stalled_at, failures):
+    from mlpf.data.webdav_client import WebDAVError
+
+    # Use one time budget for retries of both the GET and the subsequent read.
+    remaining = _WEBDAV_RECOVERY_SECONDS - (monotonic() - stalled_at)
+    if remaining > 0:
+        cap = min(2 ** min(failures - 1, 5), 30)
+        delay = min(remaining, _RETRY_JITTER.uniform(cap / 2, cap))
+        _logger.warning(
+            "WebDAV shard %s interrupted at record %d (%s: %s); failure %d, retrying in %.1fs (%.0fs recovery time left)",
+            shard_name,
+            record_index,
+            type(error).__name__,
+            error,
+            failures,
+            delay,
+            remaining,
+        )
+        client.pace(delay)
+    if monotonic() - stalled_at >= _WEBDAV_RECOVERY_SECONDS:
+        raise WebDAVError(
+            f"WebDAV shard {shard_name} made no progress beyond record {record_index} " f"after {failures} failures over {_WEBDAV_RECOVERY_SECONDS}s"
+        ) from error
+
+
+def _iter_webdav_records(shard, client, skip, stop):
+    from urllib3.exceptions import IncompleteRead, ProtocolError, ReadTimeoutError
+
+    from mlpf.data.webdav_client import WebDAVError
+
+    shard_name = "/".join(shard.remote_parts)
+    prefix = hashlib.sha256()
+    record_index = 0
+    stalled_at = None
+    failures = 0
+    while record_index < stop:
+        try:
+            with open_shard(shard, client) as stream:
+                records = iter_array_records(stream, shard.num_records)
+                # Reopen at byte zero. Check the replay before emitting anything new,
+                # so retries cannot silently mix two versions of a shard.
+                _check_replayed_prefix(records, record_index, prefix, shard_name)
+                for record in itertools.islice(records, stop - record_index):
+                    if stalled_at is not None:
+                        _logger.info(
+                            "WebDAV shard %s recovered at record %d after %d failures (%.1fs)",
+                            shard_name,
+                            record_index,
+                            failures,
+                            monotonic() - stalled_at,
+                        )
+                        stalled_at = None
+                        failures = 0
+                    _hash_record(prefix, record)
+                    record_index += 1
+                    if record_index > skip:
+                        yield record
+            return
+        except (ConnectionError, TimeoutError, EOFError, IncompleteRead, ProtocolError, ReadTimeoutError, WebDAVError) as error:
+            if isinstance(error, WebDAVError) and not error.retryable:
+                raise
+            if stalled_at is None:
+                stalled_at = monotonic()
+            failures += 1
+            _wait_for_webdav_retry(client, shard_name, record_index, error, stalled_at, failures)
+
+
+def iter_shard_records(shard, client, skip, take):
+    """Read a record slice, retrying remote interruptions without changing its order."""
+    stop = skip + take
+    if client is not None:
+        yield from _iter_webdav_records(shard, client, skip, stop)
+    else:
+        with open_shard(shard) as stream:
+            yield from itertools.islice(iter_array_records(stream, shard.num_records), skip, stop)
 
 
 class ArrayRecordStreamDataset(IterableDataset):
@@ -214,17 +313,15 @@ class ArrayRecordStreamDataset(IterableDataset):
         if self.webdav_url:
             from mlpf.data.webdav_client import WebDAV
 
-            client = WebDAV(self.webdav_url)
+            client = WebDAV(self.webdav_url, timeout=_WEBDAV_IDLE_TIMEOUT_SECONDS)
         with client as connection:
             for shard in assigned[self.rank * self.workers + worker_id]:
                 if skip >= shard.num_records:
                     skip -= shard.num_records
                     continue
                 take = min(shard.num_records - skip, remaining)
-                with open_shard(shard, connection) as stream:
-                    records = iter_array_records(stream, shard.num_records)
-                    for record in itertools.islice(records, skip, skip + take):
-                        yield self.decoders[shard.decoder_index](record)
+                for record in iter_shard_records(shard, connection, skip, take):
+                    yield self.decoders[shard.decoder_index](record)
                 skip = 0
                 remaining -= take
                 if not remaining:
