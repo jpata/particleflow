@@ -136,13 +136,7 @@ INPUT_PROJECTIONS = ("nn0.0.weight", "_nn0_id.0.weight", "_nn0_reg.0.weight")
 
 
 def drop_zero_hit_feature_columns(checkpoint, model):
-    """Narrow the input projections of a checkpoint that has engineered hit-feature columns
-    for a model whose element selection has no hits (e.g. the tracks and clusters of a general dataset).
-
-    Hit features are zero on every row that is not a hit, so without hit rows those weight columns
-    never contribute: dropping them leaves the outputs unchanged. Edits the checkpoint's model and
-    optimizer state in place.
-    """
+    """Only for loading old checkpoints of hit-free selections, whose input projections still have the all-zero hit-feature columns: drops them in place."""
     module = model.module if hasattr(model, "module") else model
     if not hasattr(module, "raw_input_dim") or module.hit_element_codes or module.input_dim != module.raw_input_dim:
         return checkpoint
