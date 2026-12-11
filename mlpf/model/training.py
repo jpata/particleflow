@@ -1553,7 +1553,8 @@ def _run_validation_cycle(
     testing_start = time.perf_counter()
     log_memory("run_test_start", rank, tensorboard_writer_valid, step)
     for sample in test_samples:
-        run_test(rank, world_size, config, outdir, model, sample, testdir_name, dtype)
+        # Training never reads the test half: with valid_test_split these plots use the validation half.
+        run_test(rank, world_size, config, outdir, model, sample, testdir_name, dtype, split="valid")
     log_memory("run_test_end", rank, tensorboard_writer_valid, step)
     testing_time = time.perf_counter() - testing_start
 
@@ -1929,7 +1930,7 @@ def train_all_steps(
 
 
 @record_phase("testing")
-def run_test(rank, world_size, config: MLPFConfig, outdir, model, sample, testdir_name, dtype):
+def run_test(rank, world_size, config: MLPFConfig, outdir, model, sample, testdir_name, dtype, split="test"):
     batch_size = config.test_dataset[sample].batch_size * config.gpu_batch_multiplier
     version = config.test_dataset[sample].version
 
@@ -1950,7 +1951,7 @@ def run_test(rank, world_size, config: MLPFConfig, outdir, model, sample, testdi
         ds = PFDataset(
             config.data_dir_for(sample),
             f"{sample}/{split_config}:{version}",
-            "test",
+            split,
             num_samples=ntest,
             pad_to_multiple=config.pad_to_multiple_elements,
             feature_dim=config.input_dim,

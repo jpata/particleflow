@@ -2,9 +2,11 @@
 Spec: Tests 'valid_test_split', which splits the held-out TFDS split of every configuration by event index (even
 events validate, odd events test). Checks that 'PFDataset' applies it before 'num_samples' truncation, that the
 validation loaders and 'run_test' select disjoint halves of every TFDS configuration under nvalid/ntest truncation,
-that the default keeps the previous behaviour, and that testing or resuming a checkpoint trained with the split
-without it is refused.
+that the plots made during training use the validation half, that the default keeps the previous behaviour, and that
+testing or resuming a checkpoint trained with the split without it is refused.
 """
+
+import inspect
 
 import pytest
 
@@ -109,7 +111,7 @@ def test_validation_loader_uses_valid_half_of_every_config(mock_tfds):
     assert valid_events(config) == [[("1", "test", 0)]]
 
 
-def run_test_events(config, monkeypatch):
+def run_test_events(config, monkeypatch, split="test"):
     class Recorded(Exception):
         pass
 
@@ -124,7 +126,7 @@ def run_test_events(config, monkeypatch):
 
     monkeypatch.setattr(training, "PFDataset", recording_dataset)
     with pytest.raises(Recorded):
-        training.run_test("cpu", 1, config, "/tmp/unused", None, SAMPLE, "_test", None)
+        training.run_test("cpu", 1, config, "/tmp/unused", None, SAMPLE, "_test", None, split=split)
     return selected
 
 
@@ -140,9 +142,22 @@ def test_run_test_uses_test_half_disjoint_from_validation(monkeypatch, mock_tfds
     config.ntest = 4
     assert [[e[2] for e in shard] for shard in run_test_events(config, monkeypatch)] == [[1, 3], [1, 3]]
 
+    # the plots made during training read the validation half
+    config.nvalid = 4
+    assert (
+        run_test_events(config, monkeypatch, split="valid")
+        == valid_events(config)
+        == [[("1", "test", 0), ("1", "test", 2)], [("2", "test", 0), ("2", "test", 2)]]
+    )
+
     # without the split, test and validation read the same held-out events
     config = make_config(ntest=4, nvalid=4)
-    assert run_test_events(config, monkeypatch) == valid_events(config)
+    assert run_test_events(config, monkeypatch) == run_test_events(config, monkeypatch, split="valid") == valid_events(config)
+
+
+def test_training_plots_never_read_the_test_half():
+    source = inspect.getsource(training._run_validation_cycle)
+    assert source.count("run_test(") == 1 and 'split="valid"' in source
 
 
 def test_validation_loader_state_records_the_split(mock_tfds):

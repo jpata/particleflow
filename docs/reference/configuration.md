@@ -78,7 +78,7 @@ Each training step draws one dataset-group batch. Its per-rank size is the group
 
 ### Validation and test events
 
-TFDS datasets have only `train` and `test` splits. By default, validation during training and testing both read every event of the `test` split. With `valid_test_split: true`, each TFDS configuration's `test` split is divided by event index: even-indexed events are used for validation and odd-indexed events for testing (test-after-train and the `test` subcommand). The halves are disjoint and do not depend on the seed or the number of GPUs. `--nvalid` and `--ntest` take the first events of their half.
+TFDS datasets have only `train` and `test` splits. By default, validation during training and testing both read every event of the `test` split. With `valid_test_split: true`, each TFDS configuration's `test` split is divided by event index: even-indexed events are used for validation and odd-indexed events for testing. Training then never reads the test half: the validation loss and the plots and jet metrics made during training (`validation_test_mode`) use the validation half, and only the `test` subcommand reads the test half. The halves are disjoint and do not depend on the seed or the number of GPUs. `--nvalid` and `--ntest` take the first events of their half.
 
 Set `valid_test_split` in the recipe rather than on the command line, so that training and every later `test` run use the same halves. Loading a checkpoint trained with the split into a `test` or resumed run without it raises an error.
 
