@@ -66,6 +66,7 @@ build
 logs_slurm/
 
 # Local validation and analysis artifacts
+/artifacts/
 /reports/
 .chart-data-*/
 data/tfds_validation_cld_hits/

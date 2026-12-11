@@ -95,8 +95,12 @@ def test_checkpoints_with_zero_hit_feature_columns_load_exactly():
         state[key] = torch.cat([state[key], torch.rand(weight.shape[0], 86)], dim=1)
 
     reference = model(X, X[..., 0] != 0)
-    loaded = MLPF(config("cld_hits", "cld_edm_ttbar_full"))
-    loaded_optimizer = get_optimizer(loaded, config("cld_hits", "cld_edm_ttbar_full"))
+    saved = config("cld_hits", "cld_edm_ttbar_full").model_dump(mode="json")
+    saved["model"]["hit_feature_engineering"]["enabled"] = True
+    restored = MLPFConfig.from_saved(saved)
+    assert not restored.model.hit_feature_engineering.enabled
+    loaded = MLPF(restored)
+    loaded_optimizer = get_optimizer(loaded, restored)
     load_checkpoint(checkpoint, loaded, loaded_optimizer)
     for expected, value in zip(reference, loaded(X, X[..., 0] != 0)):
         torch.testing.assert_close(value, expected)

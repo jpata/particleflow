@@ -1,6 +1,6 @@
 # This file contains the structure of the MLPF configuration and some generic defaults.
 # Dataset-specific overrides are in particleflow_spec.yaml
-from pydantic import BaseModel, Field, ConfigDict, model_validator
+from pydantic import BaseModel, Field, ConfigDict, ValidationInfo, model_validator
 from typing import List, Optional, Dict, Any, Tuple, Literal
 from dataclasses import dataclass, field, fields
 import math
@@ -8,6 +8,7 @@ import os
 from enum import Enum
 from pathlib import Path
 import yaml
+from mlpf.batching import DeviceMicrobatchPolicy, GPURequirement
 from mlpf.utils import (
     resolve_path,
     load_spec,
@@ -1128,6 +1129,8 @@ class AttentionConfig(BaseModel):
     layernorm: bool = True
     num_heads: int = 16
     head_dim: int = 16
+    width: Optional[int] = Field(default=None, gt=0)  # input encoder and elementwise heads
+    ffn_dim: Optional[int] = Field(default=None, gt=0)  # backbone FFN, defaults to the embedding dimension
     mlp_ratio: float = Field(default=1.0, gt=0, allow_inf_nan=False)
     attention_type: AttentionType = AttentionType.FLASH
     dropout_conv_reg_mha: float = 0.0
@@ -1302,6 +1305,7 @@ class SetDecoderConfig(BaseModel):
     hit_grouping: bool = False
     hit_grouping_dim: int = Field(default=32, gt=0)
     hit_grouping_chunk_size: int = Field(default=1024, gt=0)
+    hit_grouping_checkpointing: bool = True
     hit_grouping_loss_weight: float = Field(default=0.1, ge=0.0)
     hit_grouping_background_weight: float = Field(default=0.1, gt=0.0)
     hit_grouping_detector_balanced: bool = False
@@ -1714,10 +1718,18 @@ class MLPFConfig(BaseModel):
     patience: int = Field(default=10000, ge=0, description="Consecutive validation cycles without loss improvement before early stopping")
     checkpoint_freq: int = 10000
     val_freq: int = 10000
+    test_freq: Optional[int] = Field(
+        default=None, gt=0, description="Steps between periodic test inference and plots in all mode. Defaults to every validation cycle."
+    )
     num_workers: int = 8
     prefetch_factor: int = 2
     max_open_readers: Optional[int] = 64  # cap on open array_record shard readers per worker; excess are closed to bound FD usage
     gpu_batch_multiplier: int = 1
+    gradient_accumulation_steps: int = Field(default=1, gt=0)
+    # Also use effective-batch normalization when an opted-in job fits in one pass.
+    normalize_effective_batch: bool = False
+    device_microbatch_policy: DeviceMicrobatchPolicy | None = None
+    gpu_requirement: GPURequirement | None = None
     dtype: str = "float32"
     lr: float = 0.0001
     weight_decay: float = 0.01
@@ -1786,7 +1798,8 @@ class MLPFConfig(BaseModel):
     gpus: int = 0
 
     @model_validator(mode="after")
-    def populate_defaults(self) -> "MLPFConfig":
+    def populate_defaults(self, info: ValidationInfo) -> "MLPFConfig":
+        self._validate_training_options()
         self.conv_type = ModelType(self.model.type)
         if self.model.backbone is None:
             self.model.backbone = BackboneConfig()
@@ -1795,7 +1808,7 @@ class MLPFConfig(BaseModel):
             if sub_config is not None and hasattr(sub_config, "num_convs"):
                 self.model.backbone.num_convs = sub_config.num_convs
         if self.uses_full_datasets():
-            self._populate_full_defaults()
+            self._populate_full_defaults(allow_legacy_zero_hit_features=bool((info.context or {}).get("allow_legacy_zero_hit_features")))
         if self.dataset.value in X_FEATURES:
             if self.input_dim is None:
                 self.input_dim = len(X_FEATURES[self.dataset.value])
@@ -1840,7 +1853,18 @@ class MLPFConfig(BaseModel):
                 raise ValueError(f"data_dir has directories for {sorted(self.data_dir)}, but not for the samples {missing}")
         return self
 
-    def _populate_full_defaults(self):
+    def _validate_training_options(self):
+        if self.device_microbatch_policy is not None and not self.normalize_effective_batch:
+            raise ValueError("A device microbatch policy requires effective-batch loss normalization")
+        if self.normalize_effective_batch or self.gradient_accumulation_steps > 1:
+            if self.lr_find:
+                raise ValueError("Learning-rate finding does not support effective-batch accumulation")
+            if self.task_loss_weights.method == "famo":
+                raise ValueError("FAMO does not support effective-batch accumulation")
+        if self.test_freq is not None and (self.val_freq <= 0 or self.test_freq % self.val_freq):
+            raise ValueError("test_freq must be a multiple of a positive val_freq")
+
+    def _populate_full_defaults(self, *, allow_legacy_zero_hit_features):
         """Input layout of the general *_full datasets, which support only the set output."""
         if self.model.output_mode != OutputMode.SET:
             raise ValueError("the general *_full datasets support only model.output_mode='set'")
@@ -1854,10 +1878,13 @@ class MLPFConfig(BaseModel):
             self.input_dim = max(widths[kind] for kind in self.full_elements)
         # Hit features exist only on hit rows: selections without hits would get only all-zero columns.
         if self.model.hit_feature_engineering.enabled and not set(self.full_elements) & {"hit_tracker", "hit_calo"}:
-            raise ValueError(
-                f"full_elements={self.full_elements} has no hits, so the engineered hit features would be all zeros: "
-                "set model.hit_feature_engineering.enabled false"
-            )
+            if not allow_legacy_zero_hit_features:
+                raise ValueError(
+                    f"full_elements={self.full_elements} has no hits, so the engineered hit features would be all zeros: "
+                    "set model.hit_feature_engineering.enabled false"
+                )
+            # Saved input projections can still contain the zero columns. The checkpoint loader trims those weights.
+            self.model.hit_feature_engineering.enabled = False
         if self.elemtypes_nonzero is None:
             self.elemtypes_nonzero = list(range(1, len(self.full_elements) + 1))
 
@@ -1958,7 +1985,7 @@ class MLPFConfig(BaseModel):
 
     @classmethod
     def from_saved(cls, config: dict):
-        """Read archived metadata without enabling the retired training objective."""
+        """Load archived metadata without reviving retired losses or all-zero hit features."""
         config = dict(config)
         config.pop("reset_task_loss_weights", None)
         task_weights = config.get("task_loss_weights")
@@ -1967,7 +1994,7 @@ class MLPFConfig(BaseModel):
             if task_weights.get("method") == "calibrated":
                 task_weights["method"] = "fixed"
             config["task_loss_weights"] = task_weights
-        return cls.model_validate(config)
+        return cls.model_validate(config, context={"allow_legacy_zero_hit_features": True})
 
     @staticmethod
     def from_spec(

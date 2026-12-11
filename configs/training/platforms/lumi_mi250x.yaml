@@ -1,5 +1,6 @@
 name: lumi_mi250x
 gpus: 8
+gpu_hardware: {backend: rocm, name_contains: MI250X, min_vram_gib: 60}
 # The LAIF wrapper activates the environment before launching the scenario.
 python_command: [python3]
 data_dir:

@@ -303,6 +303,9 @@ def test_lumi_worker_preserves_single_gpu_binding(tmp_path, monkeypatch, task_gp
     overlay = tmp_path / "overlay"
     (overlay / "bin").mkdir(parents=True)
     (overlay / "bin/activate").touch()
+    # Cluster login shells can load Lmod in non-interactive Bash, overriding the stub below.
+    monkeypatch.delenv("BASH_ENV", raising=False)
+    monkeypatch.delenv("BASH_FUNC_module%%", raising=False)
     monkeypatch.setenv("PATH", str(stub_bin) + ":/usr/bin:/bin")
     monkeypatch.setenv("IMG", str(container))
     monkeypatch.setenv("LUMI_VENV", str(overlay))

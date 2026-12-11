@@ -139,18 +139,23 @@ class E2LSH(nn.Module):
         return projection.permute(2, 0, 1)
 
 
-def quantile_partition(sorted_indices, num_regions):
+def quantile_partition(sorted_indices, num_regions, *, event_widths=None):
     total_elements = sorted_indices.shape[-1]
-    region_size = torch.ceil(total_elements / num_regions)
-    inverse_indices = torch.argsort(sorted_indices, dim=-1)
-    base = torch.arange(total_elements, device=sorted_indices.device)[None]
-    region_indices = base // region_size + 1
-
     if sorted_indices.dim() == 2:
-        region_indices = region_indices.unsqueeze(1).expand(-1, sorted_indices.shape[0], -1)
-        inverse_indices_expanded = inverse_indices.unsqueeze(0).expand(region_indices.shape[0], -1, -1)
-        return torch.gather(region_indices, -1, inverse_indices_expanded)
-    return region_indices[:, inverse_indices]
+        num_regions = num_regions.unsqueeze(1)
+    if event_widths is not None:
+        total_elements = event_widths.reshape(1, -1, 1)
+    region_size = torch.ceil(total_elements / num_regions)
+    inverse_indices = torch.argsort(sorted_indices, dim=-1).unsqueeze(0)
+    return torch.div(inverse_indices, region_size, rounding_mode="floor") + 1
+
+
+def _valid_hash_span(hashes, invalid):
+    bounds = torch.finfo(hashes.dtype)
+    highest = hashes.masked_fill(invalid, bounds.min).amax(-1, keepdim=True)
+    lowest = hashes.masked_fill(invalid, bounds.max).amin(-1, keepdim=True)
+    nonempty = (~invalid).any(-1, keepdim=True)
+    return torch.where(nonempty, highest, 0) - torch.where(nonempty, lowest, 0)
 
 
 def get_regions(num_regions, num_or_hashes, num_heads, num_and_hashes=2):
@@ -327,17 +332,13 @@ class HEPTv2Attention(nn.Module):
 
                 if is_batched:
                     hashed = hashed_flat.view(active_hashes, self.num_heads, B, S)
-                    max_v = hashed.max(-1, keepdim=True).values
-                    min_v = hashed.min(-1, keepdim=True).values
-                    hash_shift = max_v - min_v
+                    invalid_expanded = invalid.view(1, 1, B, S).expand_as(hashed)
+                    hash_shift = _valid_hash_span(hashed, invalid_expanded)
                     hash_shift = rearrange(hash_shift, "c h b d -> (c h) b d")
-                    invalid_expanded = invalid.view(1, 1, B, S).expand(active_hashes, self.num_heads, -1, -1)
                     hashed[invalid_expanded] = float("inf")
                 else:
                     hashed = hashed_flat
-                    max_v = hashed.max(-1, keepdim=True).values
-                    min_v = hashed.min(-1, keepdim=True).values
-                    hash_shift = max_v - min_v
+                    hash_shift = _valid_hash_span(hashed, invalid)
                     hash_shift = rearrange(hash_shift, "c h d -> (c h) d")
                     hashed[..., invalid] = float("inf")
 
@@ -346,7 +347,7 @@ class HEPTv2Attention(nn.Module):
                 shifts = get_geo_shift_single(regions_h, hash_shift, region_indices, active_hashes)
 
                 hashed = hashed + shifts
-                positions = hashed.argsort(dim=-1)
+                positions = hashed.argsort(dim=-1, stable=True)
         else:
             hashed_flat = lsh_coords(self.e2lsh_new, coords2_flat, self.num_heads)
             if active_hashes < self.n_hashes:
@@ -354,17 +355,13 @@ class HEPTv2Attention(nn.Module):
 
             if is_batched:
                 hashed = hashed_flat.view(active_hashes, self.num_heads, B, S)
-                max_v = hashed.max(-1, keepdim=True).values
-                min_v = hashed.min(-1, keepdim=True).values
-                hash_shift = max_v - min_v
+                invalid_expanded = invalid.view(1, 1, B, S).expand_as(hashed)
+                hash_shift = _valid_hash_span(hashed, invalid_expanded)
                 hash_shift = rearrange(hash_shift, "c h b d -> (c h) b d")
-                invalid_expanded = invalid.view(1, 1, B, S).expand(active_hashes, self.num_heads, -1, -1)
                 hashed[invalid_expanded] = float("inf")
             else:
                 hashed = hashed_flat
-                max_v = hashed.max(-1, keepdim=True).values
-                min_v = hashed.min(-1, keepdim=True).values
-                hash_shift = max_v - min_v
+                hash_shift = _valid_hash_span(hashed, invalid)
                 hash_shift = rearrange(hash_shift, "c h d -> (c h) d")
                 hashed[..., invalid] = float("inf")
 
@@ -373,7 +370,7 @@ class HEPTv2Attention(nn.Module):
             shifts = get_geo_shift_single(regions_h, hash_shift, region_indices, active_hashes)
 
             hashed = hashed + shifts
-            positions = hashed.argsort(dim=-1)
+            positions = hashed.argsort(dim=-1, stable=True)
 
         if is_batched:
             batch_offsets = torch.arange(B, device=positions.device).view(1, 1, B, 1) * S
@@ -519,11 +516,13 @@ class HEPTv2Layer(nn.Module):
             else:
                 valid_mask = torch.ones_like(coords[..., 0], dtype=torch.bool)
 
-            sorted_eta_idx = torch.argsort(coords_for_sort[..., 0], dim=-1)
-            sorted_phi_idx = torch.argsort(coords_for_sort[..., 1], dim=-1)
+            sorted_eta_idx = torch.argsort(coords_for_sort[..., 0], dim=-1, stable=True)
+            sorted_phi_idx = torch.argsort(coords_for_sort[..., 1], dim=-1, stable=True)
             regions_h = rearrange(self.regions, "c a h -> a (c h)")
-            region_indices_eta = quantile_partition(sorted_eta_idx, regions_h[0][:, None])
-            region_indices_phi = quantile_partition(sorted_phi_idx, regions_h[1][:, None])
+            lengths = valid_mask.bool().sum(dim=-1)
+            event_widths = (((lengths + self.block_size - 1) // self.block_size) * self.block_size).clamp_min(1)
+            region_indices_eta = quantile_partition(sorted_eta_idx, regions_h[0][:, None], event_widths=event_widths)
+            region_indices_phi = quantile_partition(sorted_phi_idx, regions_h[1][:, None], event_widths=event_widths)
             region_indices = [region_indices_eta, region_indices_phi]
 
         # Positional embedding

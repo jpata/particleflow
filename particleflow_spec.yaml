@@ -2061,6 +2061,10 @@ models:
     dataset: colliderml_hits
     architecture:
       <<: *pyg_cld_hits_heptv2_set_architecture
+      hit_feature_engineering:
+        # Preserve the input width of the base recipe. The input-comparison scenario enables this.
+        enabled: false
+        tracker_neighborhood: true
       set_decoder:
         <<: *pyg_cld_hits_heptv2_set_decoder
         num_slots: 512

@@ -13,7 +13,8 @@ from types import SimpleNamespace
 from typing import Any, Literal
 
 import yaml
-from pydantic import BaseModel, ConfigDict, Field, PositiveInt, model_validator
+from pydantic import BaseModel, ConfigDict, Field, PositiveFloat, PositiveInt, model_validator
+from mlpf.batching import DeviceMicrobatchPolicy, DeviceMicrobatchRule, GPURequirement, microbatch_plan as _microbatch_plan
 
 from mlpf.conf import MLPFConfig, parse_data_dir
 from mlpf.utils import load_spec
@@ -30,9 +31,33 @@ PLATFORM_OVERRIDE_KEYS = {
     "num_workers",
     "prefetch_factor",
 }
-DERIVED_KEYS = {"gpu_batch_multiplier", "gpus", "seed"}
+DERIVED_KEYS = {
+    "gpu_batch_multiplier",
+    "gradient_accumulation_steps",
+    "normalize_effective_batch",
+    "device_microbatch_policy",
+    "gpu_requirement",
+    "gpus",
+    "seed",
+}
 KNOWN_BOOLEAN_FLAGS = {"comet", "comet_offline", "compile", "make_plots"}
 KNOWN_VALUE_FLAGS = {"dtype", "load", "test_datasets"}
+
+
+class TrainingLayout(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    gpus: PositiveInt
+    batch_size_per_gpu: PositiveInt | dict[str, PositiveInt]
+    accumulation_steps: PositiveInt = 1
+    min_vram_gib_per_gpu: PositiveFloat | None = None
+
+    @property
+    def global_batch_size(self):
+        factor = self.gpus * self.accumulation_steps
+        if isinstance(self.batch_size_per_gpu, dict):
+            return {group: size * factor for group, size in self.batch_size_per_gpu.items()}
+        return self.batch_size_per_gpu * factor
 
 
 class ScenarioVariant(BaseModel):
@@ -49,6 +74,9 @@ class ScenarioVariant(BaseModel):
     # Replaces training.global_batch_size for this variant, e.g. when one scenario spans detectors
     # with different event sizes. A --global-batch-size given to the runner still takes precedence.
     global_batch_size: PositiveInt | dict[str, PositiveInt] | None = None
+    microbatch_size_per_gpu: PositiveInt | None = None
+    microbatch_size_per_gpu_by_device: list[DeviceMicrobatchRule] = Field(default_factory=list)
+    layouts: dict[str, TrainingLayout] = Field(default_factory=dict)
     overrides: dict[str, Any] = Field(default_factory=dict)
 
     @model_validator(mode="after")
@@ -58,6 +86,8 @@ class ScenarioVariant(BaseModel):
         invalid = DERIVED_KEYS.intersection(self.overrides)
         if invalid:
             raise ValueError(f"Variant overrides must not set derived keys: {sorted(invalid)}")
+        if self.layouts and (self.gpus is not None or self.microbatch_size_per_gpu is not None or self.microbatch_size_per_gpu_by_device):
+            raise ValueError("Use layouts instead of variant gpus or microbatch cap/lookup fields")
         return self
 
 
@@ -66,7 +96,7 @@ class ScenarioTraining(BaseModel):
 
     # Events per optimizer step, summed over all GPUs. Each step draws one batch from one train
     # group, so with groups of different dataset batch sizes give one value per group.
-    global_batch_size: PositiveInt | dict[str, PositiveInt]
+    global_batch_size: PositiveInt | dict[str, PositiveInt] | None = None
     parameters: dict[str, Any] = Field(default_factory=dict)
 
     @model_validator(mode="after")
@@ -100,6 +130,16 @@ class TrainingScenario(BaseModel):
         invalid = DERIVED_KEYS.intersection(self.common_overrides)
         if invalid:
             raise ValueError(f"Common overrides must not set derived keys: {sorted(invalid)}")
+        for name, variant in self.variants.items():
+            target = variant.global_batch_size if variant.global_batch_size is not None else self.training.global_batch_size
+            if not variant.layouts:
+                if target is None:
+                    raise ValueError(f"Variant {name!r} needs a global_batch_size or explicit layouts")
+                continue
+            batches = {platform: layout.global_batch_size for platform, layout in variant.layouts.items()}
+            expected = target if target is not None else next(iter(batches.values()))
+            if any(batch != expected for batch in batches.values()):
+                raise ValueError(f"Variant {name!r} must keep the same effective batch in all layouts (expected {expected}, got {batches})")
         return self
 
     def variant_production(self, variant_name):
@@ -152,6 +192,11 @@ class PlatformProfile(BaseModel):
 
     name: str
     gpus: int = Field(gt=0)
+    # Guaranteed hardware available under this profile. Explicit layouts select
+    # their own GPU counts, no larger than the advertised capacity.
+    gpu_hardware: GPURequirement | None = None
+    # Optional hardware-wide limit in events per device per forward/backward pass.
+    microbatch_size_per_gpu: PositiveInt | None = None
     python_command: list[str] = Field(default_factory=lambda: ["uv", "run", "python3"], min_length=1)
     # Either one TFDS directory shared by every production, or a mapping from
     # production name to that production's TFDS directory.
@@ -194,6 +239,8 @@ class ResolvedScenarioJob(BaseModel):
     global_batch_size: int | dict[str, int]
     per_gpu_batch_size: int | dict[str, int]
     gpu_batch_multiplier: int
+    gradient_accumulation_steps: int = 1
+    layout: TrainingLayout | None = None
     settings: dict[str, Any]
     resolved_config: MLPFConfig
 
@@ -334,13 +381,36 @@ def resolve_scenario_job(
     *,
     spec_file=None,
     global_batch_size=None,
+    microbatch_size_per_gpu=None,
+    gpus=None,
     extra_overrides=None,
 ):
     if variant_name not in scenario.variants:
         raise ValueError(f"Unknown variant {variant_name!r}; choose from {sorted(scenario.variants)}")
     variant = scenario.variants[variant_name]
-    if variant.gpus is not None:
-        platform = platform.model_copy(update={"gpus": variant.gpus})
+    layout = None
+    hardware = platform.gpu_hardware
+    if variant.layouts:
+        if platform.name not in variant.layouts:
+            raise ValueError(f"Variant {variant_name!r} has no layout for platform {platform.name!r}; available: {sorted(variant.layouts)}")
+        layout = variant.layouts[platform.name]
+        if any(value is not None for value in (gpus, global_batch_size, microbatch_size_per_gpu, platform.microbatch_size_per_gpu)):
+            raise ValueError("Explicit layouts cannot be combined with GPU or batch overrides; edit the layout in a scenario copy instead")
+        if layout.gpus > platform.gpus:
+            raise ValueError(f"Layout for {variant_name!r} requests {layout.gpus} GPUs but platform {platform.name!r} advertises {platform.gpus}")
+        if layout.min_vram_gib_per_gpu is not None and (
+            hardware is None or hardware.min_vram_gib is None or layout.min_vram_gib_per_gpu > hardware.min_vram_gib
+        ):
+            available = hardware.min_vram_gib if hardware is not None else None
+            raise ValueError(
+                f"Layout for {variant_name!r} requires {layout.min_vram_gib_per_gpu:g} GiB per GPU, "
+                f"but platform {platform.name!r} advertises VRAM {available!r} GiB per GPU"
+            )
+    effective_gpus = layout.gpus if layout is not None else gpus if gpus is not None else variant.gpus
+    if effective_gpus is not None:
+        if effective_gpus < 1:
+            raise ValueError("A scenario requires at least one GPU")
+        platform = platform.model_copy(update={"gpus": effective_gpus})
     extra_overrides = extra_overrides or {}
     invalid = DERIVED_KEYS.intersection(extra_overrides)
     if invalid:
@@ -369,14 +439,40 @@ def resolve_scenario_job(
             extra_args=_settings_as_extra_args(settings),
         )
 
-    if global_batch_size is not None:
+    if layout is not None:
+        target_global_batch = layout.global_batch_size
+    elif global_batch_size is not None:
         target_global_batch = global_batch_size
     elif variant.global_batch_size is not None:
         target_global_batch = variant.global_batch_size
     else:
         target_global_batch = scenario.training.global_batch_size
     group_batch_sizes = _train_group_batch_sizes(config)
-    multiplier = _gpu_batch_multiplier(target_global_batch, group_batch_sizes, platform.gpus)
+    if layout is not None:
+        multiplier = _gpu_batch_multiplier(layout.batch_size_per_gpu, group_batch_sizes, 1)
+        accumulation_steps = layout.accumulation_steps
+        settings.update(gradient_accumulation_steps=accumulation_steps, normalize_effective_batch=True)
+        if hardware is not None:
+            settings["gpu_requirement"] = hardware.model_copy(
+                update={"min_vram_gib": layout.min_vram_gib_per_gpu if layout.min_vram_gib_per_gpu is not None else hardware.min_vram_gib}
+            ).model_dump(mode="json")
+    else:
+        multiplier = _gpu_batch_multiplier(target_global_batch, group_batch_sizes, platform.gpus)
+        hard_caps = [cap for cap in (platform.microbatch_size_per_gpu, microbatch_size_per_gpu) if cap is not None]
+        rules = variant.microbatch_size_per_gpu_by_device
+        preview_cap = variant.microbatch_size_per_gpu
+        if preview_cap is None and rules:
+            preview_cap = min(rule.size for rule in rules)
+        caps = hard_caps + ([preview_cap] if preview_cap is not None else [])
+        accumulation_steps = 1
+        if caps:
+            multiplier, accumulation_steps = _microbatch_plan(multiplier, max(group_batch_sizes.values()), min(caps))
+            settings.update(gradient_accumulation_steps=accumulation_steps, normalize_effective_batch=True)
+            if rules:
+                settings["device_microbatch_policy"] = DeviceMicrobatchPolicy(
+                    hard_limit=min(hard_caps, default=None),
+                    rules=rules,
+                ).model_dump(mode="json")
     settings["gpu_batch_multiplier"] = multiplier
     per_gpu_batch_size = {name: size * multiplier for name, size in group_batch_sizes.items()}
 
@@ -400,6 +496,8 @@ def resolve_scenario_job(
         global_batch_size=target_global_batch,
         per_gpu_batch_size=per_gpu_batch_size if isinstance(target_global_batch, dict) else next(iter(per_gpu_batch_size.values())),
         gpu_batch_multiplier=multiplier,
+        gradient_accumulation_steps=accumulation_steps,
+        layout=layout,
         settings=settings,
         resolved_config=config,
     )
@@ -442,6 +540,8 @@ def resolve_scenario_jobs(
     *,
     spec_file=None,
     global_batch_size=None,
+    microbatch_size_per_gpu=None,
+    gpus=None,
     extra_overrides=None,
 ):
     jobs = [
@@ -452,6 +552,8 @@ def resolve_scenario_jobs(
             seed,
             spec_file=spec_file,
             global_batch_size=global_batch_size,
+            microbatch_size_per_gpu=microbatch_size_per_gpu,
+            gpus=gpus,
             extra_overrides=extra_overrides,
         )
         for seed in scenario.seeds
@@ -459,7 +561,17 @@ def resolve_scenario_jobs(
     ]
     for seed in scenario.seeds:
         seed_jobs = [job for job in jobs if job.seed == seed]
-        validate_variant_invariants(seed_jobs, [*scenario.allowed_variant_differences, "gpus", "gpu_batch_multiplier"])
+        validate_variant_invariants(
+            seed_jobs,
+            [
+                *scenario.allowed_variant_differences,
+                "gpus",
+                "gpu_batch_multiplier",
+                "gradient_accumulation_steps",
+                "device_microbatch_policy",
+                "gpu_requirement",
+            ],
+        )
     return jobs
 
 
@@ -549,8 +661,23 @@ def find_scenario_continuation(job, platform):
         saved_config = manifest.get("resolved_config")
         if isinstance(saved_config, dict):
             # Older manifests retain the original defaults for these settings.
-            for field in ("validation_particle_metrics_max_events", "train_fraction", "valid_test_split"):
+            for field in (
+                "validation_particle_metrics_max_events",
+                "train_fraction",
+                "valid_test_split",
+                "test_freq",
+                "gradient_accumulation_steps",
+                "normalize_effective_batch",
+                "device_microbatch_policy",
+                "gpu_requirement",
+            ):
                 saved_config.setdefault(field, MLPFConfig.model_fields[field].default)
+            saved_model = saved_config.get("model")
+            saved_attention = saved_model.get("attention") if isinstance(saved_model, dict) else None
+            if isinstance(saved_attention, dict):
+                # Older attention configs used the embedding dimension for both widths.
+                saved_attention.setdefault("width", None)
+                saved_attention.setdefault("ffn_dim", None)
             for section in ("train_dataset", "valid_dataset"):
                 for groups in (saved_config.get(section) or {}).values():
                     for group in groups.values():
@@ -684,6 +811,8 @@ def main(argv=None):
     selection.add_argument("--task-index", type=int)
     parser.add_argument("--seed", type=int)
     parser.add_argument("--global-batch-size", type=_global_batch_size_arg, metavar="N|GROUP=N,...")
+    parser.add_argument("--microbatch-size-per-gpu", type=int, help="Additional cap on events per GPU per forward/backward pass")
+    parser.add_argument("--gpus", type=int, help="Override the variant GPU count for this direct run")
     parser.add_argument("--data-dir", action="append", metavar="PATH|PRODUCTION=PATH")
     parser.add_argument("--experiments-dir")
     parser.add_argument("--set", action="append", default=[], metavar="KEY=VALUE")
@@ -714,6 +843,8 @@ def main(argv=None):
         platform,
         spec_file=spec_file,
         global_batch_size=args.global_batch_size,
+        microbatch_size_per_gpu=args.microbatch_size_per_gpu,
+        gpus=args.gpus,
         extra_overrides=_parse_set_overrides(args.set),
     )
     if args.task_index is not None:

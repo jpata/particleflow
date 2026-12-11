@@ -1,5 +1,7 @@
 name: flatiron_h100
-gpus: 8
+# Capacity guaranteed by either the four-GPU SXM or eight-GPU PCIe nodes.
+gpus: 4
+gpu_hardware: {backend: cuda, name_contains: H100, min_vram_gib: 79}
 data_dir:
   cld: /mnt/ceph/users/ewulff/shared/mlpf/cld/tfds
   clic: /mnt/ceph/users/ewulff/shared/mlpf/clic/tfds
@@ -7,10 +9,10 @@ data_dir:
   ild: /mnt/ceph/users/ewulff/shared/mlpf/ild/tfds
   colliderml: /mnt/ceph/users/ewulff/shared/mlpf/colliderml/tfds
   cld_granularity: /mnt/ceph/users/ewulff/shared/mlpf/cld/granularity_scan_2025-05-29
-experiments_dir: /mnt/home/${USER}/particleflow/experiments
+experiments_dir: /mnt/ceph/users/${USER}/particleflow/experiments
 runtime_overrides:
   dtype: bfloat16
-  num_workers: 8
+  num_workers: 6
   prefetch_factor: 2
   model.attention.use_flash_attn_varlen: false
 slurm:
@@ -19,4 +21,6 @@ slurm:
   time: "48:00:00"
   nodes: 1
   tasks_per_node: 1
-  cpus_per_gpu: 24
+  cpus_per_gpu: 8
+  gpu_request: gpus-per-task
+  memory_per_gpu: 64G

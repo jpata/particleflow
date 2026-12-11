@@ -236,8 +236,12 @@ def stable_argsort(values):
     return torch.argsort(values, dim=-1, stable=True)
 
 
-def quantile_partition(sorted_indices, num_regions, deterministic=True):
+def quantile_partition(sorted_indices, num_regions, deterministic=True, *, event_widths=None):
     total_elements = sorted_indices.shape[-1]
+    if sorted_indices.dim() == 2:
+        num_regions = num_regions.unsqueeze(1)
+    if event_widths is not None:
+        total_elements = event_widths.reshape(1, -1, 1)
     if deterministic:
         thirds = torch.round(num_regions * 3).to(torch.int64)
         region_size = torch.div(total_elements * 3 + thirds - 1, thirds, rounding_mode="trunc")
@@ -247,8 +251,6 @@ def quantile_partition(sorted_indices, num_regions, deterministic=True):
     # Selecting floor(rank / region_size) from a precomputed table is exactly
     # floor(inverse_rank / region_size). Compute it directly to avoid a large
     # broadcasted GatherElements and its intermediate table.
-    if sorted_indices.dim() == 2:
-        return torch.div(inverse_indices.unsqueeze(0), region_size.unsqueeze(1), rounding_mode="trunc" if deterministic else "floor") + 1
     return torch.div(inverse_indices.unsqueeze(0), region_size, rounding_mode="trunc" if deterministic else "floor") + 1
 
 
@@ -411,6 +413,22 @@ class HEPTv2PaddingLayout(NamedTuple):
     token_to_lane: torch.Tensor
 
 
+def block_aligned_widths(lengths, block_size):
+    return ((lengths + block_size - 1) // block_size) * block_size
+
+
+def _valid_hash_span(hashes, invalid, deterministic):
+    """Find per-event extrema without letting masked coordinates enlarge the span."""
+    bounds = torch.iinfo(hashes.dtype) if deterministic else torch.finfo(hashes.dtype)
+    highest = hashes.masked_fill(invalid, bounds.min).amax(-1, keepdim=True)
+    lowest = hashes.masked_fill(invalid, bounds.max).amin(-1, keepdim=True)
+    nonempty = (~invalid).any(-1, keepdim=True)
+    # Avoid subtracting opposite int64 sentinels for an entirely masked event.
+    highest = torch.where(nonempty, highest, 0)
+    lowest = torch.where(nonempty, lowest, 0)
+    return highest - lowest + int(deterministic)
+
+
 def heptv2_padding_layout(mask, block_size):
     """Build a shared packed layout within the original bucket boundaries."""
     batch_size, width = mask.shape
@@ -423,7 +441,7 @@ def heptv2_padding_layout(mask, block_size):
         return None
 
     lengths = valid.sum(dim=-1)
-    occupied_width = ((lengths + block_size - 1) // block_size) * block_size
+    occupied_width = block_aligned_widths(lengths, block_size)
 
     # Stable hashing puts masked tokens at the end in their original order. The
     # first masked tokens can still affect valid outputs from the final bucket.
@@ -499,16 +517,12 @@ class HEPTv2Attention(nn.Module):
 
                 if is_batched:
                     hashed = hashed_flat.view(active_hashes, self.num_heads, B, S)
-                    max_v = hashed.max(-1, keepdim=True).values
-                    min_v = hashed.min(-1, keepdim=True).values
-                    hash_shift = max_v - min_v + int(self.deterministic_hashing)
+                    invalid_expanded = invalid.view(1, 1, B, S)
+                    hash_shift = _valid_hash_span(hashed, invalid_expanded, self.deterministic_hashing)
                     hash_shift = rearrange(hash_shift, "c h b d -> (c h) b d")
-                    invalid_expanded = invalid.view(1, 1, B, S).expand(active_hashes, self.num_heads, -1, -1)
                 else:
                     hashed = hashed_flat
-                    max_v = hashed.max(-1, keepdim=True).values
-                    min_v = hashed.min(-1, keepdim=True).values
-                    hash_shift = max_v - min_v + int(self.deterministic_hashing)
+                    hash_shift = _valid_hash_span(hashed, invalid, self.deterministic_hashing)
                     hash_shift = rearrange(hash_shift, "c h d -> (c h) d")
 
                 regions_h = kwargs["regions_h"].float()[:, :active_width]
@@ -529,16 +543,12 @@ class HEPTv2Attention(nn.Module):
 
             if is_batched:
                 hashed = hashed_flat.view(active_hashes, self.num_heads, B, S)
-                max_v = hashed.max(-1, keepdim=True).values
-                min_v = hashed.min(-1, keepdim=True).values
-                hash_shift = max_v - min_v
+                invalid_expanded = invalid.view(1, 1, B, S)
+                hash_shift = _valid_hash_span(hashed, invalid_expanded, deterministic=False)
                 hash_shift = rearrange(hash_shift, "c h b d -> (c h) b d")
-                invalid_expanded = invalid.view(1, 1, B, S).expand(active_hashes, self.num_heads, -1, -1)
             else:
                 hashed = hashed_flat
-                max_v = hashed.max(-1, keepdim=True).values
-                min_v = hashed.min(-1, keepdim=True).values
-                hash_shift = max_v - min_v
+                hash_shift = _valid_hash_span(hashed, invalid, deterministic=False)
                 hash_shift = rearrange(hash_shift, "c h d -> (c h) d")
 
             regions_h = kwargs["regions_h"][:, :active_width]
@@ -557,7 +567,7 @@ class HEPTv2Attention(nn.Module):
 
         padding_layout = kwargs.get("padding_layout")
         if padding_layout is not None:
-            # Keep the dense quantile regions and per-event bucket boundaries.
+            # Keep the event-local quantile regions and bucket boundaries.
             # Only gather the positions of buckets that have a valid query.
             positions = padding_layout.token_to_lane[positions.index_select(-1, padding_layout.occupied_slots)]
 
@@ -730,8 +740,11 @@ class HEPTv2Layer(nn.Module):
             sorted_eta_idx = stable_argsort(coords_for_sort[..., 0])
             sorted_phi_idx = stable_argsort(coords_for_sort[..., 1])
             regions_h = rearrange(self.regions, "c a h -> a (c h)")
-            region_indices_eta = quantile_partition(sorted_eta_idx, regions_h[0][:, None], self.deterministic_hashing)
-            region_indices_phi = quantile_partition(sorted_phi_idx, regions_h[1][:, None], self.deterministic_hashing)
+            # Use the width each event would have in its own block-padded
+            # microbatch. The longest peer must not change its spatial regions.
+            event_widths = block_aligned_widths(valid_mask.bool().sum(dim=-1), self.block_size).clamp_min(1)
+            region_indices_eta = quantile_partition(sorted_eta_idx, regions_h[0][:, None], self.deterministic_hashing, event_widths=event_widths)
+            region_indices_phi = quantile_partition(sorted_phi_idx, regions_h[1][:, None], self.deterministic_hashing, event_widths=event_widths)
             region_indices = [region_indices_eta, region_indices_phi]
 
         if padding_layout is not None:

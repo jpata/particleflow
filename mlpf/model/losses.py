@@ -215,15 +215,23 @@ def event_loss(y, ypred, batch, regression_weights, *, binary_focal_gamma=None):
     )
 
 
-def mlpf_loss(y, ypred, batch, regression_weights, task_loss_weighter=None, *, binary_focal_gamma=None):
+def scale_loss_terms(losses, scales):
+    if scales is not None:
+        return {name: value * scales[name] for name, value in losses.items()}
+    return losses
+
+
+def mlpf_loss(y, ypred, batch, regression_weights, task_loss_weighter=None, *, binary_focal_gamma=None, loss_scales=None):
     """Compute the standard MLPF objective for a batch of events."""
     if task_loss_weighter is None:
         loss = event_loss(y, ypred, batch, regression_weights, binary_focal_gamma=binary_focal_gamma)
+        loss = scale_loss_terms(loss, loss_scales)
         loss_opt = sum(loss.values())
         task_loss_diagnostics = None
     else:
         unweighted_regression_weights = {feature: 1.0 for feature in REGRESSION_FEATURES}
         loss = event_loss(y, ypred, batch, unweighted_regression_weights, binary_focal_gamma=binary_focal_gamma)
+        loss = scale_loss_terms(loss, loss_scales)
         loss_opt, task_loss_diagnostics = task_loss_weighter(loss)
 
     loss["Total"] = loss_opt

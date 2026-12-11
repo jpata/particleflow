@@ -76,11 +76,11 @@ The profile uses two loader workers and `MLPF_SHARING_STRATEGY=file_descriptor`.
 The adapter preserves Slurm's GPU visibility. Change the account/profile and
 `LUMI_PROJECT_ROOT` together when using another project.
 
-## Flatiron: one H100 PCIe
+## Flatiron H100
 
 [`flatiron_h100_benchmark.yaml`](../../configs/training/platforms/flatiron_h100_benchmark.yaml)
-requests one H100, 24 CPU cores and 128G host RAM. Prepare the CUDA environment
-once on the appropriate site host:
+requests one PCIe or SXM H100, eight CPU cores, and 64 GiB of host RAM. Prepare
+the CUDA environment once on the appropriate site host:
 
 ```bash
 export MLPF_CLD_DATA_DIR=/mnt/ceph/users/$USER/mlpf/cld/v1.2.5_key4hep_2025-05-29/tfds
