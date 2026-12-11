@@ -796,16 +796,10 @@ def _train_mix_iterator(physical_groups, data_loaders, world_size):
 
 
 def _group_train_fraction(physical_ds, config):
-    """The train group's own train_fraction, or the global one when the group sets none."""
     return config.train_fraction if physical_ds.train_fraction is None else physical_ds.train_fraction
 
 
 def _train_subset_indices(num_events, fraction, seed, sample_name, split_config):
-    """Sorted indices of the events kept from one training configuration.
-
-    The permutation is seeded from (seed, sample, configuration) alone, so the selection does not depend on
-    which other groups or samples are loaded, and every fraction keeps a prefix of the same permutation (nested subsets).
-    """
     rng = np.random.default_rng([seed, *f"{sample_name}/{split_config}".encode()])
     size = max(1, math.floor(num_events * fraction))
     return np.sort(rng.permutation(num_events)[:size]).tolist()
