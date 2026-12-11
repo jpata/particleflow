@@ -1762,6 +1762,9 @@ class MLPFConfig(BaseModel):
     train_fraction: float = Field(default=1.0, gt=0.0, le=1.0, description="Fraction of each training configuration to keep after sample limits")
     nvalid: Optional[int] = None  # number of validation events, ran at periodic intervals during training
     ntest: Optional[int] = None  # number of testing events, ran at the end of the training
+    # Split the held-out TFDS "test" split of every configuration by event index: even events validate, odd events test.
+    # Off: validation and testing both read every held-out event. nvalid/ntest take the first events of their half.
+    valid_test_split: bool = False
     data_config: Optional[List[str]] = None  # used to limit the data loading to the specified configurations (e.g. config split 1 only)
 
     # Multi-GPU

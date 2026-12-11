@@ -1958,6 +1958,7 @@ def run_test(rank, world_size, config: MLPFConfig, outdir, model, sample, testdi
             build_target_set=config.model.output_mode == OutputMode.SET,
             full_elements=config.full_elements,
             include_full_truth=include_full_truth,
+            valid_test_split=config.valid_test_split,
         ).ds
         dataset.append(ds)
     ds = torch.utils.data.ConcatDataset(dataset)
@@ -2039,6 +2040,17 @@ def run_test(rank, world_size, config: MLPFConfig, outdir, model, sample, testdi
         )
     if world_size > 1:
         dist.barrier()  # block until all workers finished executing run_predictions()
+
+
+def check_checkpoint_valid_test_split(checkpoint, config: MLPFConfig):
+    # A resume or test must use the same held-out split as the training run; a fine-tune starts a new run.
+    if config.load_weights_only:
+        return
+    trained_with_split = (checkpoint.get("extra_state", {}).get("valid_loader_state_dict") or {}).get("valid_test_split", False)
+    if trained_with_split and not config.valid_test_split:
+        raise ValueError("The checkpoint was trained with valid_test_split; pass --valid_test_split true to test on the test half only")
+    if config.valid_test_split and not trained_with_split:
+        _logger.warning("valid_test_split is on, but the checkpoint was validated on every held-out event, including the test half", color="red")
 
 
 def restore_checkpoint(checkpoint, model, optimizer, lr_schedule, config: MLPFConfig, weights_only=False):
@@ -2171,6 +2183,7 @@ def run(
     if config.load:
         with benchmark_phase("checkpoint_load", path=str(config.load), bytes=Path(config.load).stat().st_size):
             checkpoint = torch.load(config.load, map_location=rank_device(rank))
+            check_checkpoint_valid_test_split(checkpoint, config)
             inference_only = config.test and not config.train and not config.lr_find
             start_step = restore_checkpoint(
                 checkpoint, model, optimizer, lr_schedule, config, weights_only=config.load_weights_only or inference_only

@@ -231,13 +231,17 @@ class PFDataset:
         build_target_set=False,
         full_elements=None,
         include_full_truth=False,
+        valid_test_split=False,
     ):
         """
         Args
             data_dir: path to tensorflow_datasets (e.g. `../data/tensorflow_datasets/`)
             name: sample and version (e.g. `clic_edm_ttbar_pf:1.5.0`)
-            split: "train" or "test" (if "valid" then will use "test")
+            split: "train", "valid" or "test"; "valid" and "test" both read the TFDS "test" split
+            valid_test_split: if True, "valid" reads the even-indexed and "test" the odd-indexed events of the TFDS "test" split
+            num_samples: keep the first num_samples events (of the selected half)
         """
+        requested_split = split
         if split == "valid":
             split = "test"
 
@@ -262,8 +266,15 @@ class PFDataset:
             include_full_truth=include_full_truth,
         )
 
-        if num_samples and num_samples < len(self.ds):
-            self.ds = torch.utils.data.Subset(self.ds, range(num_samples))
+        indices = range(len(self.ds))
+        if valid_test_split and requested_split in ("valid", "test"):
+            indices = indices[0::2] if requested_split == "valid" else indices[1::2]
+            if not indices:
+                raise ValueError(f"{name}: the {requested_split} half of {len(self.ds)} held-out events is empty")
+        if num_samples and num_samples < len(indices):
+            indices = indices[:num_samples]
+        if len(indices) < len(self.ds):
+            self.ds = torch.utils.data.Subset(self.ds, indices)
 
     def __len__(self):
         return len(self.ds)
@@ -559,6 +570,7 @@ class InterleavedIterator(object):
         self.cur_index = 0
         self.batches_yielded_per_loader = [0] * len(self.data_loaders)
         self.name = ""
+        self.valid_test_split = False
 
         _logger.debug(f"InterleavedIterator at {self.cur_index}/{len(self.loader_ds_indices)}")
 
@@ -607,10 +619,14 @@ class InterleavedIterator(object):
         return len(self.loader_ds_indices)
 
     def state_dict(self):
-        return {
+        state = {
             "cur_index": self.cur_index,
             "batches_yielded_per_loader": self.batches_yielded_per_loader,
         }
+        if self.valid_test_split:
+            # records that this loader read only the validation half, checked when a checkpoint is loaded
+            state["valid_test_split"] = True
+        return state
 
     def load_state_dict(self, state_dict):
         self.cur_index = state_dict["cur_index"]
@@ -902,6 +918,7 @@ def get_interleaved_dataloaders(world_size, rank, config: MLPFConfig, use_cuda, 
                         build_target_set=config.model.output_mode == OutputMode.SET,
                         full_elements=config.full_elements,
                         include_full_truth=include_full_truth and sample_name in full_samples,
+                        valid_test_split=config.valid_test_split,
                     ).ds
 
                     if subset_rng is not None:
@@ -984,6 +1001,7 @@ def get_interleaved_dataloaders(world_size, rank, config: MLPFConfig, use_cuda, 
                     _logger.info(f"train mix: {line}")
         else:
             loaders[split] = InterleavedIterator(loaders[split], names=list(dataset_config[config.dataset.value]))
+            loaders[split].valid_test_split = config.valid_test_split
         loaders[split].name = split
 
     return loaders, samplers
