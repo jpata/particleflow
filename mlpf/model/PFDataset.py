@@ -548,7 +548,7 @@ class ResumableSampler(torch.utils.data.Sampler):
 class InterleavedIterator(object):
     """Will combine DataLoaders of different lengths and batch sizes."""
 
-    def __init__(self, data_loaders, names=None):
+    def __init__(self, data_loaders, names=None, valid_test_split=False):
         _logger.info(f"Creating InterleavedIterator with {len(data_loaders)} data loaders.")
         self.data_loaders = data_loaders
         self.names = list(names) if names is not None else [str(i) for i in range(len(data_loaders))]
@@ -570,7 +570,7 @@ class InterleavedIterator(object):
         self.cur_index = 0
         self.batches_yielded_per_loader = [0] * len(self.data_loaders)
         self.name = ""
-        self.valid_test_split = False
+        self.valid_test_split = valid_test_split
 
         _logger.debug(f"InterleavedIterator at {self.cur_index}/{len(self.loader_ds_indices)}")
 
@@ -1000,8 +1000,9 @@ def get_interleaved_dataloaders(world_size, rank, config: MLPFConfig, use_cuda, 
                 for line in loaders[split].describe(config.num_steps):
                     _logger.info(f"train mix: {line}")
         else:
-            loaders[split] = InterleavedIterator(loaders[split], names=list(dataset_config[config.dataset.value]))
-            loaders[split].valid_test_split = config.valid_test_split
+            loaders[split] = InterleavedIterator(
+                loaders[split], names=list(dataset_config[config.dataset.value]), valid_test_split=config.valid_test_split
+            )
         loaders[split].name = split
 
     return loaders, samplers
