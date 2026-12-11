@@ -34,13 +34,15 @@ variants:
   # Reuse each HEPTv2 variant's data, decoder and hardware layouts.
   colliderml_hits_attention:
     <<: *colliderml_hits
-    overrides: &attention
-      <<: *hits
-      model.type: attention
-      model.attention.num_heads: 16
-      model.attention.head_dim: 32
-      model.attention.width: 256  # same input encoder width as HEPTv2
-      model.attention.ffn_dim: 3240  # match the six-layer HEPTv2 backbone parameter count
+    overrides:
+      <<:
+        - *hits
+        - &attention  # Backbone keys only, so input selection is independent of merge precedence.
+          model.type: attention
+          model.attention.num_heads: 16
+          model.attention.head_dim: 32
+          model.attention.width: 256  # same input encoder width as HEPTv2
+          model.attention.ffn_dim: 3240  # match the six-layer HEPTv2 backbone parameter count
   colliderml_track_calohit_attention:
     <<: *colliderml_track_calohit
     overrides:

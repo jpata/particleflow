@@ -23,26 +23,18 @@ LABELS = dict(
     targets="Final clustered targets",
     hit_targets="Final hits-view targets",
 )
-COLORS = dict(
-    zip(STAGES, ("black", "#e68613", "#2c9b51", "#7e57c2", "#2166ac", "#cc4778"))
-)
+COLORS = dict(zip(STAGES, ("black", "#e68613", "#2c9b51", "#7e57c2", "#2166ac", "#cc4778")))
 PLOT_STAGES = ("truth", "visible", "represented", "targets", "hit_targets")
 KEYS = ["sample", "event_id", "reference", "view", "match_dr", "truth_jet"]
 
 
 def collect(root, name):
     paths = sorted(root.glob(f"pu*/part_*/{name}.parquet"))
-    return (
-        pd.concat([pd.read_parquet(p) for p in paths], ignore_index=True)
-        if paths
-        else pd.DataFrame()
-    )
+    return pd.concat([pd.read_parquet(p) for p in paths], ignore_index=True) if paths else pd.DataFrame()
 
 
 def width(x):
-    return (
-        float((np.quantile(x, 0.84) - np.quantile(x, 0.16)) / 2) if len(x) else np.nan
-    )
+    return float((np.quantile(x, 0.84) - np.quantile(x, 0.16)) / 2) if len(x) else np.nan
 
 
 def summarize_jets(matches):
@@ -53,9 +45,7 @@ def summarize_jets(matches):
     ):
         for pt in (20, 50, 100, 200):
             f = matches[selected & (matches.truth_pt >= pt)]
-            for keys, g in f.groupby(
-                ["sample", "reference", "view", "match_dr", "stage"], sort=False
-            ):
+            for keys, g in f.groupby(["sample", "reference", "view", "match_dr", "stage"], sort=False):
                 for scope, mask in (("independent", g.matched), ("common", g.common)):
                     m = g[mask]
                     for quantity in (
@@ -84,9 +74,7 @@ def summarize_jets(matches):
                                 references=len(g),
                                 matched=len(m),
                                 efficiency=len(m) / len(g),
-                                near_delta=float(
-                                    (np.abs(m[quantity] - 1) < 1e-4).mean()
-                                ),
+                                near_delta=float((np.abs(m[quantity] - 1) < 1e-4).mean()),
                                 outside5=float((np.abs(m[quantity] - 1) > 0.05).mean()),
                                 **stats(m[quantity].to_numpy()),
                             )
@@ -124,22 +112,14 @@ def summarize_met(met):
 def paired_changes(matches, met, output):
     rng = np.random.default_rng(565)
     rows = []
-    for (sample, view), g in matches.query(
-        "reference == 'accepted' and match_dr == 0.1"
-    ).groupby(["sample", "view"]):
+    for (sample, view), g in matches.query("reference == 'accepted' and match_dr == 0.1").groupby(["sample", "view"]):
         g = g[(g.truth_eta.abs() < 2.5) & g.common]
-        table = g.pivot(
-            index=["event_id", "truth_jet"], columns="stage", values="response"
-        )
+        table = g.pivot(index=["event_id", "truth_jet"], columns="stage", values="response")
         for before, after in zip(STAGES[:-1], STAGES[1:]):
             d = (table[after] - 1).abs() - (table[before] - 1).abs()
-            event = pd.DataFrame(
-                dict(total=d.groupby(level=0).sum(), count=d.groupby(level=0).size())
-            )
+            event = pd.DataFrame(dict(total=d.groupby(level=0).sum(), count=d.groupby(level=0).size()))
             index = rng.integers(0, len(event), (2000, len(event)))
-            boot = event.total.to_numpy()[index].sum(axis=1) / event[
-                "count"
-            ].to_numpy()[index].sum(axis=1)
+            boot = event.total.to_numpy()[index].sum(axis=1) / event["count"].to_numpy()[index].sum(axis=1)
             lo, hi = np.quantile(boot, [0.025, 0.975])
             rows.append(
                 dict(
@@ -151,9 +131,7 @@ def paired_changes(matches, met, output):
                     delta_mae=d.mean(),
                     low95=lo,
                     high95=hi,
-                    median_paired_response_change=(
-                        table[after] - table[before]
-                    ).median(),
+                    median_paired_response_change=(table[after] - table[before]).median(),
                 )
             )
     pd.DataFrame(rows).to_csv(output / "paired_jet_changes.csv", index=False)
@@ -210,18 +188,12 @@ def paired_changes(matches, met, output):
             hit_loss=hit_loss,
         )
         total = sum(terms.values())
-        np.testing.assert_allclose(
-            total, xy("hit_targets") - xy("truth", "truth"), atol=1e-9
-        )
+        np.testing.assert_allclose(total, xy("hit_targets") - xy("truth", "truth"), atol=1e-9)
         mse = np.mean(np.sum(total**2, axis=1))
-        result = dict(zip(("sample", "reference", "view"), keys)) | dict(
-            total_vector_mse=mse
-        )
+        result = dict(zip(("sample", "reference", "view"), keys)) | dict(total_vector_mse=mse)
         for name, value in terms.items():
             result[name + "_vector_mse"] = np.mean(np.sum(value**2, axis=1))
-        result["cross_terms"] = mse - sum(
-            result[name + "_vector_mse"] for name in terms
-        )
+        result["cross_terms"] = mse - sum(result[name + "_vector_mse"] for name in terms)
         rows.append(result)
     pd.DataFrame(rows).to_csv(output / "met_mse_components.csv", index=False)
 
@@ -251,10 +223,7 @@ def draw_jets(matches, output):
                     & (matches.truth_eta.abs() < 2.5)
                 ]
                 for stage in PLOT_STAGES:
-                    g = f[
-                        (f.stage == stage)
-                        & (f.common if scope == "common" else f.matched)
-                    ]
+                    g = f[(f.stage == stage) & (f.common if scope == "common" else f.matched)]
                     hist(
                         axes[i, j],
                         g.response,
@@ -274,10 +243,7 @@ def draw_jets(matches, output):
                 axes[i, j].legend(fontsize=8)
                 if j == 0:
                     for stage in PLOT_STAGES:
-                        g = f[
-                            (f.stage == stage)
-                            & (f.common if scope == "common" else f.matched)
-                        ]
+                        g = f[(f.stage == stage) & (f.common if scope == "common" else f.matched)]
                         errors = np.abs(g.response.to_numpy() - 1)
                         cuts = np.geomspace(1e-6, 1, 140)
                         axes[i, 2].plot(
@@ -297,9 +263,7 @@ def draw_jets(matches, output):
             axes[i, 2].legend(fontsize=8)
         for ax in axes.flat:
             ax.grid(alpha=0.2)
-        fig.suptitle(
-            f"Updated branch; {scope} matches; truth pT≥20 GeV, |η|<2.5, matching ΔR<0.1"
-        )
+        fig.suptitle(f"Updated branch; {scope} matches; truth pT≥20 GeV, |η|<2.5, matching ΔR<0.1")
         fig.savefig(output / f"jet_stages_{scope}.png", dpi=160)
         plt.close(fig)
 
@@ -323,16 +287,8 @@ def draw_kinematics(matches, output):
                     h = g[(g.truth_pt >= low) & (g.truth_pt < high)]
                     v = h.loc[h.matched, "response"]
                     xs.append(np.sqrt(low * high))
-                    ys.append(
-                        v.median()
-                        if metric == "median"
-                        else width(v)
-                        if metric == "sigma68"
-                        else h.matched.mean()
-                    )
-                axes[i, j].plot(
-                    xs, ys, marker="o", color=COLORS[stage], label=LABELS[stage]
-                )
+                    ys.append(v.median() if metric == "median" else width(v) if metric == "sigma68" else h.matched.mean())
+                axes[i, j].plot(xs, ys, marker="o", color=COLORS[stage], label=LABELS[stage])
                 axes[i, j].set(
                     xscale="log",
                     xlabel="Truth jet pT bin (GeV)",
@@ -349,11 +305,7 @@ def draw_met(met, output):
     for view in ("inclusive", "oracle_hardscatter", "inclusive_vs_hardscatter"):
         fig, axes = plt.subplots(2, 4, figsize=(20, 9), constrained_layout=True)
         for i, sample in enumerate(("pu0", "pu200")):
-            f = met[
-                (met["sample"] == sample)
-                & (met.reference == "accepted")
-                & (met.view == view)
-            ]
+            f = met[(met["sample"] == sample) & (met.reference == "accepted") & (met.view == view)]
             limit = max(
                 150,
                 f.truth_met.quantile(0.995) * 1.2,
@@ -412,21 +364,14 @@ def draw_met(met, output):
                     axes[i, j].set_yscale("log")
                 axes[i, j].grid(alpha=0.2)
                 axes[i, j].legend(fontsize=7)
-        fig.suptitle(
-            f"Updated branch MET: {view.replace('_', ' ')}; 1,000 events/sample"
-        )
+        fig.suptitle(f"Updated branch MET: {view.replace('_', ' ')}; 1,000 events/sample")
         fig.savefig(output / f"met_{view}.png", dpi=160)
         plt.close(fig)
 
 
 def draw_eta(matches, output, legacy_root):
     old = pd.read_parquet(legacy_root / "stage_matches.parquet")
-    old = old[
-        (old.event_id < 1000)
-        & (old.view == "inclusive")
-        & (old.match_dr == 0.1)
-        & (old.stage == "current")
-    ]
+    old = old[(old.event_id < 1000) & (old.view == "inclusive") & (old.match_dr == 0.1) & (old.stage == "current")]
     f = matches[(matches.view == "inclusive") & (matches.match_dr == 0.1)]
     edges = (0, 1.5, 2.5, 3, 3.5, 4.5)
     fig, axes = plt.subplots(2, 3, figsize=(17, 9), constrained_layout=True)
@@ -435,11 +380,7 @@ def draw_eta(matches, output, legacy_root):
         collections = [
             (
                 LABELS[stage],
-                f[
-                    (f["sample"] == sample)
-                    & (f.reference == "accepted")
-                    & (f.stage == stage)
-                ],
+                f[(f["sample"] == sample) & (f.reference == "accepted") & (f.stage == stage)],
                 COLORS[stage],
                 "-",
             )
@@ -448,11 +389,7 @@ def draw_eta(matches, output, legacy_root):
         collections += [
             (
                 "Updated targets / previous truth",
-                f[
-                    (f["sample"] == sample)
-                    & (f.reference == "pre_acceptance")
-                    & (f.stage == "targets")
-                ],
+                f[(f["sample"] == sample) & (f.reference == "pre_acceptance") & (f.stage == "targets")],
                 "#7e57c2",
                 "--",
             ),
@@ -490,32 +427,19 @@ def draw_eta(matches, output, legacy_root):
                     label=label,
                 )
                 axes[i, j].axvline(3.5, color="gray", linestyle="--", alpha=0.5)
-                axes[i, j].set(
-                    xlabel="Absolute truth jet η", ylabel=metric, title=sample.upper()
-                )
+                axes[i, j].set(xlabel="Absolute truth jet η", ylabel=metric, title=sample.upper())
                 axes[i, j].legend(fontsize=7)
                 axes[i, j].grid(alpha=0.2)
     pd.DataFrame(rows).to_csv(output / "jet_response_vs_eta.csv", index=False)
-    fig.suptitle(
-        "Acceptance and postprocessing versus η; truth pT≥20 GeV, matching ΔR<0.1"
-    )
+    fig.suptitle("Acceptance and postprocessing versus η; truth pT≥20 GeV, matching ΔR<0.1")
     fig.savefig(output / "jet_response_vs_eta.png", dpi=160)
     plt.close(fig)
 
 
 def compare_previous(matches, met, root, legacy_root):
     old = pd.read_parquet(legacy_root / "stage_matches.parquet")
-    old = old[
-        (old.event_id < 1000)
-        & (old.view == "inclusive")
-        & (old.match_dr == 0.1)
-        & (old.truth_eta.abs() < 2.5)
-    ]
-    new = matches[
-        (matches.view == "inclusive")
-        & (matches.match_dr == 0.1)
-        & (matches.truth_eta.abs() < 2.5)
-    ]
+    old = old[(old.event_id < 1000) & (old.view == "inclusive") & (old.match_dr == 0.1) & (old.truth_eta.abs() < 2.5)]
+    new = matches[(matches.view == "inclusive") & (matches.match_dr == 0.1) & (matches.truth_eta.abs() < 2.5)]
     fig, axes = plt.subplots(2, 2, figsize=(13, 9), constrained_layout=True)
     rows = []
     met_comparison = []
@@ -524,38 +448,22 @@ def compare_previous(matches, met, root, legacy_root):
         collections = [
             (
                 "Previous targets / previous truth",
-                old[
-                    (old["sample"] == sample)
-                    & (old.stage == "current")
-                    & old.event_id.isin(event_ids)
-                ],
+                old[(old["sample"] == sample) & (old.stage == "current") & old.event_id.isin(event_ids)],
                 "#777777",
             ),
             (
                 "Updated accepted truth / previous truth",
-                new[
-                    (new["sample"] == sample)
-                    & (new.reference == "pre_acceptance")
-                    & (new.stage == "truth")
-                ],
+                new[(new["sample"] == sample) & (new.reference == "pre_acceptance") & (new.stage == "truth")],
                 "#e68613",
             ),
             (
                 "Updated targets / previous truth",
-                new[
-                    (new["sample"] == sample)
-                    & (new.reference == "pre_acceptance")
-                    & (new.stage == "targets")
-                ],
+                new[(new["sample"] == sample) & (new.reference == "pre_acceptance") & (new.stage == "targets")],
                 "#7e57c2",
             ),
             (
                 "Updated targets / updated truth",
-                new[
-                    (new["sample"] == sample)
-                    & (new.reference == "accepted")
-                    & (new.stage == "targets")
-                ],
+                new[(new["sample"] == sample) & (new.reference == "accepted") & (new.stage == "targets")],
                 "#2166ac",
             ),
         ]
@@ -581,49 +489,30 @@ def compare_previous(matches, met, root, legacy_root):
         )
         axes[i, 0].legend(fontsize=7)
         # This panel holds the previous reference fixed and isolates acceptance at event level.
-        f = met[
-            (met["sample"] == sample)
-            & (met.reference == "pre_acceptance")
-            & (met.view == "inclusive")
-        ]
+        f = met[(met["sample"] == sample) & (met.reference == "pre_acceptance") & (met.view == "inclusive")]
         old_parts = []
         for path in sorted((legacy_root / sample).glob("part_*/atoms.parquet")):
             a = pd.read_parquet(path, columns=["event_id", "pt", "phi", "represented"])
             a = a[a.event_id.isin(event_ids)]
             for axis, fn in (("x", np.cos), ("y", np.sin)):
-                a["truth_" + axis] = -a.pt.to_numpy(dtype=float) * fn(
-                    a.phi.to_numpy(dtype=float)
-                )
+                a["truth_" + axis] = -a.pt.to_numpy(dtype=float) * fn(a.phi.to_numpy(dtype=float))
                 a["target_" + axis] = a["truth_" + axis] * a.represented
-            old_parts.append(
-                a.groupby("event_id")[
-                    ["truth_x", "truth_y", "target_x", "target_y"]
-                ].sum()
-            )
+            old_parts.append(a.groupby("event_id")[["truth_x", "truth_y", "target_x", "target_y"]].sum())
         old_met = pd.concat(old_parts).sort_index()
         old_met["truth_met"] = np.hypot(old_met.truth_x, old_met.truth_y)
         old_met["target_met"] = np.hypot(old_met.target_x, old_met.target_y)
         old_met["delta_met"] = old_met.target_met - old_met.truth_met
         old_met["response"] = old_met.target_met / old_met.truth_met
-        old_met["vector_error"] = np.hypot(
-            old_met.target_x - old_met.truth_x, old_met.target_y - old_met.truth_y
-        )
+        old_met["vector_error"] = np.hypot(old_met.target_x - old_met.truth_x, old_met.target_y - old_met.truth_y)
         frozen = f[f.stage == "truth"].set_index("event_id").sort_index()
-        np.testing.assert_allclose(
-            old_met.truth_met, frozen.truth_met, atol=1e-8, rtol=0
-        )
+        np.testing.assert_allclose(old_met.truth_met, frozen.truth_met, atol=1e-8, rtol=0)
         comparisons = [
             ("Previous targets / previous truth", old_met),
             ("Updated accepted truth / previous truth", f[f.stage == "truth"]),
             ("Updated targets / previous truth", f[f.stage == "targets"]),
             (
                 "Updated targets / updated truth",
-                met[
-                    (met["sample"] == sample)
-                    & (met.reference == "accepted")
-                    & (met.view == "inclusive")
-                    & (met.stage == "targets")
-                ],
+                met[(met["sample"] == sample) & (met.reference == "accepted") & (met.view == "inclusive") & (met.stage == "targets")],
             ),
         ]
         for label, g in comparisons:
@@ -662,37 +551,25 @@ def compare_previous(matches, met, root, legacy_root):
             title=sample.upper(),
         )
         axes[i, 1].legend(fontsize=8)
-    fig.suptitle(
-        "Acceptance update: distinguish changed targets from changed reference"
-    )
+    fig.suptitle("Acceptance update: distinguish changed targets from changed reference")
     fig.savefig(root / "acceptance_and_previous_branch.png", dpi=160)
     plt.close(fig)
     pd.DataFrame(rows).to_csv(root / "previous_branch_comparison.csv", index=False)
-    pd.DataFrame(met_comparison).to_csv(
-        root / "previous_branch_met_comparison.csv", index=False
-    )
+    pd.DataFrame(met_comparison).to_csv(root / "previous_branch_met_comparison.csv", index=False)
 
 
 def attribution(matches, flows, atoms, output):
-    common = matches[
-        (matches.reference == "accepted")
-        & (matches.match_dr == 0.1)
-        & (matches.stage == "targets")
-    ]
+    common = matches[(matches.reference == "accepted") & (matches.match_dr == 0.1) & (matches.stage == "targets")]
     flow = flows.merge(
         common[["sample", "event_id", "view", "truth_jet", "common"]],
         on=["sample", "event_id", "view", "truth_jet"],
         validate="many_to_one",
     )
     flow.to_parquet(output / "flows.parquet", index=False)
-    plot_examples(
-        flow.assign(stage=flow.stage.replace({"merged_exact": "current"})), output
-    )
+    plot_examples(flow.assign(stage=flow.stage.replace({"merged_exact": "current"})), output)
     rows = []
     for scope, chosen in (("independent", flow), ("common", flow[flow.common])):
-        for keys, g in chosen[chosen.truth_eta.abs() < 2.5].groupby(
-            ["sample", "view", "stage"]
-        ):
+        for keys, g in chosen[chosen.truth_eta.abs() < 2.5].groupby(["sample", "view", "stage"]):
             for tail, t in (
                 ("all", g),
                 ("low", g[g.response < 0.9]),
@@ -733,23 +610,14 @@ def attribution(matches, flows, atoms, output):
     names = ("Visibility", "Allocator", "Outflow", "Inflow", "Axis")
     signs = np.array([-1, -1, -1, 1, 1])
     for i, sample in enumerate(("pu0", "pu200")):
-        f = flow[
-            (flow["sample"] == sample)
-            & (flow.view == "inclusive")
-            & flow.common
-            & (flow.truth_eta.abs() < 2.5)
-        ]
+        f = flow[(flow["sample"] == sample) & (flow.view == "inclusive") & flow.common & (flow.truth_eta.abs() < 2.5)]
         for j, tail in enumerate(("all", "low")):
             for offset, stage in enumerate(("visible", "represented", "merged_exact")):
                 g = f[f.stage == stage]
                 if tail == "low":
                     # Select by final exact-merged response, then keep the same jets at every stage.
-                    selected = f[(f.stage == "merged_exact") & (f.response < 0.9)][
-                        ["event_id", "truth_jet"]
-                    ]
-                    g = g.merge(
-                        selected, on=["event_id", "truth_jet"], validate="one_to_one"
-                    )
+                    selected = f[(f.stage == "merged_exact") & (f.response < 0.9)][["event_id", "truth_jet"]]
+                    g = g.merge(selected, on=["event_id", "truth_jet"], validate="one_to_one")
                 value = np.array([g[k].mean() for k in terms]) * signs
                 axes[i, j].bar(
                     np.arange(len(terms)) + (offset - 1) * 0.25,
@@ -779,12 +647,7 @@ def attribution(matches, flows, atoms, output):
         [-1, 0.05, 0.5, 1.00001],
         labels=["pileup_dominated", "mixed", "hardscatter_dominated"],
     )
-    g = matches[
-        (matches.reference == "accepted")
-        & (matches.view == "inclusive")
-        & (matches.match_dr == 0.1)
-        & (matches.truth_eta.abs() < 2.5)
-    ]
+    g = matches[(matches.reference == "accepted") & (matches.view == "inclusive") & (matches.match_dr == 0.1) & (matches.truth_eta.abs() < 2.5)]
     g = g.merge(
         composition.reset_index()[["sample", "event_id", "truth_jet", "truth_origin"]],
         on=["sample", "event_id", "truth_jet"],
@@ -808,28 +671,14 @@ def attribution(matches, flows, atoms, output):
 def compare_previous_common(matches, output, legacy_root):
     """Keep both the old truth reference and the matched jet population fixed."""
     old = pd.read_parquet(legacy_root / "stage_matches.parquet")
-    old = old[
-        (old.event_id < 1000)
-        & (old.view == "inclusive")
-        & (old.match_dr == 0.1)
-        & (old.stage == "current")
-    ]
-    new = matches[
-        (matches.reference == "pre_acceptance")
-        & (matches.view == "inclusive")
-        & (matches.match_dr == 0.1)
-        & (matches.stage == "targets")
-    ]
+    old = old[(old.event_id < 1000) & (old.view == "inclusive") & (old.match_dr == 0.1) & (old.stage == "current")]
+    new = matches[(matches.reference == "pre_acceptance") & (matches.view == "inclusive") & (matches.match_dr == 0.1) & (matches.stage == "targets")]
     keys = ["sample", "event_id", "truth_jet"]
     cols = keys + ["truth_pt", "truth_eta", "matched", "response"]
-    both = old[cols].merge(
-        new[cols], on=keys, suffixes=("_old", "_new"), validate="one_to_one"
-    )
+    both = old[cols].merge(new[cols], on=keys, suffixes=("_old", "_new"), validate="one_to_one")
     assert len(both) == len(new)
     np.testing.assert_allclose(both.truth_pt_old, both.truth_pt_new, atol=1e-10, rtol=0)
-    np.testing.assert_allclose(
-        both.truth_eta_old, both.truth_eta_new, atol=1e-10, rtol=0
-    )
+    np.testing.assert_allclose(both.truth_eta_old, both.truth_eta_new, atol=1e-10, rtol=0)
     rng = np.random.default_rng(565)
     rows = []
     for sample in ("pu0", "pu200"):
@@ -838,11 +687,7 @@ def compare_previous_common(matches, output, legacy_root):
             ("forward", 2.5, 3.5),
             ("edge", 3, 3.5),
         ):
-            f = both[
-                (both["sample"] == sample)
-                & (both.truth_eta_old.abs() >= lo)
-                & (both.truth_eta_old.abs() < hi)
-            ]
+            f = both[(both["sample"] == sample) & (both.truth_eta_old.abs() >= lo) & (both.truth_eta_old.abs() < hi)]
             g = f[f.matched_old & f.matched_new]
             d = (g.response_new - 1).abs() - (g.response_old - 1).abs()
             event = pd.DataFrame(
@@ -852,9 +697,7 @@ def compare_previous_common(matches, output, legacy_root):
                 )
             )
             index = rng.integers(0, len(event), (2000, len(event)))
-            boot = event.total.to_numpy()[index].sum(axis=1) / event[
-                "count"
-            ].to_numpy()[index].sum(axis=1)
+            boot = event.total.to_numpy()[index].sum(axis=1) / event["count"].to_numpy()[index].sum(axis=1)
             low, high = np.quantile(boot, [0.025, 0.975])
             rows.append(
                 dict(
@@ -873,9 +716,7 @@ def compare_previous_common(matches, output, legacy_root):
                     high95=high,
                 )
             )
-    pd.DataFrame(rows).to_csv(
-        output / "previous_branch_common_matches.csv", index=False
-    )
+    pd.DataFrame(rows).to_csv(output / "previous_branch_common_matches.csv", index=False)
 
 
 def main():
@@ -919,17 +760,12 @@ def main():
     attribution(matches, collect(root, "flows"), collect(root, "atoms"), root)
     fixed = collect(root, "fixed")
     rows = []
-    for keys, g in fixed[fixed.truth_eta.abs() < 2.5].groupby(
-        ["sample", "view", "stage"]
-    ):
-        rows.append(
-            dict(zip(("sample", "view", "stage"), keys))
-            | dict(jets=len(g), **stats(g.response.to_numpy()))
-        )
+    for keys, g in fixed[fixed.truth_eta.abs() < 2.5].groupby(["sample", "view", "stage"]):
+        rows.append(dict(zip(("sample", "view", "stage"), keys)) | dict(jets=len(g), **stats(g.response.to_numpy())))
     pd.DataFrame(rows).to_csv(root / "fixed_membership_summary.csv", index=False)
-    collect(root, "losses").groupby(["sample", "cause", "species"])[
-        ["count", "pu_count", "scalar_pt", "projected_pt"]
-    ].sum().to_csv(root / "lost_species.csv")
+    collect(root, "losses").groupby(["sample", "cause", "species"])[["count", "pu_count", "scalar_pt", "projected_pt"]].sum().to_csv(
+        root / "lost_species.csv"
+    )
     groups = collect(root, "groups")
     groups.groupby("sample").agg(
         merged_groups=("group", "size"),
@@ -952,7 +788,9 @@ def main():
                 "sigma68",
                 "mae",
             ]
-        ].to_string(index=False)
+        ].to_string(
+            index=False
+        )
     )
     print(
         met_summary.query("reference == 'accepted' and view == 'inclusive'")[

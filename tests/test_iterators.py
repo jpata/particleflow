@@ -193,7 +193,8 @@ class TestWeightedMixIterator(unittest.TestCase):
 
     def test_train_groups_pass_their_weights(self):
         loaders = [_loader(4, 0), _loader(4, 1000)]
-        args = ([p[0] for p in loaders], 1)
+        config = SimpleNamespace(gradient_accumulation_steps=1, normalize_effective_batch=False)
+        args = ([p[0] for p in loaders], 1, config)
         it = _train_mix_iterator({"a": SimpleNamespace(weight=3.0), "b": SimpleNamespace(weight=1.0)}, *args)
         self.assertEqual((it.names, it.weights), (["a", "b"], [3.0, 1.0]))
         self.assertEqual(_train_mix_iterator({"a": SimpleNamespace(weight=None), "b": SimpleNamespace(weight=None)}, *args).weights, [4.0, 4.0])

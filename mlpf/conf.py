@@ -1781,15 +1781,7 @@ class MLPFConfig(BaseModel):
 
     @model_validator(mode="after")
     def populate_defaults(self) -> "MLPFConfig":
-        if self.device_microbatch_policy is not None and not self.normalize_effective_batch:
-            raise ValueError("A device microbatch policy requires effective-batch loss normalization")
-        if self.normalize_effective_batch or self.gradient_accumulation_steps > 1:
-            if self.lr_find:
-                raise ValueError("Learning-rate finding does not support effective-batch accumulation")
-            if self.task_loss_weights.method == "famo":
-                raise ValueError("FAMO does not support effective-batch accumulation")
-        if self.test_freq is not None and (self.val_freq <= 0 or self.test_freq % self.val_freq):
-            raise ValueError("test_freq must be a multiple of a positive val_freq")
+        self._validate_training_options()
         self.conv_type = ModelType(self.model.type)
         if self.model.backbone is None:
             self.model.backbone = BackboneConfig()
@@ -1836,6 +1828,17 @@ class MLPFConfig(BaseModel):
             if missing:
                 raise ValueError(f"data_dir has directories for {sorted(self.data_dir)}, but not for the samples {missing}")
         return self
+
+    def _validate_training_options(self):
+        if self.device_microbatch_policy is not None and not self.normalize_effective_batch:
+            raise ValueError("A device microbatch policy requires effective-batch loss normalization")
+        if self.normalize_effective_batch or self.gradient_accumulation_steps > 1:
+            if self.lr_find:
+                raise ValueError("Learning-rate finding does not support effective-batch accumulation")
+            if self.task_loss_weights.method == "famo":
+                raise ValueError("FAMO does not support effective-batch accumulation")
+        if self.test_freq is not None and (self.val_freq <= 0 or self.test_freq % self.val_freq):
+            raise ValueError("test_freq must be a multiple of a positive val_freq")
 
     def _populate_full_defaults(self):
         """Input layout of the general *_full datasets, which support only the set output."""

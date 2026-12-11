@@ -100,13 +100,15 @@ variants:
   # Reuse each HEPTv2 variant's data, decoder and hardware layouts.
   cld_hits_attention:
     <<: *cld_hits
-    overrides: &attention
-      <<: *hits
-      model.type: attention
-      model.attention.num_heads: 16
-      model.attention.head_dim: 32
-      model.attention.width: 256  # same input encoder width as HEPTv2
-      model.attention.ffn_dim: 3240  # match the six-layer HEPTv2 backbone parameter count
+    overrides:
+      <<:
+        - *hits
+        - &attention  # Backbone keys only, so input selection is independent of merge precedence.
+          model.type: attention
+          model.attention.num_heads: 16
+          model.attention.head_dim: 32
+          model.attention.width: 256  # same input encoder width as HEPTv2
+          model.attention.ffn_dim: 3240  # match the six-layer HEPTv2 backbone parameter count
   cld_track_calohit_attention:
     <<: *cld_track_calohit
     overrides:
@@ -117,7 +119,8 @@ variants:
       <<: [*track_cluster, *attention]
   clic_hits_attention:
     <<: *clic_hits
-    overrides: *attention
+    overrides:
+      <<: [*hits, *attention]
   clic_track_calohit_attention:
     <<: *clic_track_calohit
     overrides:
@@ -128,7 +131,8 @@ variants:
       <<: [*track_cluster, *attention]
   idea_hits_attention:
     <<: *idea_hits
-    overrides: *attention
+    overrides:
+      <<: [*hits, *attention]
   idea_track_calohit_attention:
     <<: *idea_track_calohit
     overrides:
@@ -139,7 +143,8 @@ variants:
       <<: [*track_cluster, *attention]
   ild_hits_attention:
     <<: *ild_hits
-    overrides: *attention
+    overrides:
+      <<: [*hits, *attention]
   ild_track_calohit_attention:
     <<: *ild_track_calohit
     overrides:

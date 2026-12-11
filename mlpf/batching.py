@@ -41,6 +41,7 @@ class DeviceMicrobatchRule(GPURequirement):
             raise ValueError("A microbatch device rule must have an explicit GPU selector")
         return self
 
+
 class DeviceMicrobatchPolicy(BaseModel):
     model_config = ConfigDict(extra="forbid")
 

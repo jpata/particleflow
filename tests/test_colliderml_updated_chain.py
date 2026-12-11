@@ -7,9 +7,7 @@ from scripts.studies.colliderml_updated_chain import met_row, rows_p4
 
 
 def test_met_conservation_is_independent_of_grouping():
-    particles = np.array(
-        [[10.0, 2.0, 3.0, 12.0], [-4.0, 6.0, 1.0, 9.0], [1.0, -5.0, 0.0, 6.0]]
-    )
+    particles = np.array([[10.0, 2.0, 3.0, 12.0], [-4.0, 6.0, 1.0, 9.0], [1.0, -5.0, 0.0, 6.0]])
     grouped = np.array([particles[:2].sum(axis=0), particles[2]])
     row = met_row(grouped, particles)
     assert row["response"] == pytest.approx(1)
@@ -18,9 +16,7 @@ def test_met_conservation_is_independent_of_grouping():
 
 
 def test_met_magnitude_can_hide_a_vector_error():
-    row = met_row(
-        np.array([[0.0, 10.0, 0.0, 10.0]]), np.array([[10.0, 0.0, 0.0, 10.0]])
-    )
+    row = met_row(np.array([[0.0, 10.0, 0.0, 10.0]]), np.array([[10.0, 0.0, 0.0, 10.0]]))
     assert row["response"] == 1
     assert row["delta_met"] == 0
     assert row["vector_error"] == pytest.approx(np.sqrt(200))

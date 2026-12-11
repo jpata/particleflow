@@ -32,7 +32,13 @@ PLATFORM_OVERRIDE_KEYS = {
     "prefetch_factor",
 }
 DERIVED_KEYS = {
-    "gpu_batch_multiplier", "gradient_accumulation_steps", "normalize_effective_batch", "device_microbatch_policy", "gpu_requirement", "gpus", "seed",
+    "gpu_batch_multiplier",
+    "gradient_accumulation_steps",
+    "normalize_effective_batch",
+    "device_microbatch_policy",
+    "gpu_requirement",
+    "gpus",
+    "seed",
 }
 KNOWN_BOOLEAN_FLAGS = {"comet", "comet_offline", "compile", "make_plots"}
 KNOWN_VALUE_FLAGS = {"dtype", "load", "test_datasets"}
@@ -558,8 +564,12 @@ def resolve_scenario_jobs(
         validate_variant_invariants(
             seed_jobs,
             [
-                *scenario.allowed_variant_differences, "gpus", "gpu_batch_multiplier", "gradient_accumulation_steps",
-                "device_microbatch_policy", "gpu_requirement",
+                *scenario.allowed_variant_differences,
+                "gpus",
+                "gpu_batch_multiplier",
+                "gradient_accumulation_steps",
+                "device_microbatch_policy",
+                "gpu_requirement",
             ],
         )
     return jobs
@@ -652,8 +662,13 @@ def find_scenario_continuation(job, platform):
         if isinstance(saved_config, dict):
             # Older manifests retain the original defaults for these settings.
             for field in (
-                "validation_particle_metrics_max_events", "train_fraction", "test_freq", "gradient_accumulation_steps",
-                "normalize_effective_batch", "device_microbatch_policy", "gpu_requirement",
+                "validation_particle_metrics_max_events",
+                "train_fraction",
+                "test_freq",
+                "gradient_accumulation_steps",
+                "normalize_effective_batch",
+                "device_microbatch_policy",
+                "gpu_requirement",
             ):
                 saved_config.setdefault(field, MLPFConfig.model_fields[field].default)
             saved_model = saved_config.get("model")

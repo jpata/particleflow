@@ -67,9 +67,7 @@ def local_split(vectors, groups, eta, phi, energy, threshold):
             continue
         members = members[np.argsort(-energy[members], kind="stable")]
         dp = phi[members, None] - phi[members][None, :]
-        distance2 = (eta[members, None] - eta[members][None, :]) ** 2 + np.arctan2(
-            np.sin(dp), np.cos(dp)
-        ) ** 2
+        distance2 = (eta[members, None] - eta[members][None, :]) ** 2 + np.arctan2(np.sin(dp), np.cos(dp)) ** 2
         if np.max(distance2) <= threshold**2:
             outputs.append(vectors[members].sum(axis=0))
             continue
@@ -90,9 +88,7 @@ def candidate_sets(frame):
     groups = frame.group.to_numpy(dtype=int)
     represented = frame.represented.to_numpy(dtype=bool)
     np.testing.assert_array_equal(groups >= 0, represented)
-    eta, phi, energy = [
-        frame[k].to_numpy(dtype=float) for k in ("eta", "phi", "energy")
-    ]
+    eta, phi, energy = [frame[k].to_numpy(dtype=float) for k in ("eta", "phi", "energy")]
     local01 = local_split(atoms, groups, eta, phi, energy, 0.1)
     soft = angular_grid(atoms[~represented], eta[~represented], phi[~represented])
     choices = dict(
@@ -100,18 +96,14 @@ def candidate_sets(frame):
         represented_atoms=atoms[represented],
         split_dr03=local_split(atoms, groups, eta, phi, energy, 0.3),
         split_dr01=local01,
-        truthjet_split=split_truthjet_control(
-            atoms, groups, frame.truth_jet.to_numpy(dtype=int)
-        ),
+        truthjet_split=split_truthjet_control(atoms, groups, frame.truth_jet.to_numpy(dtype=int)),
         split_dr01_soft=np.vstack([local01, soft]),
         truth_grid01=angular_grid(atoms, eta, phi),
         truth_atoms=atoms,
     )
     for scheme, values in choices.items():
         reference = atoms[represented] if scheme in REPRESENTED else atoms
-        np.testing.assert_allclose(
-            values.sum(axis=0), reference.sum(axis=0), rtol=1e-10, atol=2e-7
-        )
+        np.testing.assert_allclose(values.sum(axis=0), reference.sum(axis=0), rtol=1e-10, atol=2e-7)
     return atoms, choices
 
 
@@ -137,9 +129,7 @@ def process_part(task):
             values = choices[scheme]
             jets, _ = cluster(values)
             for cut in (0.1, 0.2):
-                rows = response_rows(reference, jets, cut).assign(
-                    scheme=scheme, match_dr=cut, event_id=event_id, sample=sample
-                )
+                rows = response_rows(reference, jets, cut).assign(scheme=scheme, match_dr=cut, event_id=event_id, sample=sample)
                 responses.append(rows)
             momentum = values[:, :3].sum(axis=0) - original[:, :3].sum(axis=0)
             balances.append(
@@ -161,9 +151,7 @@ def process_part(task):
                 )
             )
         ids.append(int(event_id))
-    pd.concat(responses, ignore_index=True).to_parquet(
-        out / "matches.parquet", index=False
-    )
+    pd.concat(responses, ignore_index=True).to_parquet(out / "matches.parquet", index=False)
     pd.DataFrame(balances).to_parquet(out / "balance.parquet", index=False)
     result = dict(
         sample=sample,
@@ -204,9 +192,7 @@ def main():
         Path("mlpf/jet_utils.py"),
     ]
     hashes = {str(p): hashlib.sha256(p.read_bytes()).hexdigest() for p in dependencies}
-    fingerprint = hashlib.sha256(
-        json.dumps(hashes, sort_keys=True).encode()
-    ).hexdigest()
+    fingerprint = hashlib.sha256(json.dumps(hashes, sort_keys=True).encode()).hexdigest()
     source_inputs = json.loads((args.source / "inputs.json").read_text())
     parts = sorted(args.source.glob("pu*/part_*/atoms.parquet"))
     manifests = [json.loads(p.with_name("done.json").read_text()) for p in parts]
@@ -230,15 +216,8 @@ def main():
         + "\n"
     )
     results = []
-    with ProcessPoolExecutor(
-        max_workers=args.workers, mp_context=multiprocessing.get_context("spawn")
-    ) as pool:
-        for future in as_completed(
-            [
-                pool.submit(process_part, (str(p), str(args.output), fingerprint))
-                for p in parts
-            ]
-        ):
+    with ProcessPoolExecutor(max_workers=args.workers, mp_context=multiprocessing.get_context("spawn")) as pool:
+        for future in as_completed([pool.submit(process_part, (str(p), str(args.output), fingerprint)) for p in parts]):
             results.append(future.result())
             print(f"Completed {sum(r['events'] for r in results)} events", flush=True)
     (args.output / "run_summary.json").write_text(json.dumps(results, indent=2) + "\n")

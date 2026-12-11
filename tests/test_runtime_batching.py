@@ -132,8 +132,11 @@ def test_fixed_layout_pipeline(device, monkeypatch, tmp_path):
         }
     )
     platform = PlatformProfile(
-        name="test", gpus=4, gpu_hardware=GPURequirement(backend="cuda", name_contains="H100", min_vram_gib=79),
-        data_dir="/tmp/data", experiments_dir=str(tmp_path),
+        name="test",
+        gpus=4,
+        gpu_hardware=GPURequirement(backend="cuda", name_contains="H100", min_vram_gib=79),
+        data_dir="/tmp/data",
+        experiments_dir=str(tmp_path),
     )
     spec = Path(__file__).resolve().parents[1] / scenario.spec_file
     job = resolve_scenario_job(scenario, platform, "run", 9, spec_file=spec)

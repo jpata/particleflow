@@ -743,12 +743,8 @@ class HEPTv2Layer(nn.Module):
             # Use the width each event would have in its own block-padded
             # microbatch. The longest peer must not change its spatial regions.
             event_widths = block_aligned_widths(valid_mask.bool().sum(dim=-1), self.block_size).clamp_min(1)
-            region_indices_eta = quantile_partition(
-                sorted_eta_idx, regions_h[0][:, None], self.deterministic_hashing, event_widths=event_widths
-            )
-            region_indices_phi = quantile_partition(
-                sorted_phi_idx, regions_h[1][:, None], self.deterministic_hashing, event_widths=event_widths
-            )
+            region_indices_eta = quantile_partition(sorted_eta_idx, regions_h[0][:, None], self.deterministic_hashing, event_widths=event_widths)
+            region_indices_phi = quantile_partition(sorted_phi_idx, regions_h[1][:, None], self.deterministic_hashing, event_widths=event_widths)
             region_indices = [region_indices_eta, region_indices_phi]
 
         if padding_layout is not None:

@@ -46,9 +46,7 @@ def split_truthjet_control(atoms, group, truth_owner):
     _, inverse = np.unique(keys, return_inverse=True)
     result = np.zeros((int(inverse.max(initial=-1)) + 1, 4))
     np.add.at(result, inverse, atoms[keep])
-    np.testing.assert_allclose(
-        result.sum(axis=0), atoms[keep].sum(axis=0), atol=1e-6, rtol=1e-9
-    )
+    np.testing.assert_allclose(result.sum(axis=0), atoms[keep].sum(axis=0), atol=1e-6, rtol=1e-9)
     return result
 
 
@@ -65,9 +63,7 @@ def add_controls(folders, output):
             values = p4(f)
             reference, owner = cluster(values)
             np.testing.assert_array_equal(owner, f.truth_jet)
-            targets = split_truthjet_control(
-                values, f.target_group.to_numpy(dtype=int), owner
-            )
+            targets = split_truthjet_control(values, f.target_group.to_numpy(dtype=int), owner)
             candidate, _ = cluster(targets)
             rows.append(
                 response_rows(reference, candidate, 0.1).assign(
@@ -85,23 +81,15 @@ def add_controls(folders, output):
 
 def summarize(frame, stages=STAGES):
     rows = []
-    for (sample, view, cut), f in frame.groupby(
-        ["sample", "view", "match_dr"], sort=False
-    ):
+    for (sample, view, cut), f in frame.groupby(["sample", "view", "match_dr"], sort=False):
         for region, lower, upper in (("central", 0, 2.5), ("forward", 2.5, 4.5)):
             for pt in (20, 50):
-                selected = f[
-                    (f.truth_eta.abs() >= lower)
-                    & (f.truth_eta.abs() < upper)
-                    & (f.truth_pt >= pt)
-                ]
+                selected = f[(f.truth_eta.abs() >= lower) & (f.truth_eta.abs() < upper) & (f.truth_pt >= pt)]
                 for stage, r in selected.groupby("stage", sort=False):
                     if stage not in stages:
                         continue
                     for scope in ("independent", "common"):
-                        matched = r[
-                            r.matched & (r.common if scope == "common" else True)
-                        ]
+                        matched = r[r.matched & (r.common if scope == "common" else True)]
                         for quantity in ("response", "momentum_response"):
                             values = matched[quantity].to_numpy()
                             rows.append(
@@ -117,15 +105,9 @@ def summarize(frame, stages=STAGES):
                                     references=len(r),
                                     matched=len(matched),
                                     efficiency=len(matched) / max(len(r), 1),
-                                    near_delta=float(np.mean(np.abs(values - 1) < 1e-4))
-                                    if len(values)
-                                    else np.nan,
-                                    outside5=float(np.mean(np.abs(values - 1) > 0.05))
-                                    if len(values)
-                                    else np.nan,
-                                    outside20=float(np.mean(np.abs(values - 1) > 0.2))
-                                    if len(values)
-                                    else np.nan,
+                                    near_delta=float(np.mean(np.abs(values - 1) < 1e-4)) if len(values) else np.nan,
+                                    outside5=float(np.mean(np.abs(values - 1) > 0.05)) if len(values) else np.nan,
+                                    outside20=float(np.mean(np.abs(values - 1) > 0.2)) if len(values) else np.nan,
                                     **stats(values),
                                 )
                             )
@@ -134,15 +116,9 @@ def summarize(frame, stages=STAGES):
 
 def summarize_flows(flows, output, filename="flow_summary.csv"):
     rows = []
-    for (sample, view, stage), f in flows.groupby(
-        ["sample", "view", "stage"], sort=False
-    ):
+    for (sample, view, stage), f in flows.groupby(["sample", "view", "stage"], sort=False):
         for region, low, high in (("central", 0, 2.5), ("forward", 2.5, 4.5)):
-            g = f[
-                (f.truth_eta.abs() >= low)
-                & (f.truth_eta.abs() < high)
-                & (f.truth_pt >= 20)
-            ]
+            g = f[(f.truth_eta.abs() >= low) & (f.truth_eta.abs() < high) & (f.truth_pt >= 20)]
             if not len(g):
                 continue
             migration = g.inflow_parallel - g.outflow_parallel
@@ -168,11 +144,7 @@ def summarize_flows(flows, output, filename="flow_summary.csv"):
                     purity=g.shared_purity.mean(),
                     pileup_inflow=g.pileup_inflow_parallel.mean(),
                     bad_without_selection_loss=int(
-                        (
-                            (np.abs(g.response - 1) > 0.05)
-                            & (g.visibility_parallel.abs() < 1e-6)
-                            & (g.allocation_parallel.abs() < 1e-6)
-                        ).sum()
+                        ((np.abs(g.response - 1) > 0.05) & (g.visibility_parallel.abs() < 1e-6) & (g.allocation_parallel.abs() < 1e-6)).sum()
                     ),
                 )
             )
@@ -182,15 +154,10 @@ def summarize_flows(flows, output, filename="flow_summary.csv"):
 def paired(frame, output):
     rows = []
     rng = np.random.default_rng(12345)
-    for (sample, view), f in frame[
-        (frame.match_dr == 0.1)
-        & (frame.truth_eta.abs() < 2.5)
-        & (frame.truth_pt >= 20)
-        & frame.common
-    ].groupby(["sample", "view"]):
-        pivot = f.pivot(
-            index=["event_id", "truth_jet"], columns="stage", values="response"
-        )
+    for (sample, view), f in frame[(frame.match_dr == 0.1) & (frame.truth_eta.abs() < 2.5) & (frame.truth_pt >= 20) & frame.common].groupby(
+        ["sample", "view"]
+    ):
+        pivot = f.pivot(index=["event_id", "truth_jet"], columns="stage", values="response")
         ids = np.sort(frame.loc[frame["sample"] == sample, "event_id"].unique())
         ix = rng.integers(0, len(ids), (2000, len(ids)))
         for first, second in (
@@ -199,18 +166,8 @@ def paired(frame, output):
             ("represented_atoms", "current"),
         ):
             diff = (pivot[second] - 1).abs() - (pivot[first] - 1).abs()
-            n = (
-                diff.groupby(level="event_id")
-                .size()
-                .reindex(ids, fill_value=0)
-                .to_numpy()
-            )
-            total = (
-                diff.groupby(level="event_id")
-                .sum()
-                .reindex(ids, fill_value=0)
-                .to_numpy()
-            )
+            n = diff.groupby(level="event_id").size().reindex(ids, fill_value=0).to_numpy()
+            total = diff.groupby(level="event_id").sum().reindex(ids, fill_value=0).to_numpy()
             boot = total[ix].sum(axis=1) / np.maximum(n[ix].sum(axis=1), 1)
             lo, hi = np.quantile(boot, [0.025, 0.975])
             rows.append(
@@ -235,11 +192,7 @@ def plot(frame, output):
     for row, sample in enumerate(("pu0", "pu200")):
         for col, view in enumerate(("inclusive", "oracle_hardscatter")):
             f = frame[
-                (frame["sample"] == sample)
-                & (frame.view == view)
-                & (frame.match_dr == 0.1)
-                & (frame.truth_pt >= 20)
-                & (frame.truth_eta.abs() < 2.5)
+                (frame["sample"] == sample) & (frame.view == view) & (frame.match_dr == 0.1) & (frame.truth_pt >= 20) & (frame.truth_eta.abs() < 2.5)
             ]
             ax = axes[row, col]
             for stage in STAGES:
@@ -274,9 +227,7 @@ def plot(frame, output):
         ]
         for stage in STAGES:
             errors = np.sort(np.abs(f.loc[f.stage == stage, "response"].to_numpy() - 1))
-            fraction = (
-                len(errors) - np.searchsorted(errors, thresholds, side="right")
-            ) / max(len(errors), 1)
+            fraction = (len(errors) - np.searchsorted(errors, thresholds, side="right")) / max(len(errors), 1)
             ax.plot(thresholds, fraction, color=COLORS[stage], label=LABELS[stage])
         ax.set(
             xlabel="Absolute response error",
@@ -288,9 +239,7 @@ def plot(frame, output):
         )
         ax.grid(alpha=0.2)
         ax.legend(fontsize=8)
-    fig.suptitle(
-        "Stage decomposition: common truth jets matched at every stage; pT>=20 GeV, |eta|<2.5, dRmatch<0.1"
-    )
+    fig.suptitle("Stage decomposition: common truth jets matched at every stage; pT>=20 GeV, |eta|<2.5, dRmatch<0.1")
     fig.tight_layout()
     fig.savefig(output / "stage_responses.png", dpi=170)
     plt.close(fig)
@@ -358,9 +307,7 @@ def plot_examples(flows, output):
         )
         ax.tick_params(axis="x", labelrotation=25)
         ax.grid(axis="y", alpha=0.2)
-    fig.suptitle(
-        "Exact constituent accounting: migration between jets can dominate selection loss"
-    )
+    fig.suptitle("Exact constituent accounting: migration between jets can dominate selection loss")
     fig.tight_layout()
     fig.savefig(output / "example_jet_flows.png", dpi=170)
     plt.close(fig)
@@ -376,18 +323,10 @@ def plot_controls(control, output):
     )
     bins = np.linspace(0, 2, 201)
     for i, sample in enumerate(("pu0", "pu200")):
-        f = control[
-            (control["sample"] == sample)
-            & (control.truth_pt >= 20)
-            & (control.truth_eta.abs() < 2.5)
-        ]
+        f = control[(control["sample"] == sample) & (control.truth_pt >= 20) & (control.truth_eta.abs() < 2.5)]
         for j, scope in enumerate(("independent", "common")):
             for stage in stages:
-                g = f[
-                    (f.stage == stage)
-                    & f.matched
-                    & (f.common if scope == "common" else True)
-                ]
+                g = f[(f.stage == stage) & f.matched & (f.common if scope == "common" else True)]
                 v = g.response.to_numpy()
                 counts, _ = np.histogram(v, bins=bins)
                 axes[i, j].stairs(
@@ -406,9 +345,7 @@ def plot_controls(control, output):
             axes[i, j].axvline(1, color="gray", ls="--", lw=1)
             axes[i, j].grid(alpha=0.2)
             axes[i, j].legend(fontsize=8)
-    fig.suptitle(
-        "Diagnostic controls: truth-jet splitting conserves p4; composite-mass removal changes energy"
-    )
+    fig.suptitle("Diagnostic controls: truth-jet splitting conserves p4; composite-mass removal changes energy")
     fig.tight_layout()
     fig.savefig(output / "granularity_controls.png", dpi=170)
     plt.close(fig)
@@ -416,9 +353,7 @@ def plot_controls(control, output):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument(
-        "--input", type=Path, default=Path("experiments/colliderml_jet_spread_causes")
-    )
+    parser.add_argument("--input", type=Path, default=Path("experiments/colliderml_jet_spread_causes"))
     parser.add_argument("--min-events", type=int, default=1000)
     args = parser.parse_args()
     root = args.input
@@ -430,11 +365,7 @@ def main():
     frames = {}
     for name in ("matches", "fixed_content", "flows", "losses", "groups", "accounting"):
         frames[name] = pd.concat(
-            [
-                pd.read_parquet(p.parent / f"{name}.parquet")
-                for p in folders
-                if (p.parent / f"{name}.parquet").exists()
-            ],
+            [pd.read_parquet(p.parent / f"{name}.parquet") for p in folders if (p.parent / f"{name}.parquet").exists()],
             ignore_index=True,
         )
     main = frames["matches"][frames["matches"].stage.isin(STAGES)].copy()
@@ -448,32 +379,22 @@ def main():
     plot(main, root)
     summarize_flows(frames["flows"], root)
     flow_keys = ["sample", "event_id", "view", "truth_jet"]
-    detailed = frames["flows"][frames["flows"].stage == "current"][
-        flow_keys
-    ].drop_duplicates()
-    common_keys = main[(main.match_dr == 0.1) & main.common][
-        flow_keys
-    ].drop_duplicates()
-    paired_flows = frames["flows"].merge(
-        detailed.merge(common_keys, on=flow_keys), on=flow_keys, validate="many_to_one"
-    )
+    detailed = frames["flows"][frames["flows"].stage == "current"][flow_keys].drop_duplicates()
+    common_keys = main[(main.match_dr == 0.1) & main.common][flow_keys].drop_duplicates()
+    paired_flows = frames["flows"].merge(detailed.merge(common_keys, on=flow_keys), on=flow_keys, validate="many_to_one")
     summarize_flows(paired_flows, root, "flow_summary_common.csv")
     paired_flows.to_parquet(root / "flows_common.parquet", index=False)
     plot_examples(paired_flows, root)
     frames["flows"].to_parquet(root / "flows.parquet", index=False)
-    frames["losses"].groupby(["sample", "view", "category"])[
-        ["count", "scalar_pt", "parallel_pt", "energy", "pu_count"]
-    ].sum().to_csv(root / "visibility_losses_by_species.csv")
+    frames["losses"].groupby(["sample", "view", "category"])[["count", "scalar_pt", "parallel_pt", "energy", "pu_count"]].sum().to_csv(
+        root / "visibility_losses_by_species.csv"
+    )
     frames["accounting"].to_csv(root / "events.csv", index=False)
     fixed = frames["fixed_content"]
     rows = []
     for (sample, view, stage), f in fixed.groupby(["sample", "view", "stage"]):
         for region, lo, hi in (("central", 0, 2.5), ("forward", 2.5, 4.5)):
-            g = f[
-                (f.truth_eta.abs() >= lo)
-                & (f.truth_eta.abs() < hi)
-                & (f.truth_pt >= 20)
-            ]
+            g = f[(f.truth_eta.abs() >= lo) & (f.truth_eta.abs() < hi) & (f.truth_pt >= 20)]
             rows.append(
                 dict(
                     sample=sample,
@@ -490,9 +411,7 @@ def main():
     event_keys = extra[["sample", "event_id"]].drop_duplicates()
     control = pd.concat(
         [
-            main[(main.view == "inclusive") & (main.match_dr == 0.1)].merge(
-                event_keys, on=["sample", "event_id"]
-            ),
+            main[(main.view == "inclusive") & (main.match_dr == 0.1)].merge(event_keys, on=["sample", "event_id"]),
             extras,
             extra,
         ],
@@ -539,7 +458,9 @@ def main():
                 "near_delta",
                 "mae",
             ]
-        ].to_string(index=False)
+        ].to_string(
+            index=False
+        )
     )
 
 

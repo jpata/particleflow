@@ -90,7 +90,12 @@ def test_heptv2_event_outputs_and_gradients_do_not_depend_on_peer_length(impleme
     block_size, dim, length, width, long_width = 8, 32, 13, 16, 32
     layer_class = StandaloneLayer if implementation == "standalone" else HEPTv2Layer
     layer = layer_class(
-        embedding_dim=dim, num_heads=2, width=dim, dropout=0.0, n_hashes=3, block_size=block_size,
+        embedding_dim=dim,
+        num_heads=2,
+        width=dim,
+        dropout=0.0,
+        n_hashes=3,
+        block_size=block_size,
         **({} if implementation == "standalone" else {"deterministic_hashing": implementation != "float_hash"}),
     )
     event_x = torch.randn(width, dim)

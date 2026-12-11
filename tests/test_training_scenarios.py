@@ -626,10 +626,14 @@ def test_full_inputs_layout_and_evaluation_cadence(scenario_name, layout, platfo
             "ild_hits": (8, 2, 1, 16),
         }
 
+    expected_elements = {
+        "hits": ["hit_tracker", "hit_calo"],
+        "track_calohit": ["track", "hit_calo"],
+        "track_cluster": ["track", "cluster"],
+    }
     jobs_by_name = {job.variant_name: job for job in jobs}
     assert {
-        job.variant_name: (job.resolved_config.gpus, job.per_gpu_batch_size, job.gradient_accumulation_steps, job.global_batch_size)
-        for job in jobs
+        job.variant_name: (job.resolved_config.gpus, job.per_gpu_batch_size, job.gradient_accumulation_steps, job.global_batch_size) for job in jobs
     } == {**layout, **{f"{name}_attention": batch for name, batch in layout.items()}}
     for name in layout:
         hept, attention = jobs_by_name[name], jobs_by_name[f"{name}_attention"]
@@ -653,6 +657,7 @@ def test_full_inputs_layout_and_evaluation_cadence(scenario_name, layout, platfo
         assert config.test_freq == 5000
         assert config.lr == 0.001
         input_variant = job.variant_name.removesuffix("_attention")
+        assert config.full_elements == expected_elements[input_variant.split("_", 1)[1]]
         assert config.num_workers == (4 if input_variant in {"ild_track_cluster", "colliderml_track_cluster"} else default_workers)
         assert config.model.backbone.num_convs == 6
         if config.model.type is ModelType.ATTENTION:

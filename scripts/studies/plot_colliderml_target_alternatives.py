@@ -66,9 +66,7 @@ def main():
     assert matches.groupby(keys).size().eq(len(SCHEMES)).all()
     matches["common"] = matches.groupby(keys).matched.transform("all")
     matches.to_parquet(root / "matches.parquet", index=False)
-    summary = summarize_jets(
-        matches.assign(stage=matches.scheme, reference="accepted", view="inclusive")
-    ).rename(columns={"stage": "scheme"})
+    summary = summarize_jets(matches.assign(stage=matches.scheme, reference="accepted", view="inclusive")).rename(columns={"stage": "scheme"})
     summary.to_csv(root / "jet_summary.csv", index=False)
     balance = pd.concat(
         [pd.read_parquet(p) for p in root.glob("pu*/part_*/balance.parquet")],
@@ -106,9 +104,7 @@ def main():
     )
     for field in t.columns.levels[0]:
         for scheme in REPRESENTED:
-            np.testing.assert_allclose(
-                t[field][scheme], t[field]["current"], atol=1e-7, rtol=1e-10
-            )
+            np.testing.assert_allclose(t[field][scheme], t[field]["current"], atol=1e-7, rtol=1e-10)
     for scheme in ("split_dr01_soft", "truth_grid01", "truth_atoms"):
         g = balance[balance.scheme == scheme]
         np.testing.assert_allclose(g.energy_response, 1, atol=1e-12, rtol=0)
@@ -116,32 +112,22 @@ def main():
     # An unmatched reference incurs its full pT as error; this avoids conditioning
     # every diagnostic on the survivors of angular matching.
     rows = []
-    for (sample, scheme), g in matches[
-        (matches.match_dr == 0.1) & (matches.truth_eta.abs() < 2.5)
-    ].groupby(["sample", "scheme"], sort=False):
+    for (sample, scheme), g in matches[(matches.match_dr == 0.1) & (matches.truth_eta.abs() < 2.5)].groupby(["sample", "scheme"], sort=False):
         error = np.where(g.matched, np.abs(g.response - 1), 1)
         rows.append(
             dict(
                 sample=sample,
                 scheme=scheme,
-                reference_pt_weighted_error=np.sum(g.truth_pt * error)
-                / g.truth_pt.sum(),
-                unmatched_pt_fraction=g.loc[~g.matched, "truth_pt"].sum()
-                / g.truth_pt.sum(),
+                reference_pt_weighted_error=np.sum(g.truth_pt * error) / g.truth_pt.sum(),
+                unmatched_pt_fraction=g.loc[~g.matched, "truth_pt"].sum() / g.truth_pt.sum(),
             )
         )
     pd.DataFrame(rows).to_csv(root / "reference_jet_error.csv", index=False)
     rows = []
     rng = np.random.default_rng(20261106)
     for sample in ("pu0", "pu200"):
-        f = matches[
-            (matches["sample"] == sample)
-            & (matches.match_dr == 0.1)
-            & (matches.truth_eta.abs() < 2.5)
-        ]
-        table = f.pivot(
-            index=["event_id", "truth_jet"], columns="scheme", values="response"
-        )
+        f = matches[(matches["sample"] == sample) & (matches.match_dr == 0.1) & (matches.truth_eta.abs() < 2.5)]
+        table = f.pivot(index=["event_id", "truth_jet"], columns="scheme", values="response")
         for scheme in SCHEMES[1:]:
             pair = table[["current", scheme]].dropna()
             difference = (pair[scheme] - 1).abs() - (pair["current"] - 1).abs()
@@ -152,9 +138,7 @@ def main():
                 )
             )
             indices = rng.integers(0, len(event), (2000, len(event)))
-            boot = event.total.to_numpy()[indices].sum(axis=1) / event[
-                "count"
-            ].to_numpy()[indices].sum(axis=1)
+            boot = event.total.to_numpy()[indices].sum(axis=1) / event["count"].to_numpy()[indices].sum(axis=1)
             low, high = np.quantile(boot, [0.025, 0.975])
             rows.append(
                 dict(
@@ -164,39 +148,24 @@ def main():
                     delta_mae=difference.mean(),
                     low95=low,
                     high95=high,
-                    current_sigma68=(
-                        pair.current.quantile(0.84) - pair.current.quantile(0.16)
-                    )
-                    / 2,
-                    alternative_sigma68=(
-                        pair[scheme].quantile(0.84) - pair[scheme].quantile(0.16)
-                    )
-                    / 2,
+                    current_sigma68=(pair.current.quantile(0.84) - pair.current.quantile(0.16)) / 2,
+                    alternative_sigma68=(pair[scheme].quantile(0.84) - pair[scheme].quantile(0.16)) / 2,
                 )
             )
     pd.DataFrame(rows).to_csv(root / "paired_comparison.csv", index=False)
     fig, axes = plt.subplots(2, 2, figsize=(14, 9), constrained_layout=True)
     for i, sample in enumerate(("pu0", "pu200")):
-        f = matches[
-            (matches["sample"] == sample)
-            & (matches.match_dr == 0.1)
-            & (matches.truth_eta.abs() < 2.5)
-        ]
+        f = matches[(matches["sample"] == sample) & (matches.match_dr == 0.1) & (matches.truth_eta.abs() < 2.5)]
         for j, scope in enumerate(("independent", "common")):
             for scheme in SCHEMES:
-                g = f[
-                    (f.scheme == scheme)
-                    & (f.matched if scope == "independent" else f.common)
-                ]
+                g = f[(f.scheme == scheme) & (f.matched if scope == "independent" else f.common)]
                 counts, edges = np.histogram(g.response, bins=np.linspace(0, 2, 241))
                 axes[i, j].stairs(
                     counts / max(len(g), 1) / np.diff(edges),
                     edges,
                     label=LABELS[scheme],
                     color=COLORS[scheme],
-                    linestyle="--"
-                    if scheme in ("truthjet_split", "truth_atoms")
-                    else "-",
+                    linestyle="--" if scheme in ("truthjet_split", "truth_atoms") else "-",
                 )
             axes[i, j].set(
                 xlabel="Jet pT(target)/pT(accepted truth)",
@@ -207,14 +176,10 @@ def main():
             )
             axes[i, j].legend(fontsize=7)
             axes[i, j].grid(alpha=0.2)
-    fig.suptitle(
-        "Target-definition controls: 1,000 events/sample; truth pT≥20 GeV, |η|<2.5, matching ΔR<0.1"
-    )
+    fig.suptitle("Target-definition controls: 1,000 events/sample; truth pT≥20 GeV, |η|<2.5, matching ΔR<0.1")
     fig.savefig(root / "jet_distributions.png", dpi=160)
     plt.close(fig)
-    primary = summary.query(
-        "match_dr==.1 and region=='central' and pt_min==20 and scope=='independent' and quantity=='response'"
-    )
+    primary = summary.query("match_dr==.1 and region=='central' and pt_min==20 and scope=='independent' and quantity=='response'")
     combined = primary.merge(b, on=["sample", "scheme"], validate="one_to_one")
     combined.to_csv(root / "tradeoffs.csv", index=False)
     fig, axes = plt.subplots(2, 4, figsize=(19, 9), constrained_layout=True)
@@ -228,9 +193,7 @@ def main():
                 ("mean_count_ratio", "Mean target count / current count"),
             )
         ):
-            axes[i, j].bar(
-                np.arange(len(SCHEMES)), f[metric], color=[COLORS[s] for s in SCHEMES]
-            )
+            axes[i, j].bar(np.arange(len(SCHEMES)), f[metric], color=[COLORS[s] for s in SCHEMES])
             axes[i, j].set(
                 xticks=np.arange(len(SCHEMES)),
                 xticklabels=np.arange(1, len(SCHEMES) + 1),
@@ -239,12 +202,8 @@ def main():
                 title=sample.upper(),
             )
             axes[i, j].grid(axis="y", alpha=0.2)
-    fig.suptitle(
-        "Conservation and granularity of target definitions; not trained-model performance"
-    )
-    fig.supxlabel(
-        "   ".join(f"{i + 1}: {LABELS[s]}" for i, s in enumerate(SCHEMES)), fontsize=7
-    )
+    fig.suptitle("Conservation and granularity of target definitions; not trained-model performance")
+    fig.supxlabel("   ".join(f"{i + 1}: {LABELS[s]}" for i, s in enumerate(SCHEMES)), fontsize=7)
     fig.savefig(root / "tradeoffs.png", dpi=160)
     plt.close(fig)
     for name, sha in inputs["hashes"].items():

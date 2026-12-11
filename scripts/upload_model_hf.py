@@ -100,8 +100,12 @@ def full_campaign_runs(root):
         variant = job["variant_name"]
         modality = variant.removeprefix(f"{detector}_")
         config = manifest["resolved_config"]
-        if (detector not in FULL_DETECTORS or variant != f"{detector}_{modality}"
-                or config["full_elements"] != FULL_ELEMENTS.get(modality) or config["num_steps"] != 100000):
+        if (
+            detector not in FULL_DETECTORS
+            or variant != f"{detector}_{modality}"
+            or config["full_elements"] != FULL_ELEMENTS.get(modality)
+            or config["num_steps"] != 100000
+        ):
             raise ValueError(f"Unexpected full-input configuration in {path}")
         if variant in runs or not path.parent.name.startswith(f"{variant}_seed{job['seed']}_"):
             raise ValueError(f"Ambiguous or inconsistent run for {variant}: {path.parent}")
@@ -113,14 +117,20 @@ def full_campaign_runs(root):
 
 def full_run_package(run, staging):
     files = [
-        run / name for name in (
-            "checkpoints/checkpoint-100000.pth", "checkpoints/best.pth", "train-config.yaml",
-            "hyperparameters.json", "particleflow_spec.yaml", "scenario-manifest.json", "model_kwargs.pkl",
-            "train.log", "train.log.0",
+        run / name
+        for name in (
+            "checkpoints/checkpoint-100000.pth",
+            "checkpoints/best.pth",
+            "train-config.yaml",
+            "hyperparameters.json",
+            "particleflow_spec.yaml",
+            "scenario-manifest.json",
+            "model_kwargs.pkl",
+            "train.log",
+            "train.log.0",
         )
     ]
-    files.extend(path for path in sorted(run.glob("train.log.*"))
-                 if re.fullmatch(r"train\.log\.[1-9]\d*", path.name))
+    files.extend(path for path in sorted(run.glob("train.log.*")) if re.fullmatch(r"train\.log\.[1-9]\d*", path.name))
     for split in ("train", "valid"):
         writers = sorted((run / "runs" / split).glob("events.out.tfevents.*"))
         if not writers:
@@ -204,8 +214,7 @@ def upload_full_campaign(root, repo, variants, dry_run):
             print(f"Uploading {prefix} ({len(files)} files)", flush=True)
             commit = api.create_commit(
                 repo,
-                operations=[CommitOperationAdd(path_in_repo=f"{prefix}/{name}", path_or_fileobj=str(path))
-                            for name, path in files.items()],
+                operations=[CommitOperationAdd(path_in_repo=f"{prefix}/{name}", path_or_fileobj=str(path)) for name, path in files.items()],
                 commit_message=f"Upload Key4hep full-input model {prefix.rsplit('/', 1)[-1]}",
                 revision="main",
                 parent_commit=head,

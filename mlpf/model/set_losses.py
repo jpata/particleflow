@@ -474,8 +474,10 @@ def hit_grouping_loss(
                 per_hit = F.cross_entropy(scores, targets, reduction="none")
                 return (per_hit * weights).sum()
 
-            if activation_checkpointing and torch.is_grad_enabled() and (
-                keys_chunk.requires_grad or event_slot_keys.requires_grad or background_chunk.requires_grad
+            if (
+                activation_checkpointing
+                and torch.is_grad_enabled()
+                and (keys_chunk.requires_grad or event_slot_keys.requires_grad or background_chunk.requires_grad)
             ):
                 # Reentrant checkpointing discards the chunk's CE activations;
                 # non-reentrant checkpointing retains them and grows as hits * slots.

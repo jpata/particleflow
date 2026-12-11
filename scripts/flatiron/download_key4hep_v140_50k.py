@@ -18,7 +18,9 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--dry-run", action="store_true", help="list transfer plans without copying files")
     parser.add_argument("--campaign", action="append", choices=CAMPAIGNS, help="select Key4hep campaigns (default: both)")
-    parser.add_argument("--detector", action="append", choices=DETECTORS, help="repeat to select detectors (default: all, or Key4hep only with --campaign)")
+    parser.add_argument(
+        "--detector", action="append", choices=DETECTORS, help="repeat to select detectors (default: all, or Key4hep only with --campaign)"
+    )
     parser.add_argument("--proxy", type=Path, help="override X509_USER_PROXY or ~/x509-cms-2048")
     parser.add_argument("--capath", type=Path, help="trusted CA bundle or OpenSSL-hashed directory")
     parser.add_argument("--jobs", type=int, default=8, help="parallel WebDAV workers per detector")

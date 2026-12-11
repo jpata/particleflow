@@ -68,14 +68,8 @@ def production_row_jets(rows):
             )
         )
     )
-    j = production.compute_jets(
-        vectors, min_pt=production.jet_ptcut, jetdef=production.jetdef
-    )
-    return stored_jets(
-        np.column_stack(
-            [np.asarray(j[k]) for k in ("pt", "eta", "phi", "energy")]
-        ).astype(np.float32)
-    )
+    j = production.compute_jets(vectors, min_pt=production.jet_ptcut, jetdef=production.jetdef)
+    return stored_jets(np.column_stack([np.asarray(j[k]) for k in ("pt", "eta", "phi", "energy")]).astype(np.float32))
 
 
 def extract(event, sample):
@@ -150,15 +144,11 @@ def process_event(event, sample, legacy):
     # Match compacted outputs to original rows using the immutable labels/links.
     # Every removed row is either a merge source or a drop; majority track
     # ownership is >0.5 and every calo-supported row has a cluster host in CLUE.
-    dropped = (np.asarray(gen["gp_to_cluster"]) <= 0) & (
-        np.asarray(gen["gp_to_track"]) <= 0.5
-    )
+    dropped = (np.asarray(gen["gp_to_cluster"]) <= 0) & (np.asarray(gen["gp_to_track"]) <= 0.5)
     retained = np.flatnonzero(~dropped & ~np.isin(np.arange(len(gv)), sources))
     assert len(retained) == len(assignment)
     for key in ("charge", "generatorStatus", "gp_to_track", "gp_to_cluster"):
-        np.testing.assert_array_equal(
-            np.asarray(cleaned.gen_features[key]), np.asarray(gen[key])[retained]
-        )
+        np.testing.assert_array_equal(np.asarray(cleaned.gen_features[key]), np.asarray(gen[key])[retained])
     exact, exact_hs, _ = reconstruct_targets(
         gv,
         retained,
@@ -174,12 +164,8 @@ def process_event(event, sample, legacy):
     inverse[retained] = np.arange(len(retained))
     group[visible_indices[retained]] = np.arange(len(retained))
     group[visible_indices[sources]] = inverse[hosts]
-    np.testing.assert_allclose(
-        exact.sum(axis=0), atoms[represented].sum(axis=0), atol=2e-5, rtol=1e-9
-    )
-    np.testing.assert_allclose(
-        exact[:, 3], np.asarray(cleaned.gen_features["energy"]), atol=0.01, rtol=3e-6
-    )
+    np.testing.assert_allclose(exact.sum(axis=0), atoms[represented].sum(axis=0), atol=2e-5, rtol=1e-9)
+    np.testing.assert_allclose(exact[:, 3], np.asarray(cleaned.gen_features["energy"]), atol=0.01, rtol=3e-6)
 
     y = np.concatenate([record["ytarget_track"], record["ytarget_cluster"]])
     y = y[y[:, 0] != 0]
@@ -232,22 +218,10 @@ def process_event(event, sample, legacy):
                     matched = response_rows(r, stage_jets, cut)
                     matched["truth_jet"] = matched.truth_jet.astype("int64")
                     matched["target_jet"] = matched.target_jet.astype("int64")
-                    matched_rows.append(
-                        matched.assign(
-                            stage=stage, view=view, reference=ref_name, match_dr=cut
-                        )
-                    )
-                    if (
-                        ref_name == "accepted"
-                        and cut == 0.1
-                        and stage in ("visible", "represented", "merged_exact")
-                    ):
+                    matched_rows.append(matched.assign(stage=stage, view=view, reference=ref_name, match_dr=cut))
+                    if ref_name == "accepted" and cut == 0.1 and stage in ("visible", "represented", "merged_exact"):
                         effective_visible = visible & mask
-                        effective_repr = (
-                            effective_visible
-                            if stage == "visible"
-                            else represented & mask
-                        )
+                        effective_repr = effective_visible if stage == "visible" else represented & mask
                         final_owner = stage_owner
                         if stage == "merged_exact":
                             final_owner = np.full(len(atoms), -1, int)
@@ -270,9 +244,7 @@ def process_event(event, sample, legacy):
                         if len(flow):
                             flow["truth_jet"] = flow.truth_jet.astype("int64")
                             flow["target_jet"] = flow.target_jet.astype("int64")
-                            flow["geometric_match_is_best_overlap"] = (
-                                flow.geometric_match_is_best_overlap.astype(bool)
-                            )
+                            flow["geometric_match_is_best_overlap"] = flow.geometric_match_is_best_overlap.astype(bool)
                             flows.append(flow.assign(stage=stage, view=view))
                 r_atoms = atoms if ref_name == "accepted" else old_atoms
                 r_hs = hs if ref_name == "accepted" else old_hs
@@ -287,14 +259,9 @@ def process_event(event, sample, legacy):
                         ),
                     )
                 )
-            if (
-                stage in ("visible", "represented")
-                and view != "inclusive_vs_hardscatter"
-            ):
+            if stage in ("visible", "represented") and view != "inclusive_vs_hardscatter":
                 keep = selections[stage] & mask
-                for k in np.flatnonzero(
-                    (reference[:, 0] >= 20) & (np.abs(reference[:, 1]) < 4.5)
-                ):
+                for k in np.flatnonzero((reference[:, 0] >= 20) & (np.abs(reference[:, 1]) < 4.5)):
                     value = atoms[keep & (truth_owner == k)].sum(axis=0)
                     fixed_rows.append(
                         dict(
@@ -304,9 +271,7 @@ def process_event(event, sample, legacy):
                             truth_pt=reference[k, 0],
                             truth_eta=reference[k, 1],
                             response=np.linalg.norm(value[:2]) / reference[k, 0],
-                            parallel_response=value[:2]
-                            @ reference[k, 4:6]
-                            / reference[k, 0] ** 2,
+                            parallel_response=value[:2] @ reference[k, 4:6] / reference[k, 0] ** 2,
                         )
                     )
 
@@ -314,9 +279,7 @@ def process_event(event, sample, legacy):
     # this separately rather than asserting approximate per-jet equivalence.
     double_jets, _ = cluster(final)
     numeric_matches = response_rows(final_jets, double_jets, 0.001)
-    numeric_changed = (~numeric_matches.matched) | (
-        np.abs(numeric_matches.response - 1) > 1e-4
-    )
+    numeric_changed = (~numeric_matches.matched) | (np.abs(numeric_matches.response - 1) > 1e-4)
     np.testing.assert_allclose(
         np.linalg.norm(atoms[:, :2].sum(axis=0)),
         record["genmet_withpu"],
@@ -326,11 +289,7 @@ def process_event(event, sample, legacy):
 
     species_rows = []
     selected = (jets[:, 0] >= 20) & (np.abs(jets[:, 1]) < 2.5)
-    belongs = (
-        (owners >= 0) & selected[np.maximum(owners, 0)]
-        if len(jets)
-        else np.zeros(len(atoms), bool)
-    )
+    belongs = (owners >= 0) & selected[np.maximum(owners, 0)] if len(jets) else np.zeros(len(atoms), bool)
     classes = pdg_class(np.asarray(ref["PDG"]), np.asarray(ref["charge"]))
     for cause, removed in (
         ("visibility", ~visible),
@@ -338,9 +297,7 @@ def process_event(event, sample, legacy):
     ):
         for species in np.unique(classes[removed & belongs]):
             take = removed & belongs & (classes == species)
-            contribution = (
-                atoms[take, :2] * jets[owners[take], 4:6] / jets[owners[take], 0, None]
-            ).sum(axis=1)
+            contribution = (atoms[take, :2] * jets[owners[take], 4:6] / jets[owners[take], 0, None]).sum(axis=1)
             species_rows.append(
                 dict(
                     cause=cause,
@@ -385,17 +342,11 @@ def process_event(event, sample, legacy):
         hit_targets=len(hit_ids),
         visibility_fallback=fallback,
         rounding_max_p4_error=float(np.max(np.abs(final - exact))) if len(final) else 0,
-        rounding_met_vector_error=float(
-            np.linalg.norm((final - exact)[:, :2].sum(axis=0))
-        ),
-        merge_met_vector_error=float(
-            np.linalg.norm((exact.sum(axis=0) - atoms[represented].sum(axis=0))[:2])
-        ),
+        rounding_met_vector_error=float(np.linalg.norm((final - exact)[:, :2].sum(axis=0))),
+        merge_met_vector_error=float(np.linalg.norm((exact.sum(axis=0) - atoms[represented].sum(axis=0))[:2])),
         numeric_checked_jets=len(numeric_matches),
         numeric_changed_jets=int(numeric_changed.sum()),
-        numeric_changed_central_jets=int(
-            (numeric_changed & (numeric_matches.truth_eta.abs() < 2.5)).sum()
-        ),
+        numeric_changed_central_jets=int((numeric_changed & (numeric_matches.truth_eta.abs() < 2.5)).sum()),
     )
     return dict(
         matches=pd.concat(matched_rows, ignore_index=True),
@@ -419,29 +370,16 @@ def process_job(task):
     if sample == "pu0":
         base = Path("local_test_data/detector_comparison/colliderml_source")
         paths = [
-            base
-            / f"ttbar_pu0_{obj}"
-            / "data"
-            / f"ttbar_pu0_{obj}"
-            / "train-00000-of-01000.parquet"
+            base / f"ttbar_pu0_{obj}" / "data" / f"ttbar_pu0_{obj}" / "train-00000-of-01000.parquet"
             for obj in ("particles", "tracks", "calo_hits", "tracker_hits")
         ]
-        cache = pd.concat(
-            [
-                pd.read_parquet(p)
-                for p in (Path(legacy_root) / sample).glob("part_*/atoms.parquet")
-            ]
-        )
+        cache = pd.concat([pd.read_parquet(p) for p in (Path(legacy_root) / sample).glob("part_*/atoms.parquet")])
     else:
         paths = [
-            Path("/tmp/colliderml-jet-response-source")
-            / f"shard_{shard:05d}"
-            / f"{obj}.parquet"
+            Path("/tmp/colliderml-jet-response-source") / f"shard_{shard:05d}" / f"{obj}.parquet"
             for obj in ("particles", "tracks", "calo_hits", "tracker_hits")
         ]
-        cache = pd.read_parquet(
-            Path(legacy_root) / sample / f"part_{shard:05d}_0000/atoms.parquet"
-        )
+        cache = pd.read_parquet(Path(legacy_root) / sample / f"part_{shard:05d}_0000/atoms.parquet")
     legacy = dict(tuple(cache.groupby("event_id", sort=False)))
     writers, ids = {}, []
     begin = time.perf_counter()
@@ -513,9 +451,7 @@ def main():
         Path("scripts/studies/colliderml_merge_jet_response.py"),
     ]
     hashes = {str(p): hashlib.sha256(p.read_bytes()).hexdigest() for p in sorted(files)}
-    fingerprint = hashlib.sha256(
-        json.dumps(hashes, sort_keys=True).encode()
-    ).hexdigest()
+    fingerprint = hashlib.sha256(json.dumps(hashes, sort_keys=True).encode()).hexdigest()
     args.output.mkdir(parents=True, exist_ok=True)
     inputs = dict(
         commit=subprocess.check_output(["git", "rev-parse", "HEAD"], text=True).strip(),
@@ -556,9 +492,7 @@ def main():
         for shard in range(args.pu200_shards)
     ]
     results = []
-    with ProcessPoolExecutor(
-        max_workers=args.workers, mp_context=multiprocessing.get_context("spawn")
-    ) as pool:
+    with ProcessPoolExecutor(max_workers=args.workers, mp_context=multiprocessing.get_context("spawn")) as pool:
         for future in as_completed([pool.submit(process_job, task) for task in tasks]):
             try:
                 results.append(future.result())

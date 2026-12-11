@@ -125,7 +125,7 @@ def test_real_set_loss_and_gradients_across_microbatch_sizes(backbone):
         features[:length, 5] = features[:length, 5].abs() + 0.1
         target_set = make_target_tensor(num_targets=targets)[0]
         hit_targets = torch.zeros(width, target_set.shape[-1])
-        hit_targets[:length - 1] = target_set[torch.arange(length - 1) % targets]
+        hit_targets[: length - 1] = target_set[torch.arange(length - 1) % targets]
         events.append({"X": features, "ytarget": hit_targets, "ytarget_set": target_set})
     collate = Collater(["X", "ytarget", "ytarget_set"], [])
 
@@ -133,9 +133,7 @@ def test_real_set_loss_and_gradients_across_microbatch_sizes(backbone):
         model = copy.deepcopy(template)
         optimizer = torch.optim.SGD(model.parameters(), lr=0.01)
         batches = [collate(events[i : i + microbatch_size]) for i in range(0, len(events), microbatch_size)]
-        losses, _, _ = train_accumulated_step(
-            "cpu", 1, model, optimizer, batches, None, "cpu", torch.float32, torch.amp.GradScaler(enabled=False)
-        )
+        losses, _, _ = train_accumulated_step("cpu", 1, model, optimizer, batches, None, "cpu", torch.float32, torch.amp.GradScaler(enabled=False))
         return losses, {name: param.grad for name, param in model.named_parameters() if param.grad is not None}
 
     expected_loss, expected_grads = update(1)
