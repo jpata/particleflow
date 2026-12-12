@@ -249,6 +249,51 @@ productions:
         version: "3.2.0"
         config_ids: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10]
 
+  # CMS Phase-2 truth-graph prototype (PU0). Samples are produced with
+  # scripts/cmssw/run_ttbar_pu0_chunks.py and run_validation_samples.py,
+  # postprocessed with mlpf/data/cms/postprocessing_truth.py.
+  cms_phase2:
+    type: "cms"
+    model: "pyg-cms-phase2-v1"
+    comment: "CMSSW_20_1_0_pre5 truth-graph NanoAOD with HF, PU0, 2,000 events per sample"
+    workspace_dir: "${project.paths.storage_root}/cms_phase2/v3hf_20261210"
+    postprocessing:
+      script: "mlpf/data/cms/postprocessing_truth.py"
+    tfds_mapping:
+      ttbar_nopu:
+        builder_path: "mlpf/heptfds/cms_pf/phase2_ttbar_nopu"
+        version: "0.1.0"
+        config_ids: [1]
+      qcd_nopu:
+        builder_path: "mlpf/heptfds/cms_pf/phase2_qcd_nopu"
+        version: "0.1.0"
+        config_ids: [1]
+      ztt_nopu:
+        builder_path: "mlpf/heptfds/cms_pf/phase2_ztt_nopu"
+        version: "0.1.0"
+        config_ids: [1]
+      photonjet_nopu:
+        builder_path: "mlpf/heptfds/cms_pf/phase2_photonjet_nopu"
+        version: "0.1.0"
+        config_ids: [1]
+    tfds_full_mapping:
+      ttbar_nopu:
+        builder_path: "mlpf/heptfds/cms_full/phase2_ttbar_nopu"
+        version: "1.0.0"
+        config_ids: [10]
+      qcd_nopu:
+        builder_path: "mlpf/heptfds/cms_full/phase2_qcd_nopu"
+        version: "1.0.0"
+        config_ids: [10]
+      ztt_nopu:
+        builder_path: "mlpf/heptfds/cms_full/phase2_ztt_nopu"
+        version: "1.0.0"
+        config_ids: [10]
+      photonjet_nopu:
+        builder_path: "mlpf/heptfds/cms_full/phase2_photonjet_nopu"
+        version: "1.0.0"
+        config_ids: [10]
+
   # CLD Production
   # Independent, paired CLD granularity scans. Six complete 10k-event runs
   # per detector subsystem; the opposite calorimeter retains its baseline pitch.
@@ -1057,6 +1102,48 @@ models:
         head_dim: 32
         num_heads: 16
 
+  # CMS Phase-2 truth-graph prototype: the pyg-cms-v1 network on the PU0 Phase-2 samples.
+  pyg-cms-phase2-v1:
+    <<: *defaults
+    dataset: cms
+    gpu_batch_multiplier: 1
+
+    train_datasets:
+      physical_nopu:
+        batch_size: 1
+        samples:
+          - {name: "cms_pf_phase2_ttbar_nopu", version: "0.1.0", splits: ["1"]}
+          - {name: "cms_pf_phase2_qcd_nopu", version: "0.1.0", splits: ["1"]}
+          - {name: "cms_pf_phase2_ztt_nopu", version: "0.1.0", splits: ["1"]}
+          - {name: "cms_pf_phase2_photonjet_nopu", version: "0.1.0", splits: ["1"]}
+
+    validation_datasets:
+      physical_nopu:
+        batch_size: 1
+        samples:
+          - {name: "cms_pf_phase2_ttbar_nopu", version: "0.1.0", splits: ["1"]}
+          - {name: "cms_pf_phase2_qcd_nopu", version: "0.1.0", splits: ["1"]}
+          - {name: "cms_pf_phase2_ztt_nopu", version: "0.1.0", splits: ["1"]}
+          - {name: "cms_pf_phase2_photonjet_nopu", version: "0.1.0", splits: ["1"]}
+
+    test_datasets:
+      - {name: "cms_pf_phase2_ttbar_nopu", version: "0.1.0", splits: ["1"]}
+      - {name: "cms_pf_phase2_qcd_nopu", version: "0.1.0", splits: ["1"]}
+      - {name: "cms_pf_phase2_ztt_nopu", version: "0.1.0", splits: ["1"]}
+      - {name: "cms_pf_phase2_photonjet_nopu", version: "0.1.0", splits: ["1"]}
+
+    hyperparameters:
+      batch_size: 1
+      lr: 0.0004
+
+    architecture:
+      type: "attention"
+      input_encoding: "split"
+      attention:
+        num_convs: 3
+        head_dim: 32
+        num_heads: 16
+
   # Example: CLD Model
   pyg-cld-v1: &pyg_cld_v1
     <<: *defaults
@@ -1223,6 +1310,60 @@ models:
       binary_classification_focal_gamma: 2.0
       hit_feature_engineering:
         tracker_neighborhood: true
+
+  # The same network, events and targets with the set output: tracks and clusters of the general
+  # (*_full) CMS Phase-2 datasets, one predicted particle per decoder slot.
+  pyg-cms-phase2-attention-set-v1:
+    <<: *pyg_cld_hits_heptv2_set_v1
+    dataset: cms_hits
+    full_elements: [track, cluster]
+    pad_to_multiple_elements: 100
+    hyperparameters:
+      batch_size: 1
+      lr: 0.0004
+    architecture:
+      <<: *pyg_cld_hits_heptv2_set_architecture
+      type: attention
+      attention:
+        num_convs: 3
+        head_dim: 32
+        num_heads: 16
+      backbone:
+        mode: shared
+        num_convs: 3
+      set_decoder:
+        <<: *pyg_cld_hits_heptv2_set_decoder
+        # At most 600 targets per event in these samples.
+        num_slots: 640
+        num_layers: 2
+        # Only the anchoring element of a target is labelled, so there is no grouping to learn.
+        hit_grouping: false
+      hit_feature_engineering:
+        enabled: false
+    train_datasets:
+      physical_nopu:
+        batch_size: 1
+        samples:
+          - {name: "cms_phase2_ttbar_nopu_full", version: "1.0.0", splits: ["10"]}
+          - {name: "cms_phase2_qcd_nopu_full", version: "1.0.0", splits: ["10"]}
+          - {name: "cms_phase2_ztt_nopu_full", version: "1.0.0", splits: ["10"]}
+          - {name: "cms_phase2_photonjet_nopu_full", version: "1.0.0", splits: ["10"]}
+
+    validation_datasets:
+      physical_nopu:
+        batch_size: 1
+        samples:
+          - {name: "cms_phase2_ttbar_nopu_full", version: "1.0.0", splits: ["10"]}
+          - {name: "cms_phase2_qcd_nopu_full", version: "1.0.0", splits: ["10"]}
+          - {name: "cms_phase2_ztt_nopu_full", version: "1.0.0", splits: ["10"]}
+          - {name: "cms_phase2_photonjet_nopu_full", version: "1.0.0", splits: ["10"]}
+
+    test_datasets:
+      - {name: "cms_phase2_ttbar_nopu_full", version: "1.0.0", splits: ["10"]}
+      - {name: "cms_phase2_qcd_nopu_full", version: "1.0.0", splits: ["10"]}
+      - {name: "cms_phase2_ztt_nopu_full", version: "1.0.0", splits: ["10"]}
+      - {name: "cms_phase2_photonjet_nopu_full", version: "1.0.0", splits: ["10"]}
+
 
   # Matched CLD benchmark: retain the hit inputs, features and set decoder,
   # changing only the shared six-layer backbone to packed global attention.

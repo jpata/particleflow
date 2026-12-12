@@ -31,9 +31,13 @@ class Dataset(Enum):
     MAIA_HITS = "maia_hits"
     COLLIDERML = "colliderml"
     COLLIDERML_HITS = "colliderml_hits"
+    # CMS Phase-2 truth-graph samples in the general (*_full) layout: tracks and clusters only, set output
+    CMS_HITS = "cms_hits"
 
 
-HIT_TYPE_DATASETS = frozenset({Dataset.CLD_HITS, Dataset.CLIC_HITS, Dataset.ILD_HITS, Dataset.MAIA_HITS, Dataset.IDEA_HITS, Dataset.COLLIDERML_HITS})
+HIT_TYPE_DATASETS = frozenset(
+    {Dataset.CLD_HITS, Dataset.CLIC_HITS, Dataset.ILD_HITS, Dataset.MAIA_HITS, Dataset.IDEA_HITS, Dataset.COLLIDERML_HITS, Dataset.CMS_HITS}
+)
 
 
 class ModelType(Enum):
@@ -817,6 +821,8 @@ FULL_ELEMENT_WIDTHS_BY_SOURCE = {
     # ColliderML writes tracks and clusters in a 17-column union layout.
     "colliderml": {**FULL_ELEMENT_WIDTHS, "track": 17, "cluster": 17},
     "maia": {**FULL_ELEMENT_WIDTHS, "track": len(EDM4HEP.DETECTORS["maia"].track_feature_names())},
+    # CMS truth-graph samples (mlpf/data/cms/truth_graph_full.py): kinematics and a subdetector flag only.
+    "cms": {**FULL_ELEMENT_WIDTHS, "track": 8, "cluster": 10},
 }
 
 
@@ -1019,6 +1025,20 @@ for _hits, _detector in ((Dataset.IDEA_HITS, Dataset.IDEA), (Dataset.ILD_HITS, D
         (JET_CONFIG, _detector),
     ):
         _table[_hits.value] = _table[_source.value]
+
+# CMS truth-graph samples in the general layout: hit-input tables of cld_hits, the six classes of the
+# general datasets, CMS jets.
+for _table, _source in (
+    (ELEM_TYPES, Dataset.CLD_HITS),
+    (ELEM_TYPES_NONZERO, Dataset.CLD_HITS),
+    (X_FEATURES, Dataset.CLD_HITS),
+    (CLASS_LABELS, Dataset.COLLIDERML_HITS),
+    (CLASS_NAMES_LATEX, Dataset.COLLIDERML_HITS),
+    (CLASS_NAMES, Dataset.COLLIDERML_HITS),
+    (CLASS_NAMES_CAPITALIZED, Dataset.COLLIDERML_HITS),
+    (JET_CONFIG, Dataset.CMS),
+):
+    _table[Dataset.CMS_HITS.value] = _table[_source.value]
 
 
 Y_FEATURES = ParticleFeatures.get_names()
