@@ -24,6 +24,12 @@ X_FEATURES_BY_DETECTOR = {
         "track": [track for track, _ in _COLLIDERML_UNION],
         "cluster": [cluster for _, cluster in _COLLIDERML_UNION],
     },
+    # CMS truth-graph samples: see mlpf/data/cms/truth_graph_full.py.
+    "cms": {
+        **X_FEATURES,
+        "track": ["elemtype", "pt", "eta", "sin_phi", "cos_phi", "p", "charge", "is_gsf"],
+        "cluster": ["elemtype", "et", "eta", "sin_phi", "cos_phi", "energy", "is_ecal", "is_hcal", "is_hgcal", "is_hf"],
+    },
 }
 # Optional per-event fields copied through when the source writes them (ColliderML pileup references).
 OPTIONAL_EVENT_FIELDS = {"colliderml": ("genmet_withpu", "genjet_withpu")}

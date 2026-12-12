@@ -19,8 +19,8 @@ from pathlib import Path
 
 import numpy as np
 
-COLLECTIONS = ("GSF", "Track", "ECAL", "HCAL", "HGCal")
-TYPE_CODES = {"Track": 1, "GSF": 6, "ECAL": 4, "HCAL": 5, "HGCal": 12}
+COLLECTIONS = ("GSF", "Track", "ECAL", "HCAL", "HGCal", "HF")
+TYPE_CODES = {"Track": 1, "GSF": 6, "ECAL": 4, "HCAL": 5, "HGCal": 12, "HF": 8}
 X_DTYPE = [(name, "f4") for name in ("typ", "pt", "eta", "phi", "energy", "charge", "px", "py", "pz")]
 Y_NAMES = (
     "pid",
@@ -279,8 +279,11 @@ def _nano_elements(arrays, entry, tracksters):
         ("ECAL", "PFClusterECAL"),
         ("HCAL", "PFClusterHCAL"),
         ("HGCal", tracksters),
+        ("HF", "PFClusterHF"),
     ):
         offsets[collection] = len(result)
+        if f"n{prefix}" not in arrays:  # NanoAOD produced before the HF tables existed
+            continue
         for index in range(int(arrays[f"n{prefix}"][entry])):
             if collection in ("Track", "GSF"):
                 pt, eta, phi, energy = (float(arrays[f"{prefix}_{key}"][entry][index]) for key in ("pt", "eta", "phi", "p"))
@@ -343,7 +346,7 @@ def read_events(nano_path, metric_path, tracksters="ticlTracksterLinks"):
             links = _nano_track_links(arrays, entry, offsets)
             for row in rows.get(event_id[2], []):
                 collection = "HGCal" if row["collection"] == tracksters else row["collection"]
-                if collection not in ("ECAL", "HCAL", "HGCal"):
+                if collection not in ("ECAL", "HCAL", "HGCal", "HF"):
                     continue
                 index = offsets[collection] + int(row["object"])
                 if int(row["object"]) < 0 or index >= len(elements) or elements[index].collection != collection:

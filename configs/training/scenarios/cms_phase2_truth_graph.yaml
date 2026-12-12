@@ -1,0 +1,37 @@
+name: cms_phase2_truth_graph
+spec_file: particleflow_spec.yaml
+production_name: cms_phase2
+
+# First training on the CMS Phase-2 truth-graph targets: 1,750 training and 250
+# held-out PU0 events each of ttbar, QCDForPF, Z->tautau and photon + jet.
+# The dataset is small, so this checks that the targets are learnable; it is
+# not a reference model.
+variants:
+  attention:
+    model_name: pyg-cms-phase2-v1
+
+seeds: [12345]
+
+training:
+  global_batch_size: 16
+  parameters:
+    lr: 0.0004
+    lr_schedule: onecycle
+    lr_schedule_config.onecycle.pct_start: 0.1
+    num_steps: 10000
+    val_freq: 1000
+    checkpoint_freq: 1000
+    tensorboard_step_freq: 50
+    nvalid: 250
+    ntest: 250
+    patience: 100
+    sampler_mode: interleaved-shards
+    validation_particle_metrics_max_events: 128
+    pad_to_multiple_elements: 100
+    make_plots: true
+
+common_overrides:
+  model.output_mode: elementwise
+  model.task_queries: false
+  model.backbone.mode: shared
+  model.backbone.num_convs: 3

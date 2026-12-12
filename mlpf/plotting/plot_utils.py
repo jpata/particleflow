@@ -92,6 +92,7 @@ CLASS_LABELS = {
     "maia_hits": CLASS_LABELS_CLIC,
     "colliderml": CLASS_LABELS_CLIC,
     "colliderml_hits": CLASS_LABELS_CLIC,
+    "cms_hits": CLASS_LABELS_CLIC,
 }
 
 labels = {
@@ -163,6 +164,14 @@ EVALUATION_DATASET_NAMES = {
     "ild_edm_z_qq_pf": r"$e^+e^- \rightarrow Z \rightarrow \mathrm{q}\bar{\mathrm{q}}$",
     "ild_edm_z_tautau_pf": r"$e^+e^- \rightarrow Z \rightarrow \tau^+\tau^-$",
     "cms_pf_qcd": r"QCD multijets, pileup 55-75",
+    "cms_pf_phase2_ttbar_nopu": r"Phase 2 $\mathrm{t}\bar{\mathrm{t}}$, no pileup",
+    "cms_phase2_ttbar_nopu_full": r"Phase 2 $\mathrm{t}\bar{\mathrm{t}}$, no pileup",
+    "cms_pf_phase2_qcd_nopu": r"Phase 2 QCD multijets, no pileup",
+    "cms_phase2_qcd_nopu_full": r"Phase 2 QCD multijets, no pileup",
+    "cms_pf_phase2_ztt_nopu": r"Phase 2 $\mathrm{Z}\rightarrow \mathrm{\tau}\mathrm{\tau}$, no pileup",
+    "cms_phase2_ztt_nopu_full": r"Phase 2 $\mathrm{Z}\rightarrow \mathrm{\tau}\mathrm{\tau}$, no pileup",
+    "cms_pf_phase2_photonjet_nopu": r"Phase 2 $\gamma$ + jet, no pileup",
+    "cms_phase2_photonjet_nopu_full": r"Phase 2 $\gamma$ + jet, no pileup",
     "cms_pf_qcd_nopu": r"QCD multijets, no pileup",
     "cms_pf_ttbar": r"$\mathrm{t}\bar{\mathrm{t}}$, pileup 55-75",
     "cms_pf_ttbar_nopu": r"$\mathrm{t}\bar{\mathrm{t}}$, no pileup",
@@ -211,6 +220,7 @@ GENJET_BINS_PT_DATASET = {
     "cms": [10, 20, 40, 60, 80, 100, 200, 400, 800],
     "colliderml": [10, 20, 40, 60, 80, 100, 200, 400, 800],
     "colliderml_hits": [10, 20, 40, 60, 80, 100, 200, 400, 800],
+    "cms_hits": [10, 20, 40, 60, 80, 100, 200, 400, 800],
 }
 
 SAMPLE_NAME_TO_PROCESS = {
@@ -433,6 +443,7 @@ EXPERIMENT_LABELS = {
     "idea_hits": idea_label,
     "colliderml": colliderml_label,
     "colliderml_hits": colliderml_label,
+    "cms_hits": cms_label,
 }
 
 

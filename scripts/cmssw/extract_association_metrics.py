@@ -144,14 +144,14 @@ for event_index, event in enumerate(Events(str(args.input.resolve()))):
             for cell in hits:
                 roots_by_cell[cell].add(row)
     reco = {}
-    for label in ["particleFlowRecHitECAL", "particleFlowRecHitHBHE"]:
+    for label in ["particleFlowRecHitECAL", "particleFlowRecHitHBHE", "particleFlowRecHitHF"]:
         for hit in get(event, "std::vector<reco::PFRecHit>", label):
             reco[int(hit.detId())] = float(hit.energy())
     for instance in ["HGCEERecHits", "HGCHEFRecHits", "HGCHEBRecHits"]:
         for hit in get(event, "std::vector<io_v1::HGCRecHit>", "HGCalRecHit", instance):
             reco[int(hit.id().rawId())] = float(hit.energy())
     objects = {}
-    for name, label in [("ECAL", "particleFlowClusterECAL"), ("HCAL", "particleFlowClusterHCAL")]:
+    for name, label in [("ECAL", "particleFlowClusterECAL"), ("HCAL", "particleFlowClusterHCAL"), ("HF", "particleFlowClusterHF")]:
         values = []
         for cluster in get(event, "std::vector<reco::PFCluster>", label):
             fractions = collections.defaultdict(float)
