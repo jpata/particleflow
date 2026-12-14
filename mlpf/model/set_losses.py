@@ -24,9 +24,6 @@ class SetMatcherWeights:
     log_energy_scale: float = math.log(2.0)
 
 
-_MATCHED_TARGET_KEYS = ("cls_id", "eta", "sin_phi", "cos_phi", "pt", "energy")
-
-
 def _pairwise_matching_cost(target, prediction, weights):
     """Return the detached matching cost, [num_slots, num_targets] or batched [events, num_slots, num_targets]."""
 
@@ -66,17 +63,8 @@ def _nonfinite_field_summary(values, keys):
     return "; ".join(failures) if failures else "none"
 
 
-def _valid_target_order(target_mask):
-    """Padded row of each event's k-th valid target: valid rows first, in their original order."""
-    mask = target_mask.bool()
-    rows = torch.arange(mask.shape[1], device=mask.device).expand_as(mask)
-    # Stable: valid rows keep their order and come before the padding.
-    return torch.where(mask, rows, rows + mask.shape[1]).argsort(dim=1, stable=True)
-
-
-def _flat_matches(matches, target_mask):
-    """Flat (batch_index, slot_index, target_row) of a per-event match list."""
-    device = target_mask.device
+def _flat_matches(matches, device):
+    """Flat (batch_index, slot_index, target_index) of a per-event match list."""
     batch_index = [torch.full_like(slots, event_idx) for event_idx, (slots, _) in enumerate(matches)]
     if not batch_index:
         empty = torch.empty(0, dtype=torch.long, device=device)
@@ -84,8 +72,7 @@ def _flat_matches(matches, target_mask):
     batch_index = torch.cat(batch_index).to(device)
     slot_index = torch.cat([slots for slots, _ in matches]).to(device)
     target_index = torch.cat([targets for _, targets in matches]).to(device)
-    target_row = _valid_target_order(target_mask)[batch_index, target_index]
-    return batch_index, slot_index, target_row
+    return batch_index, slot_index, target_index
 
 
 def hungarian_match(targets, predictions, target_mask, weights=None):
@@ -94,7 +81,13 @@ def hungarian_match(targets, predictions, target_mask, weights=None):
     weights = weights or SetMatcherWeights()
     num_events, num_slots = predictions["cls_binary"].shape[:2]
     device = predictions["cls_binary"].device
-    num_targets = target_mask.bool().sum(dim=1).cpu().tolist()
+    mask = target_mask.bool().cpu()
+    counts = mask.sum(dim=1)
+    # Batching relies on the padding: each event's valid targets are its first rows.
+    not_prefix = (mask != (torch.arange(mask.shape[1]) < counts[:, None])).any(dim=1)
+    if not_prefix.any():
+        raise ValueError(f"Event {not_prefix.nonzero()[0].item()} has padded target rows before valid ones")
+    num_targets = counts.tolist()
     for event_idx, count in enumerate(num_targets):
         if count > num_slots:
             raise ValueError(f"Event {event_idx} has {count} targets but the decoder has only {num_slots} slots")
@@ -103,9 +96,8 @@ def hungarian_match(targets, predictions, target_mask, weights=None):
     if max_targets == 0:
         return [(empty, empty)] * num_events
 
-    order = _valid_target_order(target_mask)[:, :max_targets]
-    compact_targets = {key: value.gather(1, order) for key, value in targets.items() if key in _MATCHED_TARGET_KEYS}
-    cost = _pairwise_matching_cost(compact_targets, predictions, weights).float().cpu()
+    first_targets = {key: value[:, :max_targets] for key, value in targets.items()}
+    cost = _pairwise_matching_cost(first_targets, predictions, weights).float().cpu()
 
     pairs, slot_parts, target_parts = [], [], []
     for event_idx, count in enumerate(num_targets):
@@ -115,9 +107,7 @@ def hungarian_match(targets, predictions, target_mask, weights=None):
         bad_cost = ~torch.isfinite(event_cost)
         if bad_cost.any():
             slot_idx, target_idx = bad_cost.nonzero()[0].tolist()
-            target_row = order[event_idx, target_idx].item()
-            valid = target_mask[event_idx].bool()
-            event_targets = {key: value[event_idx][valid] for key, value in targets.items()}
+            event_targets = {key: value[event_idx, :count] for key, value in targets.items()}
             event_predictions = {key: value[event_idx] for key, value in predictions.items()}
             prediction_fields = _nonfinite_field_summary(
                 event_predictions, ("cls_binary", "cls_id_onehot", "eta", "sin_phi", "cos_phi", "pt", "energy")
@@ -126,7 +116,7 @@ def hungarian_match(targets, predictions, target_mask, weights=None):
             raise ValueError(
                 f"Non-finite Hungarian matching cost in event {event_idx}: "
                 f"{int(bad_cost.sum())} invalid entries; first at slot {slot_idx}, "
-                f"target {target_idx} (padded row {target_row}), value={event_cost[slot_idx, target_idx].item()}; "
+                f"target {target_idx}, value={event_cost[slot_idx, target_idx].item()}; "
                 f"prediction fields: {prediction_fields}; target fields: {target_fields}"
             )
         slot_indices, target_indices = linear_sum_assignment(event_cost.numpy())
@@ -159,7 +149,7 @@ def set_event_loss(
 
     if matches is None:
         matches = hungarian_match(targets, predictions, target_mask, matcher_weights)
-    batch_index, slot_index, target_row = _flat_matches(matches, target_mask)
+    batch_index, slot_index, target_index = _flat_matches(matches, predictions["cls_binary"].device)
     num_matched = sum(len(slots) for slots, _ in matches)
     device = predictions["cls_binary"].device
     presence_targets = torch.zeros(predictions["cls_binary"].shape[:2], dtype=torch.long, device=device)
@@ -193,7 +183,7 @@ def set_event_loss(
         return losses, matches
 
     matched_predictions = {key: predictions[key][batch_index, slot_index] for key in ("cls_id_onehot", *REGRESSION_FEATURES)}
-    matched_targets = {key: targets[key][batch_index, target_row] for key in ("cls_id", *REGRESSION_FEATURES)}
+    matched_targets = {key: targets[key][batch_index, target_index] for key in ("cls_id", *REGRESSION_FEATURES)}
     losses["Classification"] = F.cross_entropy(matched_predictions["cls_id_onehot"], matched_targets["cls_id"])
 
     sqrt_target_pt = torch.sqrt(torch.exp(matched_targets["pt"].float()).clamp_min(1e-6))

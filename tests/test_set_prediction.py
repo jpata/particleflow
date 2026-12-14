@@ -1323,10 +1323,11 @@ def test_full_shared_validation_metrics_ignore_view_filtering_and_charge_remappi
 
 
 def random_set_batch(seed, num_events=6, num_slots=12, num_targets=9, layers=3):
-    """Random targets with scattered (non-prefix) valid rows, an empty event and several decoder layers."""
+    """Random targets with a varying number of valid rows, an empty event and several decoder layers."""
     generator = torch.Generator().manual_seed(seed)
-    mask = torch.rand(num_events, num_targets, generator=generator) < 0.6
-    mask[0] = False
+    counts = torch.randint(0, num_targets + 1, (num_events,), generator=generator)
+    counts[0] = 0
+    mask = torch.arange(num_targets) < counts[:, None]
     targets = {"cls_id": torch.randint(0, 6, (num_events, num_targets), generator=generator) * mask}
     for key in ("pt", "eta", "sin_phi", "cos_phi", "energy"):
         targets[key] = torch.randn(num_events, num_targets, generator=generator)
@@ -1348,7 +1349,7 @@ def test_batched_hungarian_match_equals_per_event_assignment(seed):
     targets, (predictions, *_), mask = random_set_batch(seed)
     weights = SetMatcherWeights(geometry=2.0)
     matches = hungarian_match(targets, predictions, mask, weights)
-    batch_index, slot_index, target_row = _flat_matches(matches, mask)
+    batch_index, slot_index, target_index = _flat_matches(matches, mask.device)
 
     assert len(matches) == mask.shape[0]
     for event_idx, (slots, target_indices) in enumerate(matches):
@@ -1362,7 +1363,7 @@ def test_batched_hungarian_match_equals_per_event_assignment(seed):
         # The flat indices address the same pairs in the padded tensors.
         selected = batch_index == event_idx
         assert slot_index[selected].tolist() == list(expected_slots)
-        assert target_row[selected].tolist() == valid.nonzero().squeeze(1)[target_indices].tolist()
+        assert target_index[selected].tolist() == list(expected_targets)
 
 
 @pytest.mark.parametrize("seed", range(5))
@@ -1378,3 +1379,12 @@ def test_set_loss_equals_per_event_gather(seed):
         matched_pt = torch.cat([targets["pt"][event_idx][mask[event_idx]][indices] for event_idx, (_, indices) in enumerate(matches)])
         expected_pt = ((predictions["pt"][events, slots] - matched_pt).square() * matched_pt.exp().sqrt()).sum() / len(slots)
         torch.testing.assert_close(losses["Regression_pt"], expected_pt, rtol=0, atol=0)
+
+
+def test_hungarian_match_rejects_padding_before_valid_targets():
+    targets, (predictions, *_), _ = random_set_batch(0)
+    mask = torch.zeros(6, 9, dtype=torch.bool)
+    mask[2, [0, 2]] = True
+
+    with pytest.raises(ValueError, match="Event 2 has padded target rows before valid ones"):
+        hungarian_match(targets, predictions, mask)
