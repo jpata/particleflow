@@ -6,6 +6,7 @@ data_dir:
   ild: /mnt/work/mlpf/tensorflow_datasets/ild
   idea: /mnt/work/mlpf/tensorflow_datasets/idea
   colliderml: /mnt/work/mlpf/tensorflow_datasets/colliderml
+  cms_phase2: /mnt/work/mlpf/cms_phase2/v3hf_20261210/tfds
 experiments_dir: experiments
 environment:
   PF_SITE: local
