@@ -326,16 +326,28 @@ class PFBatch:
         return PFBatch(sample_names=self.sample_names, **attrs)
 
 
+def set_max_targets(config):
+    return config.model.set_decoder.num_slots if config.model.output_mode == OutputMode.SET else None
+
+
 # pads items with variable lengths (seq_len1, seq_len2, ...) to [batch, max(seq_len), ...]
 class Collater:
-    def __init__(self, per_particle_keys_to_get, per_event_keys_to_get, *, include_sample_names=False, **kwargs):
+    def __init__(self, per_particle_keys_to_get, per_event_keys_to_get, *, include_sample_names=False, max_targets=None, **kwargs):
         super(Collater, self).__init__(**kwargs)
         self.per_particle_keys_to_get = per_particle_keys_to_get  # these quantities are a variable-length tensor per each event
         self.per_event_keys_to_get = per_event_keys_to_get  # these quantities are one value (scalar) per event
         self.include_sample_names = include_sample_names
+        self.max_targets = max_targets
 
     def __call__(self, inputs):
         ret = {}
+
+        # drop events with more set targets than the set decoder has slots
+        if self.max_targets is not None:
+            kept = [inp for inp in inputs if np.count_nonzero(inp["ytarget_set"][:, 0]) <= self.max_targets]
+            if len(kept) < len(inputs):
+                _logger.info(f"Dropped {len(inputs) - len(kept)} of {len(inputs)} events with more than {self.max_targets} targets")
+            inputs = kept
 
         # per-particle quantities need to be padded across events of different size
         for key_to_get in self.per_particle_keys_to_get:
@@ -910,7 +922,7 @@ def _stream_training_loader(physical_ds, world_size, rank, config):
     return torch.utils.data.DataLoader(
         dataset,
         batch_size=batch_size,
-        collate_fn=Collater(per_particle_keys, ["genmet", "source_id", "input_type_id"]),
+        collate_fn=Collater(per_particle_keys, ["genmet", "source_id", "input_type_id"], max_targets=set_max_targets(config)),
         num_workers=config.num_workers,
         drop_last=True,
         generator=torch.Generator().manual_seed(config.seed + 10_000 * rank_index),
@@ -1029,6 +1041,7 @@ def get_interleaved_dataloaders(world_size, rank, config: MLPFConfig, use_cuda, 
                     per_particle_keys,
                     ["genmet", "source_id", "input_type_id"],
                     include_sample_names=split == "valid" and config.validation_particle_metrics,
+                    max_targets=set_max_targets(config),
                 ),
                 sampler=sampler,
                 num_workers=config.num_workers,

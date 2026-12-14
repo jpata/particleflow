@@ -148,5 +148,20 @@ def test_collater_pads_inputs_and_set_targets_independently():
     torch.testing.assert_close(batch.target_mask, torch.tensor([[True, True], [True, False]]))
 
 
+def test_collater_drops_events_with_more_targets_than_slots():
+    collater = Collater(["X", "ytarget_set"], [], max_targets=2)
+    items = [{"X": np.ones((3, 2), dtype=np.float32), "ytarget_set": np.ones((n, 2), dtype=np.float32)} for n in (2, 3, 1)]
+    # zero-padded target rows do not count as targets
+    items[1]["ytarget_set"][1:, 0] = 0
+
+    batch = collater(items)
+    assert batch.X.shape[0] == 3
+
+    items[1]["ytarget_set"][:, 0] = 1
+    batch = collater(items)
+    assert batch.X.shape[0] == 2
+    torch.testing.assert_close(batch.target_mask.sum(dim=1), torch.tensor([2, 1]))
+
+
 if __name__ == "__main__":
     unittest.main()
