@@ -183,10 +183,10 @@ def _event_record_one(
     clue_params: Dict[int, Dict[str, float]] | None = None,
     clue_options: Dict[str, Any] | None = None,
     assignment: str = DEFAULT_ASSIGNMENT,
-    merge_policy: str = DEFAULT_MERGE_POLICY,
     event_index: int = -1,
     shard_label: str = "",
     all_pileup: bool = False,
+    merge_policy: str = DEFAULT_MERGE_POLICY,
 ) -> Dict[str, Any]:
     """Convert one ColliderML event into the MLPF record fields.
 

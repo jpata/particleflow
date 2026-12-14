@@ -299,9 +299,7 @@ def match_majority_tracks_then_deposit(track_fractions, cluster_deposits):
     Tracks as in match_majority_tracks_then_energy. The (particle, cluster) pairs of the
     particles without a track are then taken in decreasing deposit (ties: lowest particle,
     then lowest cluster index), each assigned when both are still free. A particle therefore
-    loses its largest-deposit cluster only to a particle that deposited more there; unlike the
-    energy-score matching, it is never moved to a cluster holding little of its deposit so
-    that another particle can keep one.
+    loses its largest-deposit cluster only to a particle that deposited at least as much there.
     """
     result = _majority_tracks(track_fractions)
     if result.shape[0] == 0:
@@ -359,10 +357,9 @@ def assign_genparticles_to_obj_and_merge(  # noqa: C901
     """Assign targets, then merge particles without exclusive inputs.
 
     Other detectors retain the default energy-ordered greedy assignment.
-    ColliderML selects ``majority_energy`` (match_majority_tracks_then_energy): majority-owned
-    tracks followed by cluster matching with an energy score. ``majority_deposit``
-    (match_majority_tracks_then_deposit) keeps the tracks and assigns the clusters greedily by
-    shared deposit instead. Track links must be fractions of all hits. An explicit
+    The majority rules use the same majority-owned tracks. ``majority_energy`` uses
+    bipartite cluster matching with an energy score, and ``majority_deposit`` assigns
+    clusters greedily by shared deposit. Track links must be fractions of all hits. An explicit
     ``input_assignment`` is available for comparisons using the same merge and energy accounting.
 
     merge_policy="any" merges every unmatched particle into the target owning its

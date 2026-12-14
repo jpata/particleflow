@@ -103,6 +103,7 @@ def extract(event, sample):
                 clue_params=params,
                 clue_options=options,
                 assignment="majority_energy",
+                merge_policy="any",
             )
     finally:
         production.compute_gen_tables = truth_fn
