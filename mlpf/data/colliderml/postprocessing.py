@@ -498,6 +498,7 @@ def _event_record_one(
 # Explicit per-event scalar fields of the record dict. Routing is by name, not
 # by shape: a 1-D field whose first event has length 1 must not be mistaken for a scalar.
 _SCALAR_FIELDS = {"event_id", "genmet", "genmet_withpu"}
+_FULL_TRUTH_AZIMUTH = b"mlpf.full_truth_azimuth"
 
 
 def _from_events(key: str, vals):
@@ -551,8 +552,7 @@ def _forward_truth_tag() -> bytes:
 def _parquet_usable(ofn: Path, expected_rows: int | None = None, assignment: str = DEFAULT_ASSIGNMENT) -> bool:
     """Check current target metadata, readability and the expected event count.
 
-    Outputs predating pileup truth or the out-of-acceptance truth handling, legacy greedy outputs, corrupted
-    writes and partial --num-events outputs must be reconverted rather than skipped by resume.
+    Resume only complete outputs with the current assignment, acceptance, pileup and full-view azimuth.
     """
     if not os.path.isfile(ofn):
         return False
@@ -566,6 +566,8 @@ def _parquet_usable(ofn: Path, expected_rows: int | None = None, assignment: str
         if (metadata.metadata or {}).get(b"mlpf.pileup_truth") != b"energy-fraction-v1":
             return False
         if (metadata.metadata or {}).get(b"mlpf.forward_truth") != _forward_truth_tag():
+            return False
+        if (metadata.metadata or {}).get(_FULL_TRUTH_AZIMUTH) != b"sin-cos-v1":
             return False
         target_fields = {
             "ylabel_track",
@@ -655,6 +657,7 @@ def process_one_file(
                     b"mlpf.target_assignment": _assignment_tag(assignment),
                     b"mlpf.pileup_truth": b"energy-fraction-v1",
                     b"mlpf.forward_truth": _forward_truth_tag(),
+                    _FULL_TRUTH_AZIMUTH: b"sin-cos-v1",
                 }
             )
             if writer is None:

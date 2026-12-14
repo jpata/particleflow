@@ -40,6 +40,7 @@ def x_features(detector):
 PN = Y_FEATURES.index("particle_number")
 JET = Y_FEATURES.index("jet_idx")
 ENERGY = Y_FEATURES.index("energy")
+AZIMUTH = [Y_FEATURES.index(name) for name in ("sin_phi", "cos_phi")]
 LABEL_PN = LABEL_FEATURES.index("particle_number")
 LABEL_INSTANCE = LABEL_FEATURES.index("instance_number")
 LABEL_ORIGIN = LABEL_FEATURES.index("origin")
@@ -84,6 +85,8 @@ def convert_event(event, detector=None):
         example[f"ylabel_{kind}"] = labels
 
     targets = matrix(event["target_particles"], len(Y_FEATURES), "target_particles")
+    if detector == "colliderml" and not np.allclose(np.linalg.norm(targets[:, AZIMUTH], axis=1), 1.0, rtol=0, atol=1e-6):
+        raise ValueError("Invalid ColliderML target azimuth. Regenerate source Parquet with the corrected converter.")
     instances = matrix(event["target_instances"], len(INSTANCE_FEATURES), "target_instances")
     jets = matrix(event["targetjet_full"], 4, "targetjet_full")
     if not np.array_equal(targets[:, PN], np.arange(1, len(targets) + 1)):
