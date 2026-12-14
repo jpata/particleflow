@@ -112,6 +112,7 @@ from mlpf.conf import INPUT_TYPE_LABELS, LRSchedule, MLPFConfig, OutputMode, SOU
 from mlpf.jet_utils import get_jet_config
 
 from mlpf.model.benchmarking import active_benchmark, benchmark_phase, record_benchmark, record_phase
+from mlpf.model.accumulation import effective_batch_loss_scales, validate_accumulation_model
 
 # Instrument actual checkpoint writes, including Ray checkpoints.
 save_checkpoint = record_phase("checkpoint_save", artifact=True)(save_checkpoint)
@@ -408,6 +409,7 @@ def _set_loss_kwargs(model_module, raw_predictions):
         "hit_grouping": raw_predictions.hit_grouping,
         "hit_grouping_loss_weight": config.hit_grouping_loss_weight,
         "hit_grouping_chunk_size": config.hit_grouping_chunk_size,
+        "hit_grouping_checkpointing": config.hit_grouping_checkpointing,
         "hit_grouping_background_weight": config.hit_grouping_background_weight,
         "hit_grouping_detector_balanced": config.hit_grouping_detector_balanced,
         "hit_grouping_tracker_particle_balanced": config.hit_grouping_tracker_particle_balanced,
@@ -586,11 +588,12 @@ def _current_step_memory_summary(diagnostics):
     }
 
 
-def model_step(batch, model, loss_fn, regression_weights):
+def model_step(batch, model, loss_fn, regression_weights, *, loss_scales=None):
     _logger.debug(f"model_step X={batch.X.shape}")
     ypred_raw = model(batch.X, batch.mask, source_id=batch.source_id)
     ypred = unpack_predictions(ypred_raw)
     model_module = model.module if hasattr(model, "module") else model
+    normalization = {} if loss_scales is None else {"loss_scales": loss_scales}
     if model_module.output_mode == OutputMode.SET:
         ytarget = unpack_target(batch.ytarget_set, model_module)
         loss_opt, losses_detached, task_loss_diagnostics = set_mlpf_loss(
@@ -600,6 +603,7 @@ def model_step(batch, model, loss_fn, regression_weights):
             regression_weights,
             _get_task_loss_weighter(model),
             **_set_loss_kwargs(model_module, ypred_raw),
+            **normalization,
         )
     else:
         ytarget = unpack_target(batch.ytarget, model_module)
@@ -610,6 +614,7 @@ def model_step(batch, model, loss_fn, regression_weights):
             regression_weights,
             _get_task_loss_weighter(model),
             binary_focal_gamma=model_module.config.binary_classification_focal_gamma,
+            **normalization,
         )
     return loss_opt, losses_detached, task_loss_diagnostics, ypred_raw, ypred, ytarget
 
@@ -859,6 +864,47 @@ def train_step(
         log_diagnostics_to_tensorboard(tensorboard_writer, diagnostics, step, prefix="diagnostic/train_step")
 
     return step_loss, task_loss_diagnostics, diagnostics
+
+
+def train_accumulated_step(rank, world_size, model, optimizer, batches, lr_schedule, device_type, dtype, scaler):
+    """Run a globally normalized optimizer update with one live GPU microbatch."""
+    from contextlib import nullcontext
+
+    model.train()
+    module = model.module if hasattr(model, "module") else model
+    if isinstance(_get_task_loss_weighter(model), FAMOTaskLossWeights):
+        raise ValueError("FAMO does not support effective-batch accumulation")
+    device = rank_device(rank)
+    scales = effective_batch_loss_scales(batches, module, device, world_size)
+    optimizer.zero_grad(set_to_none=True)
+    totals = {}
+    for index, (host_batch, loss_scales) in enumerate(zip(batches, scales, strict=True)):
+        batch = host_batch.to(device, non_blocking=True)
+        sync = model.no_sync() if world_size > 1 and index + 1 != len(batches) else nullcontext()
+        # The forward, not just backward, must be inside no_sync().
+        with sync:
+            with torch.autocast(device_type=device_type, dtype=dtype, enabled=device_type == "cuda"):
+                loss, terms = model_step(batch, model, mlpf_loss, UNIT_REGRESSION_WEIGHTS, loss_scales=loss_scales)[:2]
+            scaler.scale(loss).backward()
+        for name, value in terms.items():
+            totals[name] = totals.get(name, 0.0) + value
+        # In particular, model predictions can retain large per-hit outputs.
+        del batch, loss, terms
+
+    scale_before = scaler.get_scale()
+    scaler.step(optimizer)
+    scaler.update()
+    # An FP16 overflow can skip the optimizer update.
+    if scaler.get_scale() >= scale_before and lr_schedule and not isinstance(lr_schedule, torch.optim.lr_scheduler.ReduceLROnPlateau):
+        lr_schedule.step()
+
+    reduced = torch.stack(list(totals.values()))
+    if world_size > 1:
+        dist.all_reduce(reduced)
+        reduced /= world_size
+    losses = dict(zip(totals, reduced.tolist()))
+    _add_unweighted_total(losses)
+    return losses, None, {"batch": {"events_per_gpu": sum(batch.X.shape[0] for batch in batches), "microbatches": len(batches)}}
 
 
 def compute_particle_quality_metrics(batch, ypred_particles, ytarget):
@@ -1546,41 +1592,44 @@ def _run_validation_cycle(
 
         tensorboard_writer_valid.flush()
 
-    # Run inference and plotting on test datasets for this step
+    # A terminal validation bypasses the periodic inference cadence, but not disabled mode.
     early_stop = stale_steps > 0 and stale_steps >= config.patience
-    should_test = config.validation_test_mode == "all" or (config.validation_test_mode == "final" and (final_validation or early_stop))
+    terminal = final_validation or step == num_steps or early_stop
+    should_test = config.validation_test_mode == "all" and (config.test_freq is None or step % config.test_freq == 0)
+    should_test |= terminal and config.validation_test_mode in {"all", "final"}
     test_samples = config.enabled_test_datasets if should_test else []
-    testdir_name = f"_step_{step}"
-    testing_start = time.perf_counter()
-    log_memory("run_test_start", rank, tensorboard_writer_valid, step)
-    for sample in test_samples:
-        # Training never reads the test half: with valid_test_split these plots use the validation half.
-        run_test(rank, world_size, config, outdir, model, sample, testdir_name, dtype, split="valid")
-    log_memory("run_test_end", rank, tensorboard_writer_valid, step)
-    testing_time = time.perf_counter() - testing_start
-
     plot_metrics_sample = {}
-    plotting_start = time.perf_counter()
-    if (rank == 0) or (rank == "cpu"):
-        log_memory("make_plots_start", rank, tensorboard_writer_valid, step)
+    testing_time = plotting_time = 0.0
+    if test_samples:
+        testdir_name = f"_step_{step}"
+        testing_start = time.perf_counter()
+        log_memory("run_test_start", rank, tensorboard_writer_valid, step)
         for sample in test_samples:
-            with benchmark_phase("plotting", sample=sample):
-                plot_metrics = make_plots(outdir, sample, dataset_for_sample(sample, config.dataset), testdir_name, config.ntest)
-            plot_metrics_sample[sample] = plot_metrics
-            # Log key jet metrics to TensorBoard and CometML
-            jet_scalars = _jet_validation_scalars(plot_metrics, sample)
-            for metric_name, metric_value in jet_scalars.items():
-                tensorboard_writer_valid.add_scalar(metric_name, metric_value, step)
-                if comet_experiment:
-                    comet_experiment.log_metric(metric_name, metric_value, step=step)
-            with open(f"{history_path}/step_{step}.json", "r+") as f:
-                data = json.load(f)
-                data.update(jet_scalars)
-                f.seek(0)
-                json.dump(data, f)
-                f.truncate()
-        log_memory("make_plots_end", rank, tensorboard_writer_valid, step)
-    plotting_time = time.perf_counter() - plotting_start
+            # With valid_test_split, training plots must not read the reserved test half.
+            run_test(rank, world_size, config, outdir, model, sample, testdir_name, dtype, split="valid")
+        log_memory("run_test_end", rank, tensorboard_writer_valid, step)
+        testing_time = time.perf_counter() - testing_start
+
+        plotting_start = time.perf_counter()
+        if (rank == 0) or (rank == "cpu"):
+            log_memory("make_plots_start", rank, tensorboard_writer_valid, step)
+            for sample in test_samples:
+                with benchmark_phase("plotting", sample=sample):
+                    plot_metrics = make_plots(outdir, sample, dataset_for_sample(sample, config.dataset), testdir_name, config.ntest)
+                plot_metrics_sample[sample] = plot_metrics
+                jet_scalars = _jet_validation_scalars(plot_metrics, sample)
+                for metric_name, metric_value in jet_scalars.items():
+                    tensorboard_writer_valid.add_scalar(metric_name, metric_value, step)
+                    if comet_experiment:
+                        comet_experiment.log_metric(metric_name, metric_value, step=step)
+                with open(f"{history_path}/step_{step}.json", "r+") as f:
+                    data = json.load(f)
+                    data.update(jet_scalars)
+                    f.seek(0)
+                    json.dump(data, f)
+                    f.truncate()
+            log_memory("make_plots_end", rank, tensorboard_writer_valid, step)
+        plotting_time = time.perf_counter() - plotting_start
 
     # Ray-specific reporting and checkpointing
     if use_ray:
@@ -1732,7 +1781,13 @@ def train_all_steps(
     stale_steps = state.get("stale_steps", 0)
     best_val_loss = state.get("best_val_loss", float("inf"))
 
-    scaler = torch.amp.GradScaler()
+    microbatches_per_step = getattr(config, "gradient_accumulation_steps", 1)
+    accumulate = getattr(config, "normalize_effective_batch", False) or microbatches_per_step > 1
+    if accumulate:
+        validate_accumulation_model(model.module if hasattr(model, "module") else model)
+        scaler = torch.amp.GradScaler(enabled=device_type == "cuda" and dtype == torch.float16)
+    else:
+        scaler = torch.amp.GradScaler()
     if "python_rng_state" in state:
         random.setstate(state["python_rng_state"])
         rng = state["numpy_rng_state"]
@@ -1766,32 +1821,41 @@ def train_all_steps(
 
         # Get next training batch
         _logger.debug(f"Getting batch for step {step}")
-        batch = next(train_iterator)
+        batch = train_loader.next_update(microbatches_per_step) if accumulate else next(train_iterator)
         data_load_time = time.time() - step_start_time
         benchmark = active_benchmark()
         benchmark_step = benchmark.begin_step(step, batch) if benchmark is not None else None
-        _logger.debug(f"Got batch for step {step} rank={rank} batch={batch.X.shape}")
+        _logger.debug("Got training data for step %s rank=%s", step, rank)
 
         # Run a single training step
         model_forward_start = time.time()
         log_memory("train_step_start", rank, tensorboard_writer_train if log_this_step else None, step)
-        losses_train, task_loss_diagnostics, step_diagnostics = train_step(
-            rank=rank,
-            world_size=world_size,
-            model=model,
-            optimizer=optimizer,
-            batch=batch,
-            lr_schedule=lr_schedule,
-            step=step,
-            tensorboard_writer=tensorboard_writer_train,
-            tensorboard_step_freq=config.tensorboard_step_freq,
-            checkpoint_dir=checkpoint_dir,
-            device_type=device_type,
-            dtype=dtype,
-            scaler=scaler,
-            loader_stats=train_loader.stats() if (log_this_step and tensorboard_writer_train is not None) else None,
-            regression_weights=UNIT_REGRESSION_WEIGHTS,
-        )
+        if accumulate:
+            losses_train, task_loss_diagnostics, step_diagnostics = train_accumulated_step(
+                rank, world_size, model, optimizer, batch, lr_schedule, device_type, dtype, scaler
+            )
+            if tensorboard_writer_train is not None and log_this_step:
+                tensorboard_writer_train.add_scalar("step/loss", losses_train["Total"], step)
+                log_diagnostics_to_tensorboard(tensorboard_writer_train, train_loader.stats(), step, prefix="data")
+                log_diagnostics_to_tensorboard(tensorboard_writer_train, step_diagnostics, step, prefix="diagnostic/train_step")
+        else:
+            losses_train, task_loss_diagnostics, step_diagnostics = train_step(
+                rank=rank,
+                world_size=world_size,
+                model=model,
+                optimizer=optimizer,
+                batch=batch,
+                lr_schedule=lr_schedule,
+                step=step,
+                tensorboard_writer=tensorboard_writer_train,
+                tensorboard_step_freq=config.tensorboard_step_freq,
+                checkpoint_dir=checkpoint_dir,
+                device_type=device_type,
+                dtype=dtype,
+                scaler=scaler,
+                loader_stats=train_loader.stats() if (log_this_step and tensorboard_writer_train is not None) else None,
+                regression_weights=UNIT_REGRESSION_WEIGHTS,
+            )
         log_memory("train_step_end", rank, tensorboard_writer_train if log_this_step else None, step)
         model_forward_time = time.time() - model_forward_start
         train_group = _last_group(train_loader)

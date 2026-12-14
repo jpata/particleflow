@@ -1,3 +1,4 @@
+import pytest
 import torch
 
 from mlpf.conf import EDM4HEP, MLPFConfig
@@ -157,8 +158,9 @@ def test_fp16_hit_encoder_keeps_large_type_codes_finite():
     assert torch.count_nonzero(gradient)
 
 
-def test_hit_model_engineers_features_before_input_encoder():
-    config = make_model_config("cld_hits")
+@pytest.mark.parametrize("dataset", ["cld_hits", "colliderml_hits"])
+def test_hit_model_engineers_features_before_input_encoder(dataset):
+    config = make_model_config(dataset)
     model = MLPF(config).eval()
     features, mask = make_hit_input()
     features[..., 1] = 1.0

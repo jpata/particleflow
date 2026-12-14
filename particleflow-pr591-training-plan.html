@@ -1,0 +1,383 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="description" content="An interactive review of the ParticleFlow PR 591 pretraining, expert, and fine-tuning campaign.">
+<title>ParticleFlow PR #591 — Detector transfer study</title>
+<style>
+  :root {
+    color-scheme: light;
+    --paper: #f6f5ef;
+    --panel: #fffef9;
+    --ink: #172622;
+    --muted: #455b53;
+    --line: #d4ddd3;
+    --green: #17654d;
+    --green-bg: #e5f3eb;
+    --blue: #285c84;
+    --blue-bg: #e9f1f8;
+    --clay: #8a461f;
+    --clay-bg: #faeddf;
+    --hero: #112b26;
+    --hero-ink: #f6fcf8;
+    --hero-muted: #bbd8ca;
+    --sans: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+    --mono: ui-monospace, SFMono-Regular, Consolas, "Liberation Mono", monospace;
+  }
+  * { box-sizing: border-box; }
+  html { scroll-behavior: smooth; }
+  body { margin: 0; color: var(--ink); background: var(--paper); font: 15px/1.55 var(--sans); }
+  a { color: var(--green); text-underline-offset: .18em; }
+  a:hover { text-decoration-thickness: 2px; }
+  :focus-visible { outline: 2px solid #a45120; outline-offset: 3px; }
+  h1, h2, h3, p, dl { margin: 0; }
+  h1 { max-width: 920px; font-size: clamp(2.5rem, 6vw, 5.25rem); letter-spacing: -.065em; line-height: 1.01; font-weight: 720; }
+  h2 { font-size: clamp(1.65rem, 3.5vw, 2.55rem); letter-spacing: -.043em; line-height: 1.12; }
+  h3 { font-size: 1rem; line-height: 1.4; }
+  code { font: .94em var(--mono); overflow-wrap: anywhere; }
+  button { font: inherit; }
+  [hidden] { display: none !important; }
+  .wrap { width: min(1200px, calc(100% - 64px)); margin-inline: auto; }
+  .hero { padding: 54px 0 33px; background: var(--hero); color: var(--hero-ink); }
+  .eyebrow { margin-bottom: 13px; font: 700 .76rem/1.5 var(--mono); letter-spacing: .12em; text-transform: uppercase; color: var(--green); }
+  .hero .eyebrow, .hero a { color: var(--hero-muted); }
+  .hero .summary { max-width: 780px; margin-top: 20px; font-size: 1.075rem; }
+  .hero .meta { color: var(--hero-muted); margin-top: 16px; font-size: .85rem; }
+  .hero .meta a { margin-left: .6em; }
+  .numbers { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); margin-top: 29px; border-top: 1px solid #416258; }
+  .numbers div { padding: 16px 14px 0 0; }
+  .numbers dt { color: var(--hero-muted); font-size: .83rem; }
+  .numbers dd { margin: 0 0 2px; font-size: clamp(1.3rem, 3vw, 2rem); font-weight: 700; letter-spacing: -.045em; line-height: 1.15; font-variant-numeric: tabular-nums; }
+  .jump { border-bottom: 1px solid var(--line); background: var(--panel); }
+  .jump .wrap { display: flex; flex-wrap: wrap; gap: .25rem 1.5rem; padding-block: 11px; }
+  .jump a { font-size: .87rem; font-weight: 650; }
+  main { padding-bottom: 39px; }
+  section { margin-top: 45px; }
+  .intro { margin-top: 10px; max-width: 850px; color: var(--muted); }
+  .shared { margin-top: 22px; display: grid; grid-template-columns: minmax(0, 1fr) auto minmax(0, 1.3fr); align-items: center; gap: 14px; background: var(--blue-bg); border-radius: 10px; padding: 14px 16px; }
+  .shared .arr { font-size: 1.35rem; color: var(--blue); }
+  .shared p { font-size: .86rem; color: #304e63; }
+  .shared strong { color: var(--blue); }
+  .matrix { margin-top: 18px; display: grid; gap: 7px; }
+  .matrix-head, .path { display: grid; grid-template-columns: .75fr 1.05fr 1.13fr 1.16fr 1.2fr; gap: 8px; }
+  .matrix-head { align-items: end; padding: 0 11px 3px; font-size: .76rem; color: var(--muted); font-weight: 680; }
+  .path { align-items: stretch; padding: 7px 10px; border: 1px solid var(--line); border-radius: 10px; background: var(--panel); }
+  .path.is-active { border-color: var(--green); box-shadow: inset 3px 0 var(--green); }
+  .node, .target { min-width: 0; border-radius: 6px; padding: 9px 8px; }
+  .node { background: #f1f2ec; }
+  .node.joint, .node.loo { background: var(--green-bg); }
+  .node.cml { background: var(--blue-bg); }
+  .node code { display: block; font-weight: 650; font-size: .85rem; }
+  .node small, .target small { display: block; color: var(--muted); font-size: .75rem; margin-top: .2em; }
+  .node .mobile-label { display: none; }
+  .target { width: 100%; text-align: left; border: 0; background: transparent; color: var(--ink); font-weight: 730; align-self: stretch; }
+  .target:hover, .target[aria-pressed="true"] { background: var(--green-bg); color: var(--green); }
+  .target small { font-weight: 500; }
+  .arr-inline { color: var(--green); }
+  .selected { margin-top: 14px; display: grid; grid-template-columns: 1fr 1.55fr; gap: 16px 25px; padding: 17px; border: 1px solid var(--line); border-radius: 10px; background: var(--panel); }
+  .selected h3 { margin-bottom: 4px; }
+  .selected p, .caption { font-size: .85rem; color: var(--muted); }
+  .selected .checkpoint { margin-top: 9px; }
+  .bars { display: grid; gap: 8px; }
+  .bar-row { display: grid; grid-template-columns: 6.5em minmax(0, 1fr) 3.7em; align-items: center; gap: 8px; font-size: .78rem; }
+  .bar-row output { text-align: right; font-variant-numeric: tabular-nums; font-weight: 650; }
+  .track { display: flex; height: 10px; background: #e6eae3; border-radius: 2px; overflow: hidden; }
+  .track span { display: block; height: 100%; background: var(--green); }
+  .track .source-steps { width: 50%; background: var(--blue); }
+  .bars .caption { margin-top: 1px; }
+  .key { display: flex; flex-wrap: wrap; gap: .15rem .8rem; align-items: center; }
+  .key span::before { display: inline-block; width: .65em; height: .65em; margin-right: .3em; background: var(--green); content: ""; }
+  .key span:first-child::before { background: var(--blue); }
+  .recipe, .comparisons { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; margin-top: 19px; }
+  .recipe article, .comparisons article { border-top: 2px solid var(--line); padding-top: 10px; }
+  .recipe article p, .comparisons article p { margin-top: 5px; color: var(--muted); }
+  .comparisons article:nth-child(2) { border-color: #8aabc2; }
+  .comparisons article:nth-child(3) { border-color: #75aa90; }
+  .split { display: grid; grid-template-columns: minmax(0, 1.65fr) minmax(0, 1fr); align-items: start; gap: 23px; margin-top: 17px; }
+  .side { display: grid; gap: 12px; }
+  .side article { padding: 13px; border-radius: 8px; background: var(--green-bg); }
+  .side article p { color: #284b3a; margin-top: 5px; }
+  .table-wrap { overflow-x: auto; background: var(--panel); border-radius: 8px; border: 1px solid var(--line); }
+  table { width: 100%; border-collapse: collapse; text-align: left; }
+  th, td { padding: 9px 10px; border-bottom: 1px solid var(--line); vertical-align: top; }
+  th { font-weight: 650; }
+  thead th { color: var(--muted); font-size: .77rem; }
+  tbody tr:last-child > * { border-bottom: 0; }
+  .source-note { margin-top: 10px; font-size: .81rem; color: var(--muted); }
+  .budget { margin-top: 18px; }
+  .budget h3 { margin-bottom: 7px; }
+  .stack { display: flex; height: 24px; overflow: hidden; border-radius: 3px; }
+  .stack span:first-child { width: 55.5556%; background: var(--green); }
+  .stack span:last-child { flex: 1; background: var(--blue); }
+  .budget-label { display: grid; grid-template-columns: 5fr 4fr; font-size: .82rem; margin-top: 7px; }
+  .budget-label span:last-child { text-align: right; }
+  .findings { display: grid; gap: 10px; margin-top: 18px; }
+  details { border: 1px solid var(--line); background: var(--panel); border-radius: 8px; }
+  details summary { padding: 13px 15px; font-weight: 650; }
+  details summary:hover { background: #edf2eb; border-radius: 8px; }
+  .findings details > div { padding: 0 15px 13px; }
+  .findings details p + p { margin-top: 7px; }
+  .severity { display: inline-block; padding: 2px 7px; border-radius: 4px; margin: 0 5px; font: 700 .73rem/1.45 var(--mono); vertical-align: .09em; background: var(--clay-bg); color: var(--clay); }
+  .severity.p2 { background: var(--blue-bg); color: var(--blue); }
+  .checks { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; margin-top: 16px; }
+  .checks article { padding: 13px 15px; border-top: 2px solid #7aa791; background: var(--panel); }
+  ul, ol { padding-left: 1.25em; margin: .45em 0 0; }
+  li + li { margin-top: 4px; }
+  footer { padding: 18px 0 25px; border-top: 1px solid var(--line); color: var(--muted); font-size: .83rem; }
+  @media (max-width: 860px) {
+    .wrap { width: calc(100% - 40px); }
+    .node, .target { padding-inline: 6px; }
+    .split { grid-template-columns: 1fr; }
+    .side { grid-template-columns: 1fr 1fr; }
+  }
+  @media (max-width: 660px) {
+    .wrap { width: calc(100% - 30px); }
+    .hero { padding-top: 35px; }
+    .numbers { grid-template-columns: 1fr 1fr; }
+    .shared { grid-template-columns: 1fr; gap: 4px; }
+    .shared .arr { display: none; }
+    .matrix-head { display: none; }
+    .path { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+    .target { grid-column: 1 / -1; }
+    .node .mobile-label { display: block; color: var(--muted); font-size: .72rem; }
+    .selected, .recipe, .comparisons, .side, .checks { grid-template-columns: 1fr; }
+  }
+  @media (prefers-reduced-motion: reduce) { html { scroll-behavior: auto; } }
+  @media print {
+    .wrap { width: 100%; }
+    body, .hero { background: white; color: black; }
+    .hero .eyebrow, .hero .meta, .hero a, .numbers dt { color: #304d41; }
+    .hero { padding-top: 0; }
+    .jump { display: none; }
+    h2, h3 { break-after: avoid; }
+    .path, .shared, details { break-inside: avoid; }
+    details:not([open]) > :not(summary) { display: block; }
+    * { print-color-adjust: exact; }
+  }
+</style>
+</head>
+<body>
+<header class="hero">
+  <div class="wrap">
+    <p class="eyebrow">ParticleFlow · PR #591 · Research review</p>
+    <h1>What transfers to a new detector?</h1>
+    <p class="summary">The campaign compares a scratch expert, a ColliderML-initialized model, and a leave-one-detector-out initialized model at matched target-detector exposure. Run an end-to-end pilot and establish an independent final evaluation before committing the full GPU budget.</p>
+    <p class="meta"><code>pf_fm_v140_mid</code> · Reviewed head <code>b35c39c</code> <a href="https://github.com/jpata/particleflow/pull/591">Open pull request</a></p>
+    <dl class="numbers">
+      <div><dd>17</dd><dt>training runs · 9 + 8</dt></div>
+      <div><dd>4</dd><dt>Key4hep target detectors</dt></div>
+      <div><dd>4.5M</dd><dt>planned optimizer steps</dt></div>
+      <div><dd>≈175</dd><dt>H100-hours · PR estimate</dt></div>
+    </dl>
+  </div>
+</header>
+
+<nav class="jump" aria-label="Report sections"><div class="wrap">
+  <a href="#paths">Run paths</a><a href="#data">Data and exposure</a><a href="#interpretation">What the study tests</a><a href="#review">Review findings</a><a href="#verification">Verification</a>
+</div></nav>
+
+<main class="wrap">
+  <section id="paths" aria-labelledby="paths-title">
+    <h2 id="paths-title">Run paths</h2>
+    <p class="intro">Stage 1 trains five experts and four joint models from scratch. Stage 2 adapts five source checkpoints into eight fine-tuned models. Select a detector to inspect its checkpoint path and exposure. Bracketed numbers are zero-based Slurm array indices for seed <code>12345</code>.</p>
+    <div class="shared">
+      <div><strong>Stage 1 · ColliderML expert</strong><p><code>[4] colliderml</code> · 300k steps · six PU0 processes</p></div>
+      <span class="arr" aria-hidden="true">⟶</span>
+      <div><strong>One checkpoint feeds all four ColliderML fine-tunes</strong><p><code>checkpoint-300000.pth</code> initializes array tasks 9–12.</p></div>
+    </div>
+
+    <div class="matrix" aria-label="Target-detector variants and their source runs">
+      <div class="matrix-head" aria-hidden="true">
+        <span>Target detector</span><span>Stage 1 · Scratch expert</span><span>Stage 1 · Joint source</span><span>Stage 2 · From ColliderML</span><span>Stage 2 · From joint source</span>
+      </div>
+      <div class="path is-active" data-row="cld">
+        <button type="button" class="target" aria-pressed="true" aria-controls="selected-path" data-detector="cld">CLD<small>365 GeV · 300k target steps</small></button>
+        <div class="node"><span class="mobile-label">Scratch expert</span><code>[0] cld</code><small>CLD only</small></div>
+        <div class="node joint"><span class="mobile-label">Joint source</span><code>[5] joint_nocld</code><small>CML + CLIC, ILD, IDEA</small></div>
+        <div class="node cml"><span class="mobile-label">From ColliderML</span><code>[9] ft_cml_cld</code><small>From [4]</small></div>
+        <div class="node loo"><span class="mobile-label">From joint source</span><code>[13] ft_loo_cld</code><small><span class="arr-inline" aria-hidden="true">↳</span> From [5]</small></div>
+      </div>
+      <div class="path" data-row="clic">
+        <button type="button" class="target" aria-pressed="false" aria-controls="selected-path" data-detector="clic">CLIC<small>380 GeV · 300k target steps</small></button>
+        <div class="node"><span class="mobile-label">Scratch expert</span><code>[1] clic</code><small>CLIC only</small></div>
+        <div class="node joint"><span class="mobile-label">Joint source</span><code>[6] joint_noclic</code><small>CML + CLD, ILD, IDEA</small></div>
+        <div class="node cml"><span class="mobile-label">From ColliderML</span><code>[10] ft_cml_clic</code><small>From [4]</small></div>
+        <div class="node loo"><span class="mobile-label">From joint source</span><code>[14] ft_loo_clic</code><small><span class="arr-inline" aria-hidden="true">↳</span> From [6]</small></div>
+      </div>
+      <div class="path" data-row="ild">
+        <button type="button" class="target" aria-pressed="false" aria-controls="selected-path" data-detector="ild">ILD<small>365 GeV · 300k target steps</small></button>
+        <div class="node"><span class="mobile-label">Scratch expert</span><code>[2] ild</code><small>ILD only</small></div>
+        <div class="node joint"><span class="mobile-label">Joint source</span><code>[7] joint_noild</code><small>CML + CLD, CLIC, IDEA</small></div>
+        <div class="node cml"><span class="mobile-label">From ColliderML</span><code>[11] ft_cml_ild</code><small>From [4]</small></div>
+        <div class="node loo"><span class="mobile-label">From joint source</span><code>[15] ft_loo_ild</code><small><span class="arr-inline" aria-hidden="true">↳</span> From [7]</small></div>
+      </div>
+      <div class="path" data-row="idea">
+        <button type="button" class="target" aria-pressed="false" aria-controls="selected-path" data-detector="idea">IDEA<small>365 GeV · 100k target steps</small></button>
+        <div class="node"><span class="mobile-label">Scratch expert</span><code>[3] idea</code><small>IDEA only</small></div>
+        <div class="node joint"><span class="mobile-label">Joint source</span><code>[8] joint_noidea</code><small>CML + CLD, CLIC, ILD</small></div>
+        <div class="node cml"><span class="mobile-label">From ColliderML</span><code>[12] ft_cml_idea</code><small>From [4]</small></div>
+        <div class="node loo"><span class="mobile-label">From joint source</span><code>[16] ft_loo_idea</code><small><span class="arr-inline" aria-hidden="true">↳</span> From [8]</small></div>
+      </div>
+    </div>
+
+    <div id="selected-path" class="selected" aria-live="polite" aria-atomic="true">
+      <div>
+        <h3 id="target-heading">CLD training exposure</h3>
+        <p><strong id="target-visits">4.8M</strong> target events drawn per arm · <span id="target-passes">≈36</span> passes over the nominal training corpus.</p>
+        <p class="checkpoint">Joint checkpoint from <code id="joint-name">joint_nocld</code>. The joint trains on <span id="joint-mix">CLIC, ILD, IDEA and ColliderML</span> for 75k steps each.</p>
+      </div>
+      <div class="bars" aria-label="Cumulative optimizer steps for each training arm">
+        <div class="bar-row"><span>Scratch</span><div class="track" aria-hidden="true"><span data-bar style="width:50%"></span></div><output data-total>300k</output></div>
+        <div class="bar-row"><span>ColliderML →</span><div class="track" aria-hidden="true"><span class="source-steps"></span><span data-bar style="width:50%"></span></div><output data-total>600k</output></div>
+        <div class="bar-row"><span>Joint →</span><div class="track" aria-hidden="true"><span class="source-steps"></span><span data-bar style="width:50%"></span></div><output data-total>600k</output></div>
+        <p class="caption key"><span>Source steps</span><span>Target steps</span>Scale maximum 600k</p>
+      </div>
+    </div>
+
+    <div class="recipe">
+      <article><h3>Shared model</h3><p>Supervised track-and-cluster particle flow. Flash attention, 6 layers × 16 heads × 32 head dimensions, width 512 and about 15.56M parameters. Shared backbone, split input encoder, feature bag and versioned input normalization.</p></article>
+      <article><h3>Shared optimization</h3><p>LAMB and OneCycle at peak LR <code>3.5e-4</code>, with the rise taking 30% of steps. Global batch 16, interleaved-shard sampling, element padding to multiples of 128 and no effective early stopping.</p></article>
+      <article><h3>Fine-tune initialization</h3><p>Load the final source model weights. Train all parameters with a fresh optimizer, schedule and sampler from step 1. Rebuild target normalization and recalibrate task-loss weights over the first 100 steps.</p></article>
+    </div>
+    <p class="source-note"><a href="https://github.com/jpata/particleflow/blob/b35c39c046ea232990f2ba9890f94c3a7978495e/configs/training/scenarios/pf_fm_v140_mid.yaml">Scenario configuration</a> · <a href="https://github.com/jpata/particleflow/blob/b35c39c046ea232990f2ba9890f94c3a7978495e/mlpf/model/training.py#L1832-L1882">Checkpoint restore</a> · <a href="https://github.com/jpata/particleflow/blob/b35c39c046ea232990f2ba9890f94c3a7978495e/mlpf/model/input_normalization.py">Normalization</a></p>
+  </section>
+
+  <section id="data" aria-labelledby="data-title">
+    <h2 id="data-title">Data and exposure</h2>
+    <p class="intro">Key4hep batches use <em>tt̄</em>, fully hadronic WW and inclusive <em>qq̄</em>. The 91 GeV Z samples are excluded from batch sampling. A configuration number identifies a TFDS partition, each with its own train and test splits.</p>
+    <div class="split">
+      <div class="table-wrap">
+        <table aria-label="Data versions and nominal target corpus sizes">
+          <thead><tr><th scope="col">Detector</th><th scope="col">TFDS version</th><th scope="col">Configs</th><th scope="col">Train events</th><th scope="col">Test events</th></tr></thead>
+          <tbody>
+            <tr><th scope="row">CLD</th><td>3.4.0</td><td>1–10</td><td>≈135k</td><td>≈15k</td></tr>
+            <tr><th scope="row">CLIC</th><td>3.4.0</td><td>1–10</td><td>≈135k</td><td>≈15k</td></tr>
+            <tr><th scope="row">ILD</th><td>0.2.0</td><td>1</td><td>≈135k</td><td>≈15k</td></tr>
+            <tr><th scope="row">IDEA</th><td>0.5.0</td><td>1</td><td>≈24k</td><td>≈6k</td></tr>
+            <tr><th scope="row">ColliderML PU0</th><td>1.5.0</td><td>1–10</td><td colspan="2">Inventory six processes on the training filesystem</td></tr>
+          </tbody>
+        </table>
+      </div>
+      <div class="side">
+        <article><h3>Equal detector-group shares</h3><p>Each joint makes 75k updates per group, or 1.2M event draws per group. That is about 50 passes over IDEA when present and 9 over each larger Key4hep source. Draw counts include reuse.</p></article>
+        <article><h3>ColliderML hard scatter</h3><p><code>ttbar</code>, <code>dihiggs</code>, <code>ggf</code>, <code>hidden_valley</code>, <code>higgs_portal</code> and <code>zprime</code>. Samples contribute by event count within one group. The dedicated expert makes 4.8M ColliderML draws versus 1.2M per joint.</p></article>
+      </div>
+    </div>
+    <p class="source-note">Nominal counts sum the three selected Key4hep processes. Postprocessing losses can reduce the actual counts. <a href="https://github.com/jpata/particleflow/blob/b35c39c046ea232990f2ba9890f94c3a7978495e/docs/datasets/key4hep-50k.md">Key4hep production</a> · <a href="https://github.com/jpata/particleflow/blob/b35c39c046ea232990f2ba9890f94c3a7978495e/docs/training/data-mixing.md">Mixing and sampling</a> · <a href="https://github.com/jpata/particleflow/blob/b35c39c046ea232990f2ba9890f94c3a7978495e/particleflow_spec.yaml#L1623-L1751">Joint model recipes</a></p>
+
+    <div class="budget">
+      <h3>Campaign budget</h3>
+      <div class="stack" role="img" aria-label="Stage 1 accounts for 2.5 million of 4.5 million training steps, about 56 percent. Stage 2 accounts for 2 million steps, about 44 percent."><span></span><span></span></div>
+      <div class="budget-label"><span>Stage 1 · 2.5M steps</span><span>Stage 2 · 2.0M steps</span></div>
+      <p class="intro">The PR estimates approximately 24 hours on nine H100s and approximately 175 H100-hours. These are estimates. The proposed two-wave schedule peaks at nine jobs. Launching fine-tunes as each source finishes can overlap waves and changes that concurrency bound. The longest expected dependency chain is an IDEA-containing joint followed by a 300k-step fine-tune.</p>
+      <p class="intro">Across both stages there are 72M nominal training event draws. The main training loop writes periodic checkpoints every 2k steps and runs validation, test inference and plotting every 10k steps. Time those phases in the H100 pilot because the joint variants each evaluate 15 samples per cycle.</p>
+      <p class="source-note"><a href="https://github.com/jpata/particleflow/pull/591">PR compute estimate</a> · <a href="https://github.com/jpata/particleflow/blob/b35c39c046ea232990f2ba9890f94c3a7978495e/mlpf/model/training.py#L1661-L1710">Training and validation cadence</a></p>
+    </div>
+  </section>
+
+  <section id="interpretation" aria-labelledby="interpretation-title">
+    <h2 id="interpretation-title">What the study tests</h2>
+    <div class="comparisons">
+      <article><h3>ColliderML fine-tune vs scratch</h3><p>Does ColliderML-only initialization improve reconstruction at the same target steps and target batch size? This measures benefit from a reusable source checkpoint, with 300k additional source steps.</p></article>
+      <article><h3>Joint fine-tune vs scratch</h3><p>Does multi-detector initialization improve target reconstruction at the matched target budget? Audit generator-event independence before making claims about generalization to independent events.</p></article>
+      <article><h3>Joint fine-tune vs ColliderML fine-tune</h3><p>Which source recipe works better at fixed source and target step budgets? The joint replaces 75% of the ColliderML updates with other detector batches. A composition control is needed to isolate the effect of adding other detectors at fixed ColliderML exposure.</p></article>
+    </div>
+    <p class="intro">For a data-efficiency claim, sweep matched target fractions. For an end-to-end compute-efficiency claim, include a compute-matched scratch control or state how the source cost is amortized. Learning curves at matched target steps address adaptation speed under this recipe.</p>
+  </section>
+
+  <section id="review" aria-labelledby="review-title">
+    <h2 id="review-title">Review findings</h2>
+    <p class="intro">The comparison grid works as a controlled pilot. The first three findings are launch gates for a study intended to support a final physics claim.</p>
+    <div class="findings">
+      <details open>
+        <summary><span class="severity">P1</span> Audit shared generator events across detectors</summary>
+        <div><p>CLD, ILD and IDEA use the same FCC-ee generator cards and overlapping seeds. CLD and ILD split sorted files, while IDEA shuffles event references before splitting. This creates a plausible path for a held-out detector’s evaluation events to share generator truth with another detector’s training events, particularly for IDEA. Shared seeds and cards are documented. Exact event overlap remains unverified.</p>
+        <p><strong>Gate</strong> Audit generator provenance using process, card and version, seed, and event index or a truth fingerprint. Build an independent target test set with fresh generator seeds, or enforce disjoint generator groups across detector train, development and final-test sets.</p>
+        <p class="source-note"><a href="https://github.com/jpata/particleflow/blob/b35c39c046ea232990f2ba9890f94c3a7978495e/docs/datasets/key4hep-50k.md#samples">Shared cards and seeds</a> · <a href="https://github.com/jpata/particleflow/blob/b35c39c046ea232990f2ba9890f94c3a7978495e/mlpf/heptfds/edm4hep_utils/utils_pf.py#L56-L76">File split</a> · <a href="https://github.com/jpata/particleflow/blob/b35c39c046ea232990f2ba9890f94c3a7978495e/mlpf/heptfds/edm4hep_utils/utils_idea.py#L159-L171">IDEA event split</a></p></div>
+      </details>
+
+      <details open>
+        <summary><span class="severity">P1</span> Reserve a final physics test set</summary>
+        <div><p>The loader maps validation to the TFDS <code>test</code> split. With the same sample maps and caps, validation and the separately labeled test pass use the same event prefixes. The 256 cap is per process, divided across partitions, so ten-config samples use up to 250 events per process. Periodic inference and plots expose these events during development.</p>
+        <p><strong>Gate</strong> Designate these periodic metrics as development metrics. Compare the three arms on identical, untouched target events with a locked checkpoint rule. Report paired uncertainties and process-level jet response and resolution, particle efficiency and fake rate, plus MET where informative.</p>
+        <p class="source-note"><a href="https://github.com/jpata/particleflow/blob/b35c39c046ea232990f2ba9890f94c3a7978495e/mlpf/model/PFDataset.py#L207-L245">Validation split and prefix</a> · <a href="https://github.com/jpata/particleflow/blob/b35c39c046ea232990f2ba9890f94c3a7978495e/mlpf/model/training.py#L1727-L1758">Test event cap</a></p></div>
+      </details>
+
+      <details open>
+        <summary><span class="severity">P1</span> Verify data availability and checkpoint lineage before launch</summary>
+        <div><p>All eight <code>load</code> fields are empty. The runner checks that a path is supplied, and the trainer checks model compatibility. These checks cannot distinguish a correct source from another compatible checkpoint. Dry-run resolves paths without opening TFDS. The repository catalog lists only configuration 1 for CLD and CLIC on the Hub and lists ColliderML 1.5.0 as unpublished.</p>
+        <p><strong>Gate</strong> Inventory all 126 requested sample/config/version combinations on the target filesystem and record event counts. Run an H100 pilot that writes and reloads a checkpoint from each source family. Use an explicit input map for tasks 9–16, record the five source manifests and checkpoint hashes, and submit downstream jobs after successful source completion.</p>
+        <p class="source-note"><a href="https://github.com/jpata/particleflow/blob/b35c39c046ea232990f2ba9890f94c3a7978495e/mlpf/training_scenarios.py#L579-L603">Runner checkpoint guard</a> · <a href="https://github.com/jpata/particleflow/blob/b35c39c046ea232990f2ba9890f94c3a7978495e/docs/datasets/catalog.md#published-availability">Published dataset catalog</a> · <a href="https://github.com/jpata/particleflow/blob/b35c39c046ea232990f2ba9890f94c3a7978495e/configs/training/platforms/flatiron_h100_single.yaml">Single-H100 profile</a></p></div>
+      </details>
+
+      <details>
+        <summary><span class="severity p2">P2</span> Quantify seed and source-mixture sensitivity</summary>
+        <div><p>One seed estimates one realization. IDEA is drawn much more often relative to its corpus size in joints that include it, and the joint arm uses a quarter of the ColliderML exposure of the ColliderML-only source.</p>
+        <p>Repeat the target arms and source runs for the most important contrasts across several seeds. If the joint arm wins, use a ColliderML-exposure-matched control to assess the contribution of changing the pretraining mixture. Compare physics metrics or a common loss scalarization because learned task-loss weights are recalibrated separately.</p>
+        <p class="source-note"><a href="https://github.com/jpata/particleflow/blob/b35c39c046ea232990f2ba9890f94c3a7978495e/configs/training/scenarios/pf_fm_v140_mid.yaml#L142-L165">Seed and training budget</a> · <a href="https://github.com/jpata/particleflow/blob/b35c39c046ea232990f2ba9890f94c3a7978495e/mlpf/model/training.py#L307-L324">Common loss scalarization</a></p></div>
+      </details>
+
+      <details>
+        <summary><span class="severity p2">P2</span> Report which data fitted the normalization</summary>
+        <div><p>The checked-in Key4hep statistics include both 91 GeV Z processes. ColliderML’s 1.5.0 statistics were fitted on PU0 <code>ttbar</code> only and are applied to all six hard-scatter processes. The target arm receives its target-version statistics after source loading. The three target arms share them.</p>
+        <p>Disclose these preprocessing inputs. If the study requires a high-energy-only training protocol, recompute statistics on the permitted training events and pin the files. For target data-fraction studies, account for how much target data was used to fit the statistics.</p>
+        <p class="source-note"><a href="https://github.com/jpata/particleflow/blob/b35c39c046ea232990f2ba9890f94c3a7978495e/mlpf/model/input_normalization_stats/cld_3.4.0.yaml#L1-L11">Key4hep statistics example</a> · <a href="https://github.com/jpata/particleflow/blob/b35c39c046ea232990f2ba9890f94c3a7978495e/mlpf/model/input_normalization_stats/colliderml_1.5.0.yaml#L1-L4">ColliderML statistics</a></p></div>
+      </details>
+    </div>
+  </section>
+
+  <section id="verification" aria-labelledby="verification-title">
+    <h2 id="verification-title">Verification</h2>
+    <div class="checks">
+      <article><h3>Reproduced for this review</h3><ul>
+        <li>All 17 jobs resolve with the variant-invariant checker and the single-H100 profile.</li>
+        <li>Each target’s three arms match on sample maps and target steps. Each joint omits the target detector from its train, validation and test maps.</li>
+        <li>119 scenario tests passed on the patched base tree.</li>
+        <li>All eight source/target pairs loaded freshly initialized CPU model states with matching shapes, trainable parameters, loss-weight reset, and target-version normalization.</li>
+        <li>The missing-source guard rejected all eight fine-tune configurations.</li>
+      </ul></article>
+      <article><h3>Recorded on the PR</h3><ul>
+        <li>All six GitHub checks passed at the reviewed head.</li>
+        <li>The author reported a CPU smoke run of <code>joint_noclic</code> over four groups using real data.</li>
+        <li>H100 throughput, target-filesystem inventory, generator-event overlap and final physics metrics remain unverified in this review.</li>
+      </ul></article>
+    </div>
+    <p class="source-note"><a href="https://github.com/jpata/particleflow/pull/591/checks">GitHub checks</a> · <a href="https://github.com/jpata/particleflow/pull/591">PR smoke-test report</a></p>
+  </section>
+</main>
+
+<footer><div class="wrap">Review snapshot · 26 November 2026 · <a href="https://github.com/jpata/particleflow/commit/b35c39c046ea232990f2ba9890f94c3a7978495e">Reviewed commit</a></div></footer>
+<script>
+  const detectorPaths = {
+    cld: { name: "CLD", steps: 300, visits: "4.8M", passes: "≈36", sources: "CLIC, ILD, IDEA and ColliderML" },
+    clic: { name: "CLIC", steps: 300, visits: "4.8M", passes: "≈36", sources: "CLD, ILD, IDEA and ColliderML" },
+    ild: { name: "ILD", steps: 300, visits: "4.8M", passes: "≈36", sources: "CLD, CLIC, IDEA and ColliderML" },
+    idea: { name: "IDEA", steps: 100, visits: "1.6M", passes: "≈67", sources: "CLD, CLIC, ILD and ColliderML" }
+  };
+  const buttons = document.querySelectorAll("[data-detector]");
+  const bars = document.querySelectorAll("[data-bar]");
+  const totals = document.querySelectorAll("[data-total]");
+  buttons.forEach(button => {
+    button.addEventListener("click", () => {
+      const detector = button.dataset.detector;
+      const path = detectorPaths[detector];
+      buttons.forEach(item => {
+        const active = item === button;
+        item.setAttribute("aria-pressed", String(active));
+        item.closest("[data-row]").classList.toggle("is-active", active);
+      });
+      document.getElementById("target-heading").textContent = path.name + " training exposure";
+      document.getElementById("target-visits").textContent = path.visits;
+      document.getElementById("target-passes").textContent = path.passes;
+      document.getElementById("joint-name").textContent = "joint_no" + detector;
+      document.getElementById("joint-mix").textContent = path.sources;
+      [path.steps, 300 + path.steps, 300 + path.steps].forEach((steps, index) => {
+        bars[index].style.width = (path.steps / 600 * 100) + "%";
+        totals[index].value = steps + "k";
+      });
+    });
+  });
+</script>
+</body>
+</html>

@@ -9,7 +9,7 @@ from torch.utils.checkpoint import checkpoint
 from mlpf.conf import Y_FEATURES
 from mlpf.data.full_targets import LABEL_FEATURES
 from mlpf.logger import _logger
-from mlpf.model.losses import LOSS_TASKS, REGRESSION_FEATURES
+from mlpf.model.losses import LOSS_TASKS, REGRESSION_FEATURES, scale_loss_terms
 
 
 @dataclass(frozen=True)
@@ -136,10 +136,13 @@ def set_event_loss(
         for key in matched_targets:
             matched_targets[key].append(targets[key][event_idx, valid_targets][target_indices])
 
-    presence_class_weights = predictions["cls_binary"].new_tensor([no_object_weight, 1.0])
+    # Form non-unit class weights in FP32 rather than rounding them to the
+    # prediction dtype before cross-entropy/autocast.
+    presence_logits = predictions["cls_binary"].float()
+    presence_class_weights = presence_logits.new_tensor([no_object_weight, 1.0])
     losses = {
         "Classification_binary": F.cross_entropy(
-            predictions["cls_binary"].reshape(-1, 2),
+            presence_logits.reshape(-1, 2),
             presence_targets.reshape(-1),
             weight=presence_class_weights,
         )
@@ -246,6 +249,8 @@ def set_mlpf_loss(
     tracker_loss_max_hits=64,
     tracker_group_magnetic_field=2.0,
     event_consistency_loss_weight=0.0,
+    hit_grouping_checkpointing=True,
+    loss_scales=None,
 ):
     """Compute the set-prediction objective with the standard task names."""
 
@@ -266,6 +271,8 @@ def set_mlpf_loss(
         momentum_loss=momentum_loss,
         momentum_huber_delta=momentum_huber_delta,
     )
+    losses = scale_loss_terms(losses, loss_scales)
+    auxiliary_losses = scale_loss_terms(auxiliary_losses, loss_scales)
     if task_loss_weighter is None:
         loss_opt = sum(losses[task] for task in LOSS_TASKS)
         diagnostics = None
@@ -287,8 +294,11 @@ def set_mlpf_loss(
             tracker_particle_balanced=hit_grouping_tracker_particle_balanced,
             origins=hit_grouping_origins,
             excluded_as=hit_grouping_excluded_as,
+            activation_checkpointing=hit_grouping_checkpointing,
         )
         losses["HitGrouping"] = hit_grouping_loss_weight * grouping_loss
+        if loss_scales is not None:
+            losses["HitGrouping"] = losses["HitGrouping"] * loss_scales["HitGrouping"]
         loss_opt = loss_opt + losses["HitGrouping"]
 
     if tracker_overlap_loss_weight > 0:
@@ -322,6 +332,8 @@ def set_mlpf_loss(
 
     if event_consistency_loss_weight > 0:
         losses["EventConsistency"] = event_consistency_loss_weight * event_consistency_loss(targets, predictions, batch.target_mask)
+        if loss_scales is not None:
+            losses["EventConsistency"] = losses["EventConsistency"] * loss_scales["EventConsistency"]
         loss_opt = loss_opt + losses["EventConsistency"]
 
     if auxiliary_losses:
@@ -390,6 +402,7 @@ def hit_grouping_loss(
     tracker_particle_balanced=False,
     origins=None,
     excluded_as="ignore",
+    activation_checkpointing=True,
 ):
     """Supervise event-local hit ownership without a dense hit-pair matrix.
 
@@ -461,7 +474,11 @@ def hit_grouping_loss(
                 per_hit = F.cross_entropy(scores, targets, reduction="none")
                 return (per_hit * weights).sum()
 
-            if torch.is_grad_enabled() and (keys_chunk.requires_grad or event_slot_keys.requires_grad or background_chunk.requires_grad):
+            if (
+                activation_checkpointing
+                and torch.is_grad_enabled()
+                and (keys_chunk.requires_grad or event_slot_keys.requires_grad or background_chunk.requires_grad)
+            ):
                 # Reentrant checkpointing discards the chunk's CE activations;
                 # non-reentrant checkpointing retains them and grows as hits * slots.
                 part = checkpoint(

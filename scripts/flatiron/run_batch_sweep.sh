@@ -6,7 +6,7 @@
 #SBATCH --ntasks=1
 #SBATCH --gpus-per-task=1
 #SBATCH --cpus-per-task=8
-#SBATCH --mem=128G
+#SBATCH --mem-per-gpu=64G
 #SBATCH --time=04:00:00
 #SBATCH --output=logs_slurm/h100_batch_sweep_%j.log
 set -euo pipefail

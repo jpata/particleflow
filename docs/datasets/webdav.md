@@ -48,6 +48,16 @@ Remove `--dry-run` to download. The plan shows the selected versions and totals,
 
 Use `--resume` to continue an interrupted download or to add data to an existing version directory. Files with the expected size are skipped. Downloads stage incomplete files next to the destination and use HTTP Range when the remote file still has the same size and validator. If the server returns the whole file, the CLI restarts that file. A file moves into place after its size is verified, and the CLI copies TFDS metadata after the other files. Use `--jobs` to set concurrency and `--limit-rate` to cap aggregate download throughput in bytes per second.
 
+### Key4hep and ColliderML datasets on Flatiron
+
+```bash
+python scripts/flatiron/download_key4hep_v140_50k.py --dry-run
+```
+
+Remove `--dry-run` to download both `v1.4.0_50k` (tracks and clusters) and `v1.4.0_50k_full` (includes hits) for CLD, CLICdet, IDEA, and ILD, plus `colliderml_ttbar_full` (no pileup). The script reads the Ceph roots from `configs/training/platforms/flatiron_h100.yaml`, runs one transfer at a time, caps aggregate throughput at 1 Gbps, and resumes when rerun.
+
+Use `--detector colliderml` to download only ColliderML. Use `--campaign` to select Key4hep campaigns without ColliderML unless you also explicitly select `--detector colliderml`. Both options can be repeated.
+
 ### Remote and local directory layout
 
 The default remote base is `https://xrootd.hep.kbfi.ee:1094/store/user/jpata/mlpf/tfds`. Under it, WebDAV and TFDS data are organized as:

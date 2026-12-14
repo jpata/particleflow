@@ -155,6 +155,23 @@ def test_run_test_uses_test_half_disjoint_from_validation(monkeypatch, mock_tfds
     assert run_test_events(config, monkeypatch) == run_test_events(config, monkeypatch, split="valid") == valid_events(config)
 
 
+def test_shared_truth_replay_uses_validation_half(mock_tfds):
+    from scripts.training.reevaluate_manifest import shared_validation_loaders
+
+    sample = "colliderml_ttbar_full"
+    config = make_config(
+        dataset="colliderml_hits",
+        model={"type": "attention", "output_mode": "set"},
+        valid_dataset={"colliderml_hits": {"physical": {"batch_size": 1, "samples": {sample: {"version": "1.0.0", "splits": ["1", "2"]}}}}},
+        valid_test_split=True,
+        nvalid=4,
+    )
+
+    loaders, selection = shared_validation_loaders(config, "cpu", 1)
+    assert events(loaders[0].dataset) == [("1", "test", 0), ("1", "test", 2), ("2", "test", 0), ("2", "test", 2)]
+    assert [entry["events"] for entry in selection] == [2, 2]
+
+
 def test_training_plots_never_read_the_test_half():
     source = inspect.getsource(training._run_validation_cycle)
     assert source.count("run_test(") == 1 and 'split="valid"' in source
