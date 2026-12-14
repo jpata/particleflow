@@ -66,22 +66,6 @@ def _nonfinite_field_summary(values, keys):
     return "; ".join(failures) if failures else "none"
 
 
-class SetMatches(list):
-    """Per-event (slot_indices, target_indices) pairs, plus the same assignment as flat batch indices.
-
-    target_indices index the event's valid targets in their padded order. The flat
-    indices (batch_index, slot_index, target_row) address the padded tensors directly, so the
-    losses of every decoder layer gather all matched pairs at once without per-event loops.
-    """
-
-    def __init__(self, pairs, batch_index, slot_index, target_row):
-        super().__init__(pairs)
-        self.batch_index = batch_index
-        self.slot_index = slot_index
-        self.target_row = target_row
-        self.num_matched = int(batch_index.numel())
-
-
 def _valid_target_order(target_mask):
     """Padded row of each event's k-th valid target: valid rows first, in their original order."""
     mask = target_mask.bool()
@@ -92,8 +76,6 @@ def _valid_target_order(target_mask):
 
 def _flat_matches(matches, target_mask):
     """Flat (batch_index, slot_index, target_row) of a per-event match list."""
-    if isinstance(matches, SetMatches):
-        return matches.batch_index, matches.slot_index, matches.target_row
     device = target_mask.device
     batch_index = [torch.full_like(slots, event_idx) for event_idx, (slots, _) in enumerate(matches)]
     if not batch_index:
@@ -119,7 +101,7 @@ def hungarian_match(targets, predictions, target_mask, weights=None):
     max_targets = max(num_targets, default=0)
     empty = torch.empty(0, dtype=torch.long, device=device)
     if max_targets == 0:
-        return SetMatches([(empty, empty)] * num_events, empty, empty, empty)
+        return [(empty, empty)] * num_events
 
     order = _valid_target_order(target_mask)[:, :max_targets]
     compact_targets = {key: value.gather(1, order) for key, value in targets.items() if key in _MATCHED_TARGET_KEYS}
@@ -154,17 +136,11 @@ def hungarian_match(targets, predictions, target_mask, weights=None):
     # One host-to-device copy for all events; the per-event pairs are views into it.
     lengths = [len(part) for part in slot_parts]
     flat = torch.stack([torch.cat(slot_parts), torch.cat(target_parts)]).to(device)
-    batch_index = torch.repeat_interleave(
-        torch.as_tensor([event_idx for event_idx, count in enumerate(num_targets) if count], device=device),
-        torch.as_tensor(lengths, device=device),
-        output_size=sum(lengths),
-    )
     slot_views = iter(flat[0].split(lengths))
     target_views = iter(flat[1].split(lengths))
     for count in num_targets:
         pairs.append((next(slot_views), next(target_views)) if count else (empty, empty))
-    target_row = order[batch_index, flat[1]]
-    return SetMatches(pairs, batch_index, flat[0], target_row)
+    return pairs
 
 
 def set_event_loss(
@@ -184,7 +160,7 @@ def set_event_loss(
     if matches is None:
         matches = hungarian_match(targets, predictions, target_mask, matcher_weights)
     batch_index, slot_index, target_row = _flat_matches(matches, target_mask)
-    num_matched = matches.num_matched if isinstance(matches, SetMatches) else sum(len(slots) for slots, _ in matches)
+    num_matched = sum(len(slots) for slots, _ in matches)
     device = predictions["cls_binary"].device
     presence_targets = torch.zeros(predictions["cls_binary"].shape[:2], dtype=torch.long, device=device)
     presence_targets[batch_index, slot_index] = 1
