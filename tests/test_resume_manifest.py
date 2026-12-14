@@ -57,7 +57,7 @@ def test_resume_disables_finetuning_flags_only_after_first_checkpoint(tmp_path):
     manifest = make_run(tmp_path)
     data = json.loads(manifest.read_text())
     initial_command = data["command"]
-    initial_command.extend(["--load_weights_only", "true", "--reset_task_loss_weights", "true"])
+    initial_command.extend(["--load_weights_only", "true"])
     manifest.write_text(json.dumps(data))
 
     with patch.object(runner.subprocess, "run") as launch:
@@ -67,12 +67,10 @@ def test_resume_disables_finetuning_flags_only_after_first_checkpoint(tmp_path):
         checkpoint = tmp_path / "checkpoints/checkpoint-5.pth"
         checkpoint.touch()
         runner.resume_manifest(manifest)
-        assert launch.call_args.args[0][-6:] == [
+        assert launch.call_args.args[0][-4:] == [
             "--load",
             str(checkpoint),
             "--load_weights_only",
-            "false",
-            "--reset_task_loss_weights",
             "false",
         ]
 

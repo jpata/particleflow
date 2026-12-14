@@ -16,7 +16,6 @@ training:
     ntrain: 32
     nvalid: 4
     ntest: 4
-    task_loss_weights.calibration_steps: 2
     sampler_mode: interleaved-shards
     pad_to_multiple_elements: 128
     make_plots: false

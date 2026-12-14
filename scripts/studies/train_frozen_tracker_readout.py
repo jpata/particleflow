@@ -25,10 +25,9 @@ import yaml
 from mlpf.conf import MLPFConfig, Y_FEATURES
 from mlpf.model.PFDataset import PFDataset, Collater
 from mlpf.model.mlpf import MLPF
-from mlpf.model.losses import make_task_loss_weighter
 from mlpf.model.set_losses import hungarian_match, SetMatcherWeights
 from mlpf.model.tracker_momentum_readout import TrackerMomentumReadout, association_weights
-from mlpf.model.utils import unpack_predictions, unpack_target
+from mlpf.model.utils import load_model_weights, unpack_predictions, unpack_target
 from scripts.studies.frozen_tracker_pooling import pool_hit_associations
 from scripts.studies.frozen_tracker_filtering import match, momentum, stats, jet_metrics
 
@@ -97,15 +96,14 @@ def ownership_diagnostics(batch, grouping, oracle, sparse, use_oracle):
 
 
 def load_backbone(args):
-    cfg = MLPFConfig.model_validate(yaml.safe_load((args.run / "train-config.yaml").read_text()))
+    cfg = MLPFConfig.from_saved(yaml.safe_load((args.run / "train-config.yaml").read_text()))
     cfg.model.attention.use_flash_attn_varlen = False
     cfg.model.heptv2.activation_checkpointing = False
     assert cfg.model.set_decoder.num_slots == 256 and cfg.model.heptv2.embedding_dim == 256
     assert not cfg.model.set_decoder.tracker_momentum_readout
     model = MLPF(cfg)
-    model.task_loss_weighter = make_task_loss_weighter(cfg.task_loss_weights.model_dump())
     state = torch.load(args.checkpoint, map_location="cpu", weights_only=False)
-    model.load_state_dict(state["model_state_dict"], strict=True)
+    load_model_weights(state, model, load_task_weights=False)
     del state
     model.requires_grad_(False).eval().cuda()
     return model, cfg

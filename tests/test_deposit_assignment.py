@@ -85,9 +85,7 @@ def test_merge_any_mixes_origins():
 
 
 def test_merge_same_origin_drops_the_other_origin():
-    new, objects, *_ = tb.assign_genparticles_to_obj_and_merge(
-        photon_neutron_event(), assignment="majority_deposit", merge_policy="same_origin"
-    )
+    new, objects, *_ = tb.assign_genparticles_to_obj_and_merge(photon_neutron_event(), assignment="majority_deposit", merge_policy="same_origin")
     assert objects.tolist() == [[-1, 0]]
     assert ak.to_list(new.gen_features["energy"]) == pytest.approx([10.0])
     assert ak.to_list(new.gen_features["ispu"]) == [0.0]
@@ -99,6 +97,24 @@ def test_merge_same_origin_keeps_same_origin_merges():
     new, *_ = tb.assign_genparticles_to_obj_and_merge(event, assignment="majority_deposit", merge_policy="same_origin")
     assert ak.to_list(new.gen_features["energy"]) == pytest.approx([30.0])
     assert ak.to_list(new.gen_features["ispu"]) == [0.0]
+
+
+def test_merge_same_origin_keeps_exact_pileup_flag():
+    event = photon_neutron_event()
+    energies = np.array([8.327978, 8.50245], dtype=np.float32)
+    event.gen_features = ak.with_field(event.gen_features, energies, "energy")
+    event.gen_features = ak.with_field(event.gen_features, energies, "pt")
+    event.gen_features = ak.with_field(event.gen_features, np.ones(2, dtype=np.float32), "ispu")
+    new, *_ = tb.assign_genparticles_to_obj_and_merge(event, assignment="majority_deposit", merge_policy="same_origin")
+    assert ak.to_list(new.gen_features["energy"]) == pytest.approx([energies.sum()])
+    assert ak.to_list(new.gen_features["ispu"]) == [1.0]
+
+
+def test_same_origin_rejects_fractional_input():
+    event = photon_neutron_event()
+    event.gen_features = ak.with_field(event.gen_features, [0.0, 0.9], "ispu")
+    with pytest.raises(ValueError, match="requires binary input pileup flags"):
+        tb.assign_genparticles_to_obj_and_merge(event, assignment="majority_deposit", merge_policy="same_origin")
 
 
 def test_unknown_merge_policy():
@@ -124,18 +140,21 @@ def test_converter_defaults_and_tags():
     assert _assignment_tag("greedy", "any") == b"greedy-v1"
 
 
-def test_colliderml_builders_require_the_default_assignment(tmp_path):
+@pytest.mark.parametrize(
+    "version, assignment, policy, other_assignment, other_policy",
+    [("1.5.0", "majority_energy", "any", "majority_deposit", "same_origin"), ("1.6.0", "majority_deposit", "same_origin", "majority_energy", "any")],
+)
+def test_colliderml_builders_require_versioned_assignment(tmp_path, version, assignment, policy, other_assignment, other_policy):
     pytest.importorskip("tensorflow_datasets")
-    from mlpf.data.colliderml.postprocessing import DEFAULT_ASSIGNMENT, DEFAULT_MERGE_POLICY, _assignment_tag
+    from mlpf.data.colliderml.postprocessing import _assignment_tag
     from mlpf.heptfds.colliderml_pf.ttbar import TARGET_ASSIGNMENT, check_target_assignment
 
-    expected = TARGET_ASSIGNMENT["1.6.0"]
-    # the tag the builders expect is the one the converter writes with its defaults
-    assert expected == _assignment_tag(DEFAULT_ASSIGNMENT, DEFAULT_MERGE_POLICY)
+    expected = TARGET_ASSIGNMENT[version]
+    assert expected == _assignment_tag(assignment, policy)
     _parquet_with_tag(tmp_path / "train-00000-of-01000.parquet", expected)
     check_target_assignment(tmp_path, expected)
-    _parquet_with_tag(tmp_path / "train-00001-of-01000.parquet", _assignment_tag("majority_energy", "any"))
-    with pytest.raises(ValueError, match="1 of 2 parquet files"):
+    _parquet_with_tag(tmp_path / "train-00001-of-01000.parquet", _assignment_tag(other_assignment, other_policy))
+    with pytest.raises(ValueError, match=f"1 of 2 parquet files.*--assignment {assignment} --merge-policy {policy}"):
         check_target_assignment(tmp_path, expected)
 
 

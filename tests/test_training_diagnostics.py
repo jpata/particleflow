@@ -109,3 +109,27 @@ def test_common_validation_metrics_use_scheme_independent_tensorboard_tags():
         ("validation/particle/matching/f1", 0.75, 100),
         ("validation/particle/count/mae", 2.0, 100),
     ]
+
+
+def test_full_validation_logs_both_references_without_renaming_legacy_tags():
+    from unittest.mock import Mock
+
+    writer = Mock()
+    _log_validation_results_to_tensorboard(
+        writer,
+        {
+            "Total": 3.0,
+            "metrics/particle/matching/f1": 0.75,
+            "metrics/shared_truth/particle/matching/f1": 0.6,
+            "metrics/set_slot/soft_count_bias_mean": 1.0,
+            "metrics/hit_grouping/tracker/object_purity": 0.5,
+        },
+        step=100,
+        view_truth=True,
+    )
+    tags = {tag: value for (tag, value, _), _ in writer.add_scalar.call_args_list}
+    assert tags["step/loss_Total"] == tags["validation/view_truth/loss/Total"] == 3.0
+    assert tags["validation/particle/matching/f1"] == tags["validation/view_truth/particle/matching/f1"] == 0.75
+    assert tags["validation/shared_truth/particle/matching/f1"] == 0.6
+    assert tags["validation/view_truth/set_slot/soft_count_bias_mean"] == 1.0
+    assert tags["validation/view_truth/hit_grouping/tracker/object_purity"] == 0.5

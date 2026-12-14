@@ -141,6 +141,7 @@ allowed_variant_differences:
   - model.backbone.num_calo_layers
   - model.backbone.num_common_layers
   - model.output_mode
+  - model.hit_type_encoding  # The track-and-cluster reference has no hit categories.
   - model.set_decoder
   - train_dataset
   - valid_dataset

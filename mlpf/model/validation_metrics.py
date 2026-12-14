@@ -29,7 +29,7 @@ MATCH_COST_CAP = 2.0
 
 
 def validation_particle_collections(batch, predictions, output_mode):
-    """Return physical target/prediction collections with independent masks."""
+    """Return view-specific physical targets and predictions with independent masks."""
 
     if output_mode == OutputMode.SET:
         targets = unpack_target(batch.ytarget_set.to(torch.float32), None)
@@ -52,6 +52,12 @@ def validation_particle_collections(batch, predictions, output_mode):
         prediction_mask = batch.mask.bool() & (predictions["cls_id"] != 0)
 
     return targets, target_mask, predictions, prediction_mask
+
+
+def shared_truth_particle_collections(batch, predictions):
+    """Use the full visible truth in physical units, before input selection and charge remapping."""
+    targets = unpack_target(batch.ytarget_particles, None)
+    return targets, targets["cls_id"] != 0, predictions, predictions["cls_id"] != 0
 
 
 def empty_validation_particle_metrics(num_classes, detailed=False):

@@ -1,6 +1,6 @@
 # This file contains the structure of the MLPF configuration and some generic defaults.
 # Dataset-specific overrides are in particleflow_spec.yaml
-from pydantic import BaseModel, Field, ConfigDict, model_validator
+from pydantic import BaseModel, Field, ConfigDict, ValidationInfo, model_validator
 from typing import List, Optional, Dict, Any, Tuple, Literal
 from dataclasses import dataclass, field, fields
 import math
@@ -8,6 +8,7 @@ import os
 from enum import Enum
 from pathlib import Path
 import yaml
+from mlpf.batching import DeviceMicrobatchPolicy, GPURequirement
 from mlpf.utils import (
     resolve_path,
     load_spec,
@@ -31,6 +32,9 @@ class Dataset(Enum):
     MAIA_HITS = "maia_hits"
     COLLIDERML = "colliderml"
     COLLIDERML_HITS = "colliderml_hits"
+
+
+HIT_TYPE_DATASETS = frozenset({Dataset.CLD_HITS, Dataset.CLIC_HITS, Dataset.ILD_HITS, Dataset.MAIA_HITS, Dataset.IDEA_HITS, Dataset.COLLIDERML_HITS})
 
 
 class ModelType(Enum):
@@ -69,6 +73,7 @@ class SetQueryInit(Enum):
 class DatasetSamplerMode(Enum):
     SHARD_CONSECUTIVE = "shard-consecutive"
     INTERLEAVED_SHARDS = "interleaved-shards"
+    SEQUENTIAL_STREAM = "sequential-stream"
 
 
 SOURCE_IDS = {
@@ -164,6 +169,13 @@ class LRSchedule(Enum):
     ONECYCLE = "onecycle"
     COSINEDECAY = "cosinedecay"
     REDUCE_LR_ON_PLATEAU = "reduce_lr_on_plateau"
+    WSD = "wsd"
+
+
+class WSDDecayShape(Enum):
+    LINEAR = "linear"
+    SQRT = "sqrt"  # 1 - sqrt(progress)
+    COSINE = "cosine"
 
 
 class AttentionType(Enum):
@@ -215,6 +227,13 @@ MAIA_V29_TRACKER_HITS = {
 # reconstructed ones, which are the same cells in the same order.
 MAIA_CALO_LINK_COLLECTIONS = {f"{calo}CollectionDigi": f"{calo}CollectionRec" for calo in ("EcalBarrel", "EcalEndcap", "HcalBarrel", "HcalEndcap")}
 MAIA_CALO_HITS = [f"{calo}CollectionRec" for calo in ("EcalBarrel", "EcalEndcap", "HcalBarrel", "HcalEndcap")]
+# MAIA v3.2 tracker hit collection -> (sensitive silicon thickness in mm, "barrel" or "endcap"), from k4geo
+# MuColl/MAIA/compact/MAIA_v0: 50 um in the vertex detector, 100 um in the inner and outer trackers.
+MAIA_DEDX_SENSORS = {
+    f"{system}{part}Hits": (thickness, part.lower())
+    for system, thickness in (("VXD", 0.05), ("IT", 0.1), ("OT", 0.1))
+    for part in ("Barrel", "Endcap")
+}
 
 
 class EDM4HEP:
@@ -324,6 +343,10 @@ class EDM4HEP:
         track_has_dqdx: bool = True
         # Collections CalohitMCTruthLink links from -> the index-aligned collections the clusters reference.
         calohit_link_collections: Dict[str, str] = field(default_factory=dict)
+        # Tracker hit collection -> (sensor thickness in mm, "barrel" or "endcap"). If set, dEdx and dEdxError
+        # are the truncated mean of the track's hit energy per path length through the sensor and its error,
+        # instead of a dQdx collection (see track_dedx_from_hits).
+        track_dedx_sensors: Dict[str, Tuple[float, str]] = field(default_factory=dict)
         # Reco -> SimCalorimeterHit relations to follow for hit collections that CalohitMCTruthLink
         # does not cover; the sim hits' CaloHitContributions name the MCParticles and their energies.
         hit_truth_relations: Tuple[str, ...] = ()
@@ -464,6 +487,8 @@ class EDM4HEP:
             track_has_dqdx=False,
             tracker_relations=dict(MAIA_TRACKER_HITS),
             calohit_link_collections=dict(MAIA_CALO_LINK_COLLECTIONS),
+            # no dQdx collection, so dEdx comes from the hits of each track
+            track_dedx_sensors=dict(MAIA_DEDX_SENSORS),
         ),
         # MuColl v2.9: Marlin reconstruction converted from LCIO, as in the datasets up to
         # maia_edm_ttbar_pf 1.2.0
@@ -886,6 +911,9 @@ X_FEATURES = {
 
 # Datasets whose elements are tracks (1) and clusters (2), the sources model.feature_bag supports.
 TRACK_CLUSTER_SOURCES = tuple(source for source in SOURCE_IDS if source in X_FEATURES and ELEM_TYPES_NONZERO.get(source) == [1, 2])
+# full_elements of the general *_full datasets that read in the X_FEATURES layout of their source's
+# track/cluster datasets: tracks as element type 1 and clusters as 2, with the same columns.
+TRACK_CLUSTER_FULL_ELEMENTS = ["track", "cluster"]
 
 
 @dataclass(frozen=True, slots=True)
@@ -1033,8 +1061,11 @@ STATS_DIR = Path(__file__).parent / "model" / "input_normalization_stats"
 
 
 def column_names(dataset, elemtype):
-    """Name of each input column of one element type; X_FEATURES writes "<track> | <cluster>" where they differ."""
-    return [name.split(" | ")[elemtype - 1] if " | " in name else name for name in X_FEATURES[dataset]]
+    """Name of each input column of one element type; X_FEATURES writes "<track> | <cluster>" where they differ.
+
+    "<source>_full" (the tracks and clusters of the general datasets) has the columns of "<source>".
+    """
+    return [name.split(" | ")[elemtype - 1] if " | " in name else name for name in X_FEATURES[dataset.removesuffix("_full")]]
 
 
 def column_transform(name):
@@ -1098,6 +1129,9 @@ class AttentionConfig(BaseModel):
     layernorm: bool = True
     num_heads: int = 16
     head_dim: int = 16
+    width: Optional[int] = Field(default=None, gt=0)  # input encoder and elementwise heads
+    ffn_dim: Optional[int] = Field(default=None, gt=0)  # backbone FFN, defaults to the embedding dimension
+    mlp_ratio: float = Field(default=1.0, gt=0, allow_inf_nan=False)
     attention_type: AttentionType = AttentionType.FLASH
     dropout_conv_reg_mha: float = 0.0
     dropout_conv_reg_ff: float = 0.0
@@ -1254,7 +1288,7 @@ class SetDecoderConfig(BaseModel):
     local_attention_radius: Optional[float] = Field(
         default=None, gt=0.0, description="Legacy name for the per-layer query reference update scale; attention remains unmasked."
     )
-    attention_mode: Literal["global-flash", "sectorized"] = "global-flash"
+    attention_mode: Literal["global-flash", "global-sdpa", "sectorized"] = "global-flash"
     num_sectors: int = Field(default=32, gt=0)
     sector_neighbors: int = Field(default=1, ge=0)
     tracker_query_fraction: float = Field(default=0.5, ge=0.0, le=1.0)
@@ -1271,6 +1305,7 @@ class SetDecoderConfig(BaseModel):
     hit_grouping: bool = False
     hit_grouping_dim: int = Field(default=32, gt=0)
     hit_grouping_chunk_size: int = Field(default=1024, gt=0)
+    hit_grouping_checkpointing: bool = True
     hit_grouping_loss_weight: float = Field(default=0.1, ge=0.0)
     hit_grouping_background_weight: float = Field(default=0.1, gt=0.0)
     hit_grouping_detector_balanced: bool = False
@@ -1351,6 +1386,10 @@ class ModelArchitectureConfig(BaseModel):
     set_decoder: Optional[SetDecoderConfig] = None
     input_normalization: bool = False
     feature_bag: bool = False
+    zero_hit_type: bool = False  # Mask the packed EDM4hep type column on hit rows only.
+    # Keep the legacy layout when reading a saved config that predates this field.
+    hit_type_encoding: Literal["raw", "categorical"] = "raw"
+    quantization: Literal["none", "int8"] = "none"
 
     # Nested configs
     gnnlsh: Optional[GNNLSHConfig] = None
@@ -1361,20 +1400,12 @@ class ModelArchitectureConfig(BaseModel):
 
 
 class TaskLossWeights(BaseModel):
-    """Configuration for one-time task-loss weight calibration."""
+    """Primary task weighting for the training objective."""
 
     model_config = ConfigDict(extra="forbid")
 
-    calibration_steps: int = Field(default=100, ge=1)
+    method: Literal["fixed", "famo"] = "fixed"
     epsilon: float = Field(default=1e-8, gt=0.0)
-    min_weight: float = Field(default=1e-2, gt=0.0)
-    max_weight: float = Field(default=1e3, gt=0.0)
-
-    @model_validator(mode="after")
-    def validate_weight_bounds(self):
-        if self.min_weight > self.max_weight:
-            raise ValueError("task loss min_weight must not exceed max_weight")
-        return self
 
 
 class LRFinderConfig(BaseModel):
@@ -1384,7 +1415,7 @@ class LRFinderConfig(BaseModel):
 
     start_lr: float = Field(default=1e-7, gt=0.0)
     end_lr: float = Field(default=1e-1, gt=0.0)
-    num_steps: int = Field(default=1000, ge=2)  # ramp length, after the task-weight calibration steps
+    num_steps: int = Field(default=1000, ge=2)  # ramp length
     smoothing: float = Field(default=0.98, ge=0.0, lt=1.0)  # EMA factor of the recorded loss
     divergence_factor: float = Field(default=4.0, gt=1.0)  # stop once the smoothed loss exceeds this x its minimum
 
@@ -1393,6 +1424,36 @@ class LRFinderConfig(BaseModel):
         if self.start_lr >= self.end_lr:
             raise ValueError("lr_finder.start_lr must be below lr_finder.end_lr")
         return self
+
+
+class WSDScheduleConfig(BaseModel):
+    """Warmup-stable-decay LR schedule: `lr_schedule: wsd`, settings under `lr_schedule_config.wsd`.
+
+    The LR rises linearly to `lr` over the first warmup_steps steps, stays constant, and decays to min_lr_ratio * lr
+    over the last decay_steps (or decay_fraction * num_steps) steps of the run.
+
+    The decay always ends at num_steps. To branch a shorter run off a longer one, resume a checkpoint from its constant
+    phase at step S with num_steps = S + decay_steps.
+    """
+
+    model_config = ConfigDict(extra="forbid")
+
+    warmup_steps: int = Field(default=0, ge=0)
+    decay_steps: Optional[int] = Field(default=None, ge=1)
+    decay_fraction: Optional[float] = Field(default=None, gt=0.0, le=1.0)
+    decay_shape: WSDDecayShape = WSDDecayShape.SQRT
+    min_lr_ratio: float = Field(default=0.0, ge=0.0, le=1.0)
+
+    @model_validator(mode="after")
+    def validate_decay_length(self):
+        if (self.decay_steps is None) == (self.decay_fraction is None):
+            raise ValueError("lr_schedule_config.wsd needs exactly one of decay_steps and decay_fraction")
+        return self
+
+    def num_decay_steps(self, num_steps: int) -> int:
+        if self.decay_steps is not None:
+            return self.decay_steps
+        return max(1, round(self.decay_fraction * num_steps))
 
 
 class DatasetSample(BaseModel):
@@ -1406,6 +1467,9 @@ class PhysicalDataset(BaseModel):
     model_config = ConfigDict(extra="forbid")
     batch_size: int = 1
     weight: Optional[float] = Field(default=None, gt=0.0)
+    train_fraction: Optional[float] = Field(
+        default=None, gt=0.0, le=1.0, description="Fraction of each training configuration of this group to keep; None uses the global train_fraction"
+    )
     samples: Dict[str, DatasetSample]
 
 
@@ -1434,8 +1498,8 @@ _PIPELINE_DATASETS = {
     "cms": _PipelineDatasetOverride("physical_pu", "cms_pf_ttbar", "3.2.0"),
     "cld": _PipelineDatasetOverride("physical", "cld_edm_ttbar_pf", "3.4.0", gpu_batch_multiplier=8),
     "clic": _PipelineDatasetOverride("physical", "clic_edm_ttbar_pf", "3.4.0"),
-    "colliderml": _PipelineDatasetOverride("physical", "colliderml_ttbar_nopu_pf", "1.5.0", gpu_batch_multiplier=8),
-    "maia": _PipelineDatasetOverride("physical", "maia_edm_ttbar_pf", "1.3.0", gpu_batch_multiplier=1),
+    "colliderml": _PipelineDatasetOverride("physical", "colliderml_ttbar_nopu_pf", "1.6.0", gpu_batch_multiplier=8),
+    "maia": _PipelineDatasetOverride("physical", "maia_edm_ttbar_pf", "1.4.0", gpu_batch_multiplier=1),
     "colliderml_hits": _PipelineDatasetOverride("physical", "colliderml_ttbar_full", "1.0.0"),
     "cld_hits": _PipelineDatasetOverride("physical", "cld_edm_ttbar_full", "1.0.0"),
 }
@@ -1560,6 +1624,7 @@ def _build_physical_dataset_config(dataset_input, dataset_name, config):
         dataset_config[dataset_name][physical_name] = {
             "batch_size": physical_config.get("batch_size", config.get("batch_size", 1)),
             "weight": physical_config.get("weight"),
+            "train_fraction": physical_config.get("train_fraction"),
             "samples": samples,
         }
     return dataset_config
@@ -1607,7 +1672,7 @@ def _apply_pipeline_overrides(config, dataset_name):
             }
     if override.sample_name in config.get("test_dataset", {}):
         config["test_dataset"] = {override.sample_name: config["test_dataset"][override.sample_name]}
-        config["test_dataset"][override.sample_name]["splits"] = ["10"]
+        config["test_dataset"][override.sample_name].update(splits=["10"], version=override.version)
 
 
 class BenchmarkConfig(BaseModel):
@@ -1647,13 +1712,24 @@ class MLPFConfig(BaseModel):
     # Training parameters
     seed: int = Field(default=12345, ge=0)
     num_steps: int = 100000
+    stop_after_step: Optional[int] = Field(default=None, gt=0, description="Stop this segment at a global step without changing the LR schedule")
+    durable_training_dir: Optional[str] = None  # optional single-worker checkpoint and telemetry location
+    max_training_seconds: Optional[float] = Field(default=None, gt=0, description="Single-rank soft training deadline, followed by final validation")
     patience: int = Field(default=10000, ge=0, description="Consecutive validation cycles without loss improvement before early stopping")
     checkpoint_freq: int = 10000
     val_freq: int = 10000
+    test_freq: Optional[int] = Field(
+        default=None, gt=0, description="Steps between periodic test inference and plots in all mode. Defaults to every validation cycle."
+    )
     num_workers: int = 8
     prefetch_factor: int = 2
     max_open_readers: Optional[int] = 64  # cap on open array_record shard readers per worker; excess are closed to bound FD usage
     gpu_batch_multiplier: int = 1
+    gradient_accumulation_steps: int = Field(default=1, gt=0)
+    # Also use effective-batch normalization when an opted-in job fits in one pass.
+    normalize_effective_batch: bool = False
+    device_microbatch_policy: DeviceMicrobatchPolicy | None = None
+    gpu_requirement: GPURequirement | None = None
     dtype: str = "float32"
     lr: float = 0.0001
     weight_decay: float = 0.01
@@ -1679,12 +1755,13 @@ class MLPFConfig(BaseModel):
     test: bool = False
     compile: bool = False
     make_plots: bool = True
+    validation_test_mode: Literal["all", "final", "disabled"] = "all"
     sort_data: bool = False
     sampler_mode: DatasetSamplerMode = DatasetSamplerMode.SHARD_CONSECUTIVE  # use interleaved-shards for groups of several samples
+    train_webdav_url: str | None = None  # optional HTTPS mirror for sequential-stream training; metadata and validation remain local
     load: Optional[str] = None  # path to model and optimizer checkpoint to load
     relaxed_load: bool = False  # if enabled, skip layer mismatch and optimizer in loading
     load_weights_only: bool = False  # load only the model weights from --load; optimizer, LR schedule, RNG, sampler and step start fresh
-    reset_task_loss_weights: bool = False  # with weights-only loading, recalibrate task weights on the fine-tuning data
     sampler_from_scratch: bool = False  # start the sampler from scratch (without resuming the sampler state)
 
     # Logging
@@ -1704,16 +1781,25 @@ class MLPFConfig(BaseModel):
 
     # Sample limits
     ntrain: Optional[int] = None  # number of training events
-    train_fraction: float = Field(default=1.0, gt=0.0, le=1.0, description="Fraction of each training configuration to keep after sample limits")
+    train_fraction: float = Field(
+        default=1.0,
+        gt=0.0,
+        le=1.0,
+        description="Fraction of each training configuration to keep after sample limits, unless the train group sets its own",
+    )
     nvalid: Optional[int] = None  # number of validation events, ran at periodic intervals during training
     ntest: Optional[int] = None  # number of testing events, ran at the end of the training
+    # Split the held-out TFDS "test" split of every configuration by event index: even events validate, odd events test.
+    # Off: validation and testing both read every held-out event. nvalid/ntest take the first events of their half.
+    valid_test_split: bool = False
     data_config: Optional[List[str]] = None  # used to limit the data loading to the specified configurations (e.g. config split 1 only)
 
     # Multi-GPU
     gpus: int = 0
 
     @model_validator(mode="after")
-    def populate_defaults(self) -> "MLPFConfig":
+    def populate_defaults(self, info: ValidationInfo) -> "MLPFConfig":
+        self._validate_training_options()
         self.conv_type = ModelType(self.model.type)
         if self.model.backbone is None:
             self.model.backbone = BackboneConfig()
@@ -1722,7 +1808,7 @@ class MLPFConfig(BaseModel):
             if sub_config is not None and hasattr(sub_config, "num_convs"):
                 self.model.backbone.num_convs = sub_config.num_convs
         if self.uses_full_datasets():
-            self._populate_full_defaults()
+            self._populate_full_defaults(allow_legacy_zero_hit_features=bool((info.context or {}).get("allow_legacy_zero_hit_features")))
         if self.dataset.value in X_FEATURES:
             if self.input_dim is None:
                 self.input_dim = len(X_FEATURES[self.dataset.value])
@@ -1731,14 +1817,7 @@ class MLPFConfig(BaseModel):
             if self.elemtypes_nonzero is None:
                 self.elemtypes_nonzero = ELEM_TYPES_NONZERO[self.dataset.value]
         if self.model.output_mode == OutputMode.SET:
-            if self.dataset not in (
-                Dataset.CLD_HITS,
-                Dataset.CLIC_HITS,
-                Dataset.COLLIDERML_HITS,
-                Dataset.IDEA_HITS,
-                Dataset.ILD_HITS,
-                Dataset.MAIA_HITS,
-            ):
+            if self.dataset not in HIT_TYPE_DATASETS:
                 raise ValueError("model.output_mode='set' is supported only for the hit datasets (*_hits)")
             if self.model.set_decoder is None:
                 self.model.set_decoder = SetDecoderConfig()
@@ -1752,15 +1831,21 @@ class MLPFConfig(BaseModel):
             unsupported = sorted(
                 name
                 for name, _ in self._samples()
-                if dataset_input_type_id(name) != INPUT_TYPE_IDS["pf"] or SOURCE_LABELS.get(dataset_source_id(name)) not in TRACK_CLUSTER_SOURCES
+                if not self._is_track_cluster(name) or SOURCE_LABELS.get(dataset_source_id(name)) not in TRACK_CLUSTER_SOURCES
             )
             if unsupported:
-                raise ValueError(f"model.feature_bag supports track/cluster samples of {list(TRACK_CLUSTER_SOURCES)}, not {unsupported}")
+                raise ValueError(
+                    f"model.feature_bag supports track/cluster samples of {list(TRACK_CLUSTER_SOURCES)} "
+                    f"(*_full samples with full_elements={TRACK_CLUSTER_FULL_ELEMENTS}), not {unsupported}"
+                )
         if self.model.input_normalization:
-            hits = sorted(name for name, _ in self._samples() if dataset_input_type_id(name) != INPUT_TYPE_IDS["pf"])
+            hits = sorted(name for name, _ in self._samples() if not self._is_track_cluster(name))
             if hits:
-                raise ValueError(f"model.input_normalization supports track/cluster samples, not {hits}")
-            for dataset, version in self.dataset_versions().items():
+                raise ValueError(
+                    f"model.input_normalization supports track/cluster samples (*_full samples with full_elements={TRACK_CLUSTER_FULL_ELEMENTS}), "
+                    f"not {hits} with full_elements={self.full_elements}"
+                )
+            for dataset, version in self.normalization_versions().items():
                 load_stats(dataset, version)
         if isinstance(self.data_dir, dict):
             missing = sorted(name for name, _ in self._samples() if SOURCE_LABELS[dataset_source_id(name)] not in self.data_dir)
@@ -1768,7 +1853,18 @@ class MLPFConfig(BaseModel):
                 raise ValueError(f"data_dir has directories for {sorted(self.data_dir)}, but not for the samples {missing}")
         return self
 
-    def _populate_full_defaults(self):
+    def _validate_training_options(self):
+        if self.device_microbatch_policy is not None and not self.normalize_effective_batch:
+            raise ValueError("A device microbatch policy requires effective-batch loss normalization")
+        if self.normalize_effective_batch or self.gradient_accumulation_steps > 1:
+            if self.lr_find:
+                raise ValueError("Learning-rate finding does not support effective-batch accumulation")
+            if self.task_loss_weights.method == "famo":
+                raise ValueError("FAMO does not support effective-batch accumulation")
+        if self.test_freq is not None and (self.val_freq <= 0 or self.test_freq % self.val_freq):
+            raise ValueError("test_freq must be a multiple of a positive val_freq")
+
+    def _populate_full_defaults(self, *, allow_legacy_zero_hit_features):
         """Input layout of the general *_full datasets, which support only the set output."""
         if self.model.output_mode != OutputMode.SET:
             raise ValueError("the general *_full datasets support only model.output_mode='set'")
@@ -1780,6 +1876,15 @@ class MLPFConfig(BaseModel):
         widths = FULL_ELEMENT_WIDTHS_BY_SOURCE.get(self.dataset.value.split("_")[0], FULL_ELEMENT_WIDTHS)
         if self.input_dim is None:
             self.input_dim = max(widths[kind] for kind in self.full_elements)
+        # Hit features exist only on hit rows: selections without hits would get only all-zero columns.
+        if self.model.hit_feature_engineering.enabled and not set(self.full_elements) & {"hit_tracker", "hit_calo"}:
+            if not allow_legacy_zero_hit_features:
+                raise ValueError(
+                    f"full_elements={self.full_elements} has no hits, so the engineered hit features would be all zeros: "
+                    "set model.hit_feature_engineering.enabled false"
+                )
+            # Saved input projections can still contain the zero columns. The checkpoint loader trims those weights.
+            self.model.hit_feature_engineering.enabled = False
         if self.elemtypes_nonzero is None:
             self.elemtypes_nonzero = list(range(1, len(self.full_elements) + 1))
 
@@ -1793,6 +1898,13 @@ class MLPFConfig(BaseModel):
         """True if any train/validation/test sample is a general *_full dataset."""
         return any(name.endswith("_full") for name, _ in self._samples())
 
+    def hit_element_codes(self) -> dict[int, int]:
+        """Map legacy tracker/calo hit codes to the selected input layout."""
+        if self.dataset not in HIT_TYPE_DATASETS:
+            return {}
+        elements = self.full_elements if self.uses_full_datasets() else ("hit_tracker", "hit_calo")
+        return {legacy: elements.index(kind) + 1 for legacy, kind in ((1, "hit_tracker"), (2, "hit_calo")) if kind in elements}
+
     def _samples(self):
         """{(name, version)} of the train, validation and test samples."""
         samples = {(name, entry.version) for name, entry in self.test_dataset.items()}
@@ -1801,6 +1913,21 @@ class MLPFConfig(BaseModel):
                 for physical in by_type.values():
                     samples.update((name, sample.version) for name, sample in physical.samples.items())
         return samples
+
+    def _is_track_cluster(self, sample_name):
+        """True for track/cluster samples, and for general *_full samples read as tracks and clusters only."""
+        input_type = dataset_input_type_id(sample_name)
+        return input_type == INPUT_TYPE_IDS["pf"] or (input_type == INPUT_TYPE_IDS["full"] and self.full_elements == TRACK_CLUSTER_FULL_ELEMENTS)
+
+    def normalization_versions(self):
+        """{statistics dataset: version} of the samples, e.g. {"cld": "3.4.0"} or {"cld_full": "1.0.0"}, the statistics of the general datasets."""
+        datasets = {}
+        for name, _ in self._samples():
+            source = SOURCE_LABELS[dataset_source_id(name)]
+            dataset = f"{source}_full" if dataset_input_type_id(name) == INPUT_TYPE_IDS["full"] else source
+            if datasets.setdefault(source, dataset) != dataset:
+                raise ValueError(f"input normalization takes the {source} samples from either the *_pf or the *_full datasets, not both")
+        return {datasets[source]: version for source, version in self.dataset_versions().items()}
 
     def dataset_versions(self):
         """{dataset: version} of the samples, e.g. {"cld": "3.2.1"}; the samples of a dataset share one version."""
@@ -1812,8 +1939,19 @@ class MLPFConfig(BaseModel):
         return versions
 
     @model_validator(mode="after")
+    def validate_wsd_schedule(self) -> "MLPFConfig":
+        if self.lr_schedule == LRSchedule.WSD:
+            wsd = WSDScheduleConfig(**self.lr_schedule_config.get("wsd", {}))
+            decay_steps = wsd.num_decay_steps(self.num_steps)
+            if self.num_steps - decay_steps < wsd.warmup_steps:
+                raise ValueError(
+                    f"the wsd warmup ({wsd.warmup_steps} steps) and decay ({decay_steps} steps) do not fit in num_steps={self.num_steps}"
+                )
+        return self
+
+    @model_validator(mode="after")
     def validate_dataset_weights(self) -> "MLPFConfig":
-        """Step weights go on every train group of a detector or on none, and never on validation groups."""
+        """Step weights go on every train group of a detector or on none; weights and train fractions never go on validation groups."""
         for detector, groups in (self.train_dataset or {}).items():
             weights = {name: group.weight for name, group in groups.items()}
             if len({weight is None for weight in weights.values()}) > 1:
@@ -1822,6 +1960,9 @@ class MLPFConfig(BaseModel):
             weighted = [name for name, group in groups.items() if group.weight is not None]
             if weighted:
                 raise ValueError(f"weight only applies to train groups, but valid_dataset.{detector} sets it on {weighted}")
+            subsampled = [name for name, group in groups.items() if group.train_fraction is not None]
+            if subsampled:
+                raise ValueError(f"train_fraction only applies to train groups, but valid_dataset.{detector} sets it on {subsampled}")
         return self
 
     def flatten_config(self, prefix=""):
@@ -1841,6 +1982,19 @@ class MLPFConfig(BaseModel):
 
         _flatten(d, prefix)
         return items
+
+    @classmethod
+    def from_saved(cls, config: dict):
+        """Load archived metadata without reviving retired losses or all-zero hit features."""
+        config = dict(config)
+        config.pop("reset_task_loss_weights", None)
+        task_weights = config.get("task_loss_weights")
+        if isinstance(task_weights, dict):
+            task_weights = {key: value for key, value in task_weights.items() if key not in {"calibration_steps", "min_weight", "max_weight"}}
+            if task_weights.get("method") == "calibrated":
+                task_weights["method"] = "fixed"
+            config["task_loss_weights"] = task_weights
+        return cls.model_validate(config, context={"allow_legacy_zero_hit_features": True})
 
     @staticmethod
     def from_spec(
@@ -1876,4 +2030,9 @@ class MLPFConfig(BaseModel):
         if getattr(args, "test_datasets", None):
             config_dict["enabled_test_datasets"] = args.test_datasets
         config_dict = _resolve_paths_recursive(config_dict, spec)
-        return MLPFConfig.model_validate(config_dict)
+        config = MLPFConfig.model_validate(config_dict)
+        # Fresh recipes choose the representation from the input layout, not the backbone.
+        # Saved configs are deserialized separately and retain their original widths.
+        if "hit_type_encoding" not in config.model.model_fields_set and not config.model.zero_hit_type and config.hit_element_codes():
+            config.model.hit_type_encoding = "categorical"
+        return config

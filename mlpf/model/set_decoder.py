@@ -6,8 +6,10 @@ from typing import overload
 
 import torch
 from torch import nn
+from torch.nn.attention import SDPBackend, sdpa_kernel
 from torch.nn import functional as F
 
+from mlpf.model.quantization import Int8Linear, int8_linear
 from mlpf.model.tracker_group_readout import SUMMARY_DIM, tracker_group_geometry
 from mlpf.model.tracker_momentum_readout import (
     TrackerMomentumReadout,
@@ -95,8 +97,8 @@ def _supports_flash_attention(device_index):
     return torch.version.hip is not None or torch.cuda.get_device_capability(device_index)[0] >= 8
 
 
-def _flash_multihead_attention(module, queries, memory, memory_mask=None):
-    """Cross/self attention without a query-by-memory allocation.
+def _flash_multihead_attention(module, queries, memory, memory_mask=None, *, use_flash=True):
+    """Global cross/self attention with optional packed FlashAttention.
 
     GPU execution uses packed variable-length FlashAttention. PyTorch's native
     kernel handles zero dropout on NVIDIA; the optional external library retains
@@ -109,16 +111,33 @@ def _flash_multihead_attention(module, queries, memory, memory_mask=None):
     head_dim = embedding_dim // num_heads
     q_weight, k_weight, v_weight = module.in_proj_weight.chunk(3, dim=0)
     q_bias, k_bias, v_bias = module.in_proj_bias.chunk(3, dim=0) if module.in_proj_bias is not None else (None,) * 3
-    q = F.linear(queries, q_weight, q_bias).reshape(batch_size, num_queries, num_heads, head_dim)
-    k = F.linear(memory, k_weight, k_bias).reshape(batch_size, memory.shape[1], num_heads, head_dim)
-    v = F.linear(memory, v_weight, v_bias).reshape(batch_size, memory.shape[1], num_heads, head_dim)
+    linear = functools.partial(int8_linear, training=module.training) if getattr(module, "int8_projections", False) else F.linear
+    q = linear(queries, q_weight, q_bias).reshape(batch_size, num_queries, num_heads, head_dim)
+    k = linear(memory, k_weight, k_bias).reshape(batch_size, memory.shape[1], num_heads, head_dim)
+    v = linear(memory, v_weight, v_bias).reshape(batch_size, memory.shape[1], num_heads, head_dim)
     if memory_mask is None:
         memory_mask = torch.ones(memory.shape[:2], dtype=torch.bool, device=memory.device)
     else:
         memory_mask = memory_mask.bool()
     empty_events = ~memory_mask.any(dim=1)
 
-    if queries.is_cuda and _supports_flash_attention(queries.device.index or 0):
+    if not use_flash:
+        # Use the same FP32-capable backend policy for every precision. The
+        # mask broadcasts across heads and queries, so it is O(memory length).
+        if memory.shape[1] == 0:
+            attention_output = torch.zeros_like(q)
+        else:
+            safe_mask = memory_mask.clone()
+            safe_mask[empty_events, 0] = True
+            with sdpa_kernel([SDPBackend.EFFICIENT_ATTENTION, SDPBackend.MATH]):
+                attention_output = F.scaled_dot_product_attention(
+                    q.transpose(1, 2),
+                    k.transpose(1, 2),
+                    v.transpose(1, 2),
+                    attn_mask=safe_mask[:, None, None, :],
+                    dropout_p=module.dropout if module.training else 0.0,
+                ).transpose(1, 2)
+    elif queries.is_cuda and _supports_flash_attention(queries.device.index or 0):
         if q.dtype not in (torch.float16, torch.bfloat16):
             raise TypeError("Set decoder FlashAttention requires float16 or bfloat16; enable mixed precision")
         if memory.shape[1] == 0:
@@ -164,15 +183,16 @@ def _flash_multihead_attention(module, queries, memory, memory_mask=None):
                 for event_idx in range(batch_size)
             ]
         )
-    projected = F.linear(attention_output.reshape(batch_size, num_queries, embedding_dim), module.out_proj.weight, module.out_proj.bias)
+    projected = linear(attention_output.reshape(batch_size, num_queries, embedding_dim), module.out_proj.weight, module.out_proj.bias)
     return projected.masked_fill(empty_events[:, None, None], 0)
 
 
 class ParticleSetDecoderLayer(nn.Module):
-    """Pre-norm particle-query decoder layer using global FlashAttention."""
+    """Pre-norm particle-query decoder layer using global attention."""
 
-    def __init__(self, embedding_dim, num_heads, ffn_dim, dropout=0.0):
+    def __init__(self, embedding_dim, num_heads, ffn_dim, dropout=0.0, *, use_flash=True):
         super().__init__()
+        self.use_flash = use_flash
         self.query_norm = nn.LayerNorm(embedding_dim)
         self.memory_norm = nn.LayerNorm(embedding_dim)
         # Keep the standard parameter layout so existing decoder checkpoints load.
@@ -197,10 +217,10 @@ class ParticleSetDecoderLayer(nn.Module):
     ):
         cross_queries = self.query_norm(slots)
         normalized_memory = self.memory_norm(memory)
-        slots = slots + _flash_multihead_attention(self.cross_attention, cross_queries, normalized_memory, memory_mask)
+        slots = slots + _flash_multihead_attention(self.cross_attention, cross_queries, normalized_memory, memory_mask, use_flash=self.use_flash)
 
         normalized_slots = self.self_norm(slots)
-        slots = slots + _flash_multihead_attention(self.self_attention, normalized_slots, normalized_slots)
+        slots = slots + _flash_multihead_attention(self.self_attention, normalized_slots, normalized_slots, use_flash=self.use_flash)
         return slots + self.ffn(self.ffn_norm(slots))
 
 
@@ -317,9 +337,13 @@ class ParticleSetDecoder(nn.Module):
         ffn_dim = int(config.ffn_multiplier * embedding_dim)
         layer_type = {
             "global-flash": ParticleSetDecoderLayer,
+            "global-sdpa": ParticleSetDecoderLayer,
             "sectorized": SectorizedParticleSetDecoderLayer,
         }[self.attention_mode]
-        self.layers = nn.ModuleList(layer_type(embedding_dim, config.num_heads, ffn_dim, config.dropout) for _ in range(config.num_layers))
+        self.layers = nn.ModuleList(
+            layer_type(embedding_dim, config.num_heads, ffn_dim, config.dropout, use_flash=self.attention_mode != "global-sdpa")
+            for _ in range(config.num_layers)
+        )
         self.output_norm = nn.LayerNorm(embedding_dim)
         if self.hit_grouping:
             self.hit_grouping_hit = nn.Linear(embedding_dim, config.hit_grouping_dim)
@@ -576,11 +600,15 @@ class ParticleSetDecoder(nn.Module):
                 # Preserve the fit's precision through the final addition, even
                 # when the backbone/decoder run under BF16 autocast.
                 with torch.autocast(device_type=slots.device.type, enabled=False):
-                    correction = F.linear(
-                        normalized_slots.float(),
-                        self.tracker_pt_correction.weight.float(),
-                        self.tracker_pt_correction.bias.float(),
-                    ).squeeze(-1)
+                    if isinstance(self.tracker_pt_correction, Int8Linear):
+                        correction = self.tracker_pt_correction(normalized_slots.float())
+                    else:
+                        correction = F.linear(
+                            normalized_slots.float(),
+                            self.tracker_pt_correction.weight.float(),
+                            self.tracker_pt_correction.bias.float(),
+                        )
+                    correction = correction.squeeze(-1)
                     fitted_pt = log_pt.float() + self.tracker_fit_max_log_correction * correction.tanh()
                     pt = torch.where(fit_valid & charged, fitted_pt, scales[..., 0].float())
                     scales = torch.stack((pt, scales[..., 1].float()), dim=-1)

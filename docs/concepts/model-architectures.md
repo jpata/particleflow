@@ -50,7 +50,7 @@ Optional hit grouping learns an assignment from each hit to a matched particle s
 
 ## Learning objectives
 
-The elementwise objective combines particle-presence classification, PID classification, and kinematic regression. PID and regression use rows with a particle target; presence also uses valid rows with no particle. Kinematic errors are weighted by the square root of target transverse momentum. Configuration selects fixed regression weights or calibrated task weights.
+The elementwise objective combines particle-presence classification, PID classification, and kinematic regression. PID and regression use rows with a particle target; presence also uses valid rows with no particle. Kinematic errors are weighted by the square root of target transverse momentum. The seven primary loss terms have unit task weights by default. Set `task_loss_weights.method: famo` to opt into adaptive weighting across presence, PID, direction, and momentum. For the set decoder, FAMO balances final and auxiliary supervision together without changing the coefficients of cardinality, hit grouping, or other regularizers.
 
 The set objective uses matched particles and no-object slots, with optional cardinality, intermediate-decoder, hit-grouping, and tracker-related terms. Jets and missing momentum provide downstream physics checks. The standard elementwise loss contains particle-level terms.
 

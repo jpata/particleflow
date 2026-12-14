@@ -25,7 +25,7 @@
 #                                                                # target assignment + merge policy
 #
 # Third arg is the sample, <process>_<pileup> (a bare pu0/pu200 means ttbar_<pileup>; default
-# pu0); output goes to mlpf_parquet/clue/<sample>/ unless a 4th arg overrides it.
+# pu0); output goes to the policy-specific Parquet directory unless a 4th arg overrides it.
 # Shards are paired across the four tables by file name; a shard missing from any table is
 # skipped (dihiggs_pu200 had only 295 tracker_hits shards before HF revision f8ae2aea).
 # The per-rank shard arithmetic uses SLURM_NTASKS, so override --ntasks to taste.
@@ -55,6 +55,18 @@ OUTDIR_ARG="${4:-}"
 # older outputs aside first if they should be kept.
 ASSIGNMENT="${5:-majority_deposit}"
 MERGE_POLICY="${6:-same_origin}"
+case "${ASSIGNMENT}" in
+    majority_energy|majority_deposit|greedy) ;;
+    *) echo "ERROR: unknown target assignment: ${ASSIGNMENT}" >&2; exit 2 ;;
+esac
+case "${MERGE_POLICY}" in
+    any|same_origin) ;;
+    *) echo "ERROR: unknown merge policy: ${MERGE_POLICY}" >&2; exit 2 ;;
+esac
+PARQUET_PRODUCTION="clue_${ASSIGNMENT}_${MERGE_POLICY}"
+if [ "${ASSIGNMENT}:${MERGE_POLICY}" = majority_energy:any ]; then
+    PARQUET_PRODUCTION=clue
+fi
 
 if [ -z "${SLURM_NTASKS:-}" ]; then
   echo "expected to run under sbatch --ntasks" >&2
@@ -82,9 +94,9 @@ export PYTHONPATH="/mnt/home/ewulff/repositories/particleflow"
 export KERAS_BACKEND=torch
 
 SOURCE_DIR="/mnt/ceph/users/ewulff/data/colliderml/CERN__ColliderML-Release-1"
-# COLLIDERML_OUT_DIR overrides the output root (default: the production CLUE dir);
+# COLLIDERML_OUT_DIR overrides the output root (default: the policy-specific CLUE dir);
 # the optional 4th positional arg wins over it.
-OUT_DIR="${OUTDIR_ARG:-${COLLIDERML_OUT_DIR:-/mnt/ceph/users/ewulff/data/colliderml/mlpf_parquet/clue/${SAMPLE}}}"
+OUT_DIR="${OUTDIR_ARG:-${COLLIDERML_OUT_DIR:-/mnt/ceph/users/ewulff/data/colliderml/mlpf_parquet/${PARQUET_PRODUCTION}/${SAMPLE}}}"
 mkdir -p "${OUT_DIR}"
 LOGDIR="/mnt/home/ewulff/repositories/particleflow/logs_slurm"
 mkdir -p "$LOGDIR"

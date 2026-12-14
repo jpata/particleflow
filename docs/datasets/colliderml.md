@@ -1,6 +1,6 @@
 # ColliderML tracks and clusters
 
-[ColliderML](https://huggingface.co/datasets/CERN/ColliderML-Release-1) Release 1 is an open proton-proton simulation with ACTS tracks and raw calorimeter hits. The MLPF converter clusters the calorimeter hits (the datasets use CLUE, `--algorithm clue`; the converter default is a radius graph) and builds particle targets from the simulation truth. This is a research workflow at dataset version **1.5.0**; there is no rule-based PF reference to compare against.
+[ColliderML](https://huggingface.co/datasets/CERN/ColliderML-Release-1) Release 1 is an open proton-proton simulation with ACTS tracks and raw calorimeter hits. The MLPF converter clusters the calorimeter hits and builds particle targets from simulation truth. Production uses CLUE (`--algorithm clue`) and builds clustered TFDS version **1.6.0**.
 
 ## Physics samples
 
@@ -34,44 +34,44 @@ See [event-view conventions](event-displays.md) for particle sources, sampling a
 
 At Flatiron, `scripts/flatiron/colliderml_process_samples.sh` submits the whole chain as dependent Slurm jobs per sample (download, conversion of all 1,000 shards, one TFDS build per configuration). Every step is resumable; run it with `--dry-run` first. Downloads are deliberately bandwidth-limited.
 
+The standard Flatiron conversion writes version 1.6.0 inputs under `mlpf_parquet/clue_majority_deposit_same_origin/<sample>`. To reproduce the 1.5.0 inputs, pass `majority_energy any` as arguments five and six to the conversion job and `1.5.0` as argument four to `colliderml_tfds.sh`. This uses the original `mlpf_parquet/clue/<sample>` directory. The full view can use the new Parquet to build version 1.1.0. Its targets and truth jets are independent of the clustered assignment and merge options.
+
 For a local check, `scripts/local_test_colliderml.sh` converts an offline synthetic fixture and trains two CPU steps, and `scripts/local_test_colliderml_real.sh` converts and trains on 1,000 real events; see the [detector-comparison runbook](../validation/detector-comparison.md). The [general ColliderML datasets](full.md#colliderml) store the same events in four element kinds: tracks, clusters, tracker hits and calorimeter hits, with per-element truth labels.
 
 ## Target assignment
 
-ColliderML assigns tracks and calorimeter clusters to particles by bipartite
-matching: each particle gets at most one input, and each input at most one
-particle. The converter default is `majority_energy`, a bipartite matching with
-an energy score:
+ColliderML assigns at most one track or calorimeter cluster per particle and at
+most one particle per input. The clustered 1.6.0 settings are
+`--assignment majority_deposit --merge-policy same_origin`.
 
 1. Tracks: a track is eligible only for its majority owner, the particle holding
    more than half of **all** its hits (hits without selected truth ownership count
    in the denominator). A particle with several eligible tracks takes the purest.
-2. Clusters: the particles without a track share the clusters through one sparse
-   maximum-weight bipartite matching with edge score `particle_energy + shared_deposit`
-   (calibrated GeV). Each particle has a private unmatched choice with score zero.
-   The score keeps energetic particles hosted, and a claim can be rerouted to
-   another of the particle's clusters when that lets a second particle keep one.
+2. Clusters: particles without a track are matched greedily to available
+   clusters in descending order of calibrated energy deposit shared between the
+   particle and the cluster.
 
-`--assignment greedy` reproduces the former energy-ordered rule. The former
-`bipartite` overlap-score option has been removed in favor of `majority_energy`.
+After matching, an unmatched particle can merge into the target that owns its
+largest-deposit cluster. The merge adds its truth four-vector and leaves the
+host particle type and charge intact. The default `same_origin` policy requires
+both particles to be hard scatter or both to be pileup, so `ispu` stays binary.
+The allocator counts the energy of an unmatched particle as dropped when the
+cluster lacks a host or the host has a different origin.
 
-After matching, hit assignment and merging use the shared allocator. An unmatched
-particle's full truth four-vector is added to the target of its largest-deposit
-cluster. The host keeps its particle type and charge; its `ispu` becomes the
-pileup share of the merged energy, `sum(E_i * ispu_i) / sum(E_i)`. If that
-cluster has no assigned target, the particle is dropped and its energy is
-reported in the accounting check. Merging does not use an angular cut or search
-other clusters. This can still produce large cluster-to-target direction tails.
+Version 1.5.0 uses `--assignment majority_energy --merge-policy any`. Its
+cluster assignment maximizes `particle_energy + shared_deposit` across pairs,
+which can redirect a particle to a cluster with less of its deposit. The
+`any` policy allows a merge across origins and stores the pileup energy share
+as `ispu`. `--assignment greedy` reproduces the earlier energy-ordered rule.
+MAIA continues to use `majority_energy`.
 
-ColliderML and MAIA use `majority_energy`. CLD, CLIC, IDEA, and CMS keep their
-greedy or native assignment; the shared allocator defaults to greedy.
-
-New converted files carry `mlpf.target_assignment=<rule>-v1` (for example
-`majority_energy-v1`) in their Parquet metadata. Resume reconverts files written
-by another rule or without the tag, including complete greedy outputs.
-Files also carry `mlpf.pileup_truth=energy-fraction-v1` and
-`mlpf.forward_truth=drop-eta3.5-v1`; resume reconverts older files lacking these
-tags so that pileup fields and target semantics stay consistent.
+Converted files record the settings in their `mlpf.target_assignment` Parquet
+metadata (`majority_deposit+same_origin-v1` or `majority_energy-v1`). The 1.5.0
+and 1.6.0 builders require the matching tag. The converter checks this tag
+along with its pileup, forward-truth and full-view azimuth tags when resuming.
+Version 1.6.0 uses the release event ID as the TFDS example key, so prepared
+example order is independent of the Parquet directory. Use `event_id` to match
+events when comparing versions.
 
 ## Out-of-acceptance particles
 
@@ -89,13 +89,14 @@ order (tracks, then clusters), and `genmet_withpu` / `genjets_withpu`. Track
 pileup fractions count hits; cluster fractions weight calibrated deposited energy.
 These fractions describe the input even when it has no assigned target.
 `genmet` / `genjets` use only measurable hard-scatter truth; the `*_withpu`
-fields retain all collisions. Track/cluster targets carry fractional
-`ispu` after mixed-origin merges; training binarizes it at `>= 0.5`.
+fields retain all collisions. Training binarizes fractional `ispu` from
+mixed-origin legacy targets at `>= 0.5`.
 
 ## Version history
 
 | Clustered | Hits | Change |
 |---|---|---|
+| 1.6.0 | | Deposit-greedy cluster assignment, same-origin merging, release event IDs as example keys |
 | 1.5.0 | 1.3.0 | Particles beyond \|eta\| = 3.5 are no longer targets |
 | 1.4.0 | 1.2.0 | Pileup truth: fractional `ispu`; clustered adds `pufrac`, `genjets_withpu`, `genmet_withpu` |
 | 1.3.0 | 1.1.0 | `majority_energy` target assignment |

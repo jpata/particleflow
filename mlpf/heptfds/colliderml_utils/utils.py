@@ -144,12 +144,13 @@ def prepare_events(fn: Path):
     return Xs, ytargets, ycands, genmets, genjets, targetjets, pileup
 
 
-def generate_examples(files: List[Path]):
+def generate_examples(files: List[Path], *, stable_event_keys: bool = False):
     for fi in files:
         Xs, ytargets, ycands, genmets, genjets, targetjets, pileup = prepare_events(fi)
         for iev in range(len(Xs)):
+            key = str(pileup[iev]["event_id"]) if stable_event_keys else str(fi) + "_" + str(iev)
             yield (
-                str(fi) + "_" + str(iev),
+                key,
                 {
                     "X": Xs[iev].astype(np.float32),
                     "ytarget": ytargets[iev].astype(np.float32),

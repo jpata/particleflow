@@ -2,7 +2,7 @@ import awkward as ak
 import numpy as np
 import pytest
 
-from mlpf.conf import EDM4HEP, KEY4HEP_TRACKER_HITS
+from mlpf.conf import EDM4HEP, KEY4HEP_TRACKER_HITS, MAIA_TRACKER_HITS
 from mlpf.data.key4hep.postprocessing import (
     CALOHIT_LINK_FIELDS,
     append_relation_truth_links,
@@ -14,6 +14,7 @@ from mlpf.data.key4hep.postprocessing import (
     hit_cluster_adj,
     hits_to_features,
     parse_cellid_encoding,
+    track_dedx_from_hits,
     track_selection,
     track_to_features,
 )
@@ -338,6 +339,75 @@ def test_track_ecal_entry_is_the_state_at_the_calorimeter():
     # the vertex direction is unchanged
     np.testing.assert_allclose(features["sin_phi"], np.sin(0.3))
     assert "eta_ecal" not in track_to_features(prop_data, 0, 5.0).fields
+
+
+def make_dedx_event():
+    """Tracks with tracker hits for track_dedx_from_hits: 0.1 mm sensors, eDep in GeV."""
+    # 2.8 MeV/cm in 0.1 mm of silicon is 28 keV at normal incidence
+    mip = 28e-6
+    barrel = {"eDep": [mip, 30e-6, 32e-6, 100e-6, mip / 0.8], "x": [100.0, 200.0, 300.0, 400.0, 1000.0], "y": [0.0] * 5}
+    endcap = {"eDep": [mip * np.sqrt(2.0)], "x": [500.0], "y": [0.0]}
+    hit_data = {
+        coll: ak.Array([{f"{coll}.eDep": h["eDep"], f"{coll}.position.x": h["x"], f"{coll}.position.y": h["y"]}])
+        for coll, h in (("ITBarrelHits", barrel), ("ITEndcapHits", endcap))
+    }
+    collection_ids = {"ITBarrelHits": 7, "ITEndcapHits": 8}
+    # track 0: four barrel hits at normal incidence (tanLambda 0, a straight track), one of them a Landau tail
+    # track 1: one endcap hit at 45 degrees, and a hit in a collection without a sensor entry
+    # track 2: no hits
+    # track 3: one barrel hit at r = 1000 mm, which the helix (omega 1.2e-3/mm) crosses at cos(alpha) = 0.8
+    refs = [(7, 0), (7, 1), (7, 2), (7, 3), (8, 0), (99, 0), (7, 4)]
+    prop_data = ak.Array(
+        [
+            {
+                "AllTracks": {
+                    "AllTracks.trackerHits_begin": [0, 4, 6, 6],
+                    "AllTracks.trackerHits_end": [4, 6, 6, 7],
+                    "AllTracks.trackStates_begin": [0, 1, 2, 3],
+                },
+                "_AllTracks_trackStates": {
+                    "_AllTracks_trackStates.tanLambda": [0.0, 1.0, 0.0, 0.0],
+                    "_AllTracks_trackStates.omega": [1e-9, 1e-9, 1e-9, -1.2e-3],
+                },
+                "_AllTracks_trackerHits/_AllTracks_trackerHits.collectionID": [c for c, _ in refs],
+                "_AllTracks_trackerHits/_AllTracks_trackerHits.index": [i for _, i in refs],
+            }
+        ]
+    )
+    return prop_data, hit_data, collection_ids
+
+
+def test_track_dedx_is_the_truncated_mean_per_path_length():
+    prop_data, hit_data, collection_ids = make_dedx_event()
+    sensors = {"ITBarrelHits": (0.1, "barrel"), "ITEndcapHits": (0.1, "endcap")}
+
+    dedx, error = track_dedx_from_hits(prop_data, hit_data, 0, "AllTracks", collection_ids, sensors)
+
+    # track 0: 2.8, 3.0, 3.2 and 10 MeV/cm; the lowest 70% (3 hits) are kept
+    # track 1: the endcap hit, with sqrt(2) the path length; the unknown collection is ignored
+    # track 3: the barrel hit corrected for the helix crossing angle
+    np.testing.assert_allclose(dedx, [3.0, 2.8, 0.0, 2.8], rtol=1e-5)
+    np.testing.assert_allclose(error, [0.2 / np.sqrt(3.0), 0.0, 0.0, 0.0], rtol=1e-4)
+
+
+def test_track_features_take_the_dedx_of_the_selected_tracks():
+    prop_data = make_track_event("AllTracks", subset="SiTracks")
+    selection, _ = track_selection(prop_data, 0, "AllTracks", "SiTracks")
+
+    features = track_to_features(prop_data, 0, 5.0, "AllTracks", False, selection=selection, dedx=(np.array([2.5, 2.7]), np.array([0.1, 0.2])))
+
+    np.testing.assert_allclose(features["dEdx"], [2.7])
+    np.testing.assert_allclose(features["dEdxError"], [0.2])
+
+
+def test_only_maia_v32_takes_dedx_from_its_tracker_hits():
+    for name, detector in EDM4HEP.DETECTORS.items():
+        if name == "maia":
+            assert set(detector.track_dedx_sensors) == set(MAIA_TRACKER_HITS)
+            assert set(detector.track_dedx_sensors).issubset(detector.hit_collections)
+            assert all(thickness > 0 and orientation in ("barrel", "endcap") for thickness, orientation in detector.track_dedx_sensors.values())
+        else:
+            assert not detector.track_dedx_sensors, name
 
 
 def test_track_subset_selects_and_renumbers_the_tracks():

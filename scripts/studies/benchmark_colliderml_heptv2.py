@@ -21,7 +21,7 @@ from mlpf.model.heptv2 import HEPTv2Layer
 from mlpf.model.losses import make_task_loss_weighter, mlpf_loss
 from mlpf.model.mlpf import MLPF, configure_model_trainable
 from mlpf.model.training import UNIT_REGRESSION_WEIGHTS, model_step
-from mlpf.model.utils import get_lr_schedule
+from mlpf.model.utils import get_lr_schedule, load_model_weights
 from mlpf.optimizers import get_optimizer
 from mlpf.training_scenarios import load_platform_profile, load_training_scenario, resolve_scenario_job
 
@@ -110,7 +110,7 @@ def make_model(config, weights, match_backbone_params=None):
     model.task_loss_weighter = make_task_loss_weighter(config.task_loss_weights.model_dump())
     if weights:
         checkpoint = torch.load(weights, map_location="cpu", weights_only=True)
-        model.load_state_dict(checkpoint.get("model_state_dict", checkpoint), strict=True)
+        load_model_weights({"model_state_dict": checkpoint.get("model_state_dict", checkpoint)}, model, load_task_weights=False)
     configure_model_trainable(model, config.model.trainable, True)
     return model.cuda()
 

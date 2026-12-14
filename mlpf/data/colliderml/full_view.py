@@ -150,6 +150,8 @@ def colliderml_full_targets(
         momentum_available=False,
     )
     gen = dict(gen_features)
+    gen["sin_phi"] = np.sin(gen["phi"])
+    gen["cos_phi"] = np.cos(gen["phi"])
     # A pi0 left unsplit is a photon target (truth.py), not the shared mapping's neutral hadron.
     gen["PDG"] = np.where(np.abs(np.asarray(gen["PDG"])) == 111, 22, np.asarray(gen["PDG"]))
     return build_full_targets(truth, gen, n_track, n_cluster, source_energy=source_energy, jetdef=jetdef, jet_ptcut=jet_ptcut)

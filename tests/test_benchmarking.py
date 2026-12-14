@@ -1,6 +1,7 @@
 import json
 import subprocess
 import threading
+from contextlib import nullcontext
 from types import SimpleNamespace
 from unittest.mock import Mock
 
@@ -222,6 +223,27 @@ def test_thread_shutdown_and_failure_summary(tmp_path, monkeypatch):
     assert not any(thread.name == "mlpf-benchmark" and thread.is_alive() for thread in threading.enumerate())
 
 
+@pytest.mark.parametrize("rank, world_size, durable", [(8, 16, False), (0, 1, True)])
+def test_recorder_uses_local_cuda_device_and_respects_output_location(tmp_path, monkeypatch, rank, world_size, durable):
+    set_device = Mock()
+    recorder = Mock(phase=Mock(return_value=nullcontext()))
+    make_recorder = Mock(return_value=recorder)
+    monkeypatch.setenv("LOCAL_RANK", "1")
+    monkeypatch.setattr(bm.torch.cuda, "set_device", set_device)
+    monkeypatch.setattr(bm, "BenchmarkRecorder", make_recorder)
+    config = SimpleNamespace(benchmark=BenchmarkConfig(enabled=True), durable_training_dir=tmp_path / "durable" if durable else None)
+    outdir = tmp_path / "scratch"
+
+    @bm.record_benchmark("worker")
+    def run(rank, world_size, config, outdir):
+        assert bm.active_benchmark() is recorder
+
+    run(rank, world_size, config, outdir)
+
+    set_device.assert_called_once_with(1)
+    make_recorder.assert_called_once_with(config.durable_training_dir or outdir, config, rank, world_size, "worker")
+
+
 @pytest.mark.parametrize("settings", [{}, {"enabled": False}])
 def test_disabled_recorder_creates_no_files(tmp_path, monkeypatch, settings):
     @bm.record_benchmark("worker")
@@ -236,15 +258,46 @@ def test_disabled_recorder_creates_no_files(tmp_path, monkeypatch, settings):
     assert not (tmp_path / "benchmark").exists()
 
 
-def test_validation_history_uses_cycle_duration_not_elapsed_training(tmp_path, monkeypatch):
+@pytest.mark.parametrize(
+    "mode,test_freq,step,final_validation,stale_steps,run_inference",
+    [
+        ("all", None, 10, False, 0, True),
+        ("all", 6, 10, False, 0, False),
+        ("all", 10, 10, False, 0, True),
+        ("all", 6, 20, False, 0, True),
+        ("all", 6, 10, True, 0, True),
+        ("final", 10, 10, False, 0, False),
+        ("final", 6, 10, True, 0, True),
+        ("final", 6, 10, False, 9, True),
+        ("disabled", 6, 20, True, 0, False),
+    ],
+)
+def test_validation_history_uses_cycle_duration_not_elapsed_training(
+    tmp_path, monkeypatch, mode, test_freq, step, final_validation, stale_steps, run_inference
+):
     from mlpf.model import training
 
     monkeypatch.setattr(training, "evaluate", lambda **kwargs: {"Total": 1.0, "Total_unweighted": 2.0})
     monkeypatch.setattr(training, "get_train_epoch", lambda loader: 0.5)
     monkeypatch.setattr(training, "save_checkpoint", Mock())
+    monkeypatch.setattr(training, "gc", SimpleNamespace(collect=Mock()))
+    sample = "cld_edm_ttbar_full"
+    run_test = Mock()
+    make_plots = Mock(
+        return_value={
+            "jet_ratio": {
+                "jet_ratio_target_to_pred_pt": dict.fromkeys(training.JET_VALIDATION_METRICS, 0.5),
+                "jet_ratio_shared_truth_to_pred_pt": dict.fromkeys(training.JET_VALIDATION_METRICS, 0.6),
+            }
+        }
+    )
+    monkeypatch.setattr(training, "run_test", run_test)
+    monkeypatch.setattr(training, "make_plots", make_plots)
+    monkeypatch.setattr(training, "dataset_for_sample", lambda sample, dataset: dataset)
     for name in ("log_memory", "_log_validation_results_to_tensorboard", "_log_group_losses_to_tensorboard", "_log_validation_probe_results"):
         monkeypatch.setattr(training, name, lambda *args, **kwargs: None)
-    monkeypatch.setattr(training.time, "perf_counter", Mock(side_effect=[10, 11, 13, 14, 15, 16, 17, 18]))
+    times = [10, 11, 13, 14, 15, 16, 17, 18] if run_inference else [10, 11, 13, 14]
+    monkeypatch.setattr(training.time, "perf_counter", Mock(side_effect=times))
     monkeypatch.setattr(training.time, "time", lambda: 1000)
     training._run_validation_cycle(
         rank="cpu",
@@ -253,13 +306,15 @@ def test_validation_history_uses_cycle_duration_not_elapsed_training(tmp_path, m
         optimizer=None,
         lr_schedule=None,
         valid_loader=Mock(),
-        step=10,
+        step=step,
         num_steps=20,
         losses_train={"Total": 1.0, "Total_unweighted": 2.0},
-        best_val_loss=10,
-        stale_steps=0,
+        best_val_loss=0.5,
+        stale_steps=stale_steps,
         outdir=str(tmp_path),
-        config=SimpleNamespace(enabled_test_datasets=[]),
+        config=SimpleNamespace(
+            test_freq=test_freq, enabled_test_datasets=[sample], dataset="cld_hits", ntest=512, patience=10, validation_test_mode=mode
+        ),
         device_type="cpu",
         dtype=torch.float32,
         tensorboard_writer_valid=Mock(),
@@ -272,9 +327,15 @@ def test_validation_history_uses_cycle_duration_not_elapsed_training(tmp_path, m
         valid_sampler=None,
         train_sampler=None,
         losses_train_group={},
+        final_validation=final_validation,
     )
-    history = json.loads((tmp_path / "history/step_10.json").read_text())
+    history = json.loads((tmp_path / "history" / f"step_{step}.json").read_text())
     assert history["step_valid_time"] == 2
-    assert history["step_validation_cycle_time"] == 8
-    assert history["step_test_time"] == history["step_plot_time"] == 1
+    assert history["step_validation_cycle_time"] == (8 if run_inference else 4)
+    assert history["step_test_time"] == history["step_plot_time"] == (1 if run_inference else 0)
     assert history["elapsed_training_loop_seconds"] == 900
+    assert history["valid"]["Total"] == 1.0
+    assert run_test.call_count == make_plots.call_count == int(run_inference)
+    assert any(key.startswith(f"step/{sample}/jet_ratio/") for key in history) == run_inference
+    assert any(key.startswith(f"validation/view_truth/sample/{sample}/jet/") for key in history) == run_inference
+    assert any(key.startswith(f"validation/shared_truth/sample/{sample}/jet/") for key in history) == run_inference

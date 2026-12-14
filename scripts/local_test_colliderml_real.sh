@@ -13,6 +13,8 @@ VAL_FREQ="${VAL_FREQ:-$NUM_STEPS}"
 CHECKPOINT_FREQ="${CHECKPOINT_FREQ:-$NUM_STEPS}"
 LOG_FREQ="${LOG_FREQ:-100}"
 GPUS="${GPUS:-1}"
+# Match the production model recipe used below.
+export TFDS_VERSION=1.5.0
 if [[ "$GPUS" == 0 ]]; then
     DTYPE="${DTYPE:-float32}"
     ATTENTION_TYPE="${ATTENTION_TYPE:-math}"
@@ -22,7 +24,7 @@ else
 fi
 SOURCE="${COLLIDERML_SOURCE:-$PWD/local_test_data/detector_comparison/colliderml_source}"
 # Include event limit and conversion/builder code in the cache identity.
-fingerprint=$( { sha256sum mlpf/data/colliderml/*.py mlpf/heptfds/colliderml_utils/*.py mlpf/heptfds/colliderml_pf/ttbar.py scripts/build_colliderml_comparison_tfds.py; printf '%s\n' "$NUM_EVENTS" "$SOURCE"; } | sha256sum | cut -c1-12)
+fingerprint=$( { sha256sum mlpf/data/colliderml/*.py mlpf/data/target_building.py mlpf/heptfds/colliderml_utils/*.py mlpf/heptfds/colliderml_pf/ttbar.py scripts/build_colliderml_comparison_tfds.py; printf '%s\n' "$NUM_EVENTS" "$SOURCE" "$TFDS_VERSION"; } | sha256sum | cut -c1-12)
 RUN_DIR="$PWD/local_test_data/colliderml_real/$fingerprint"
 mkdir -p "$RUN_DIR"
 if [[ ! -f "$SOURCE/provenance.json" ]]; then
@@ -31,6 +33,7 @@ fi
 PARQUET="$RUN_DIR/parquet/train-00000-of-01000.parquet"
 if [[ ! -f "$RUN_DIR/conversion.complete" ]]; then
     "$PYTHON" -m mlpf.data.colliderml.postprocessing --input "$SOURCE" --sample ttbar_pu0 \
+        --assignment majority_energy --merge-policy any \
         --outpath "$RUN_DIR/parquet" --shards 0:1 --num-events "$NUM_EVENTS" > "$RUN_DIR/conversion.log" 2>&1
     touch "$RUN_DIR/conversion.complete"
 fi
@@ -41,7 +44,7 @@ if [[ ! -f "$RUN_DIR/tfds.complete" ]]; then
     touch "$RUN_DIR/tfds.complete"
 fi
 echo "Real ColliderML data and logs: $RUN_DIR"
-"$PYTHON" scripts/validate_colliderml_training_data.py --run-dir "$RUN_DIR" --num-events "$NUM_EVENTS"
+"$PYTHON" scripts/validate_colliderml_training_data.py --run-dir "$RUN_DIR" --num-events "$NUM_EVENTS" --tfds-version "$TFDS_VERSION"
 if [[ "${PREPARE_ONLY:-0}" == 1 ]]; then
     exit 0
 fi

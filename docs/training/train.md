@@ -146,13 +146,13 @@ For sample ordering, weighted groups, and per-group losses, see [Dataset mixing]
 
 ## Input normalization
 
-Track and cluster features span very different ranges: energies from MeV to TeV, track parameters with occasional failed-fit outliers. With `model.input_normalization: true`, the model clips a few track parameters to physical bounds, applies `log1p` to positive, heavy-tailed quantities such as energies and hit counts, and standardizes every column with the mean and standard deviation of the dataset's training split. The release checkpoints and the `pf_fm_*` scenarios use it for all track/cluster models. Hit datasets do not support it.
+Track and cluster features span very different ranges: energies from MeV to TeV, track parameters with occasional failed-fit outliers. With `model.input_normalization: true`, the model clips a few track parameters to physical bounds, applies `log1p` to positive, heavy-tailed quantities such as energies and hit counts, and standardizes every column with the mean and standard deviation of the dataset's training split. The release checkpoints and the `pf_fm_*` scenarios use it for all track/cluster models. Hit inputs do not support it. The [general datasets](../datasets/full.md) support it, and the feature bag, with `full_elements: [track, cluster]`: their tracks and clusters then have the columns of the detector's track/cluster datasets, standardized with the statistics `<detector>_full_<version>.yaml` of the general dataset. See [tracks and clusters](../datasets/full.md#tracks-and-clusters).
 
 ```bash
 ... train --model.input_normalization true
 ```
 
-The statistics are committed per dataset version in `mlpf/model/input_normalization_stats/<dataset>_<version>.yaml` (CMS 2.8.0, CLD and CLIC 3.3.0 and 3.4.0, ColliderML 1.5.0, IDEA 0.1.0–0.5.0, ILD 0.2.0). Training fails with a clear error if the file for a selected version is missing. Compute it for a new version from the full training split:
+The statistics are committed per dataset version in `mlpf/model/input_normalization_stats/<dataset>_<version>.yaml` (CMS 2.8.0, CLD and CLIC 3.3.0 and 3.4.0, ColliderML 1.5.0, IDEA 0.1.0–0.5.0, ILD 0.2.0, and the general datasets `cld_full`, `clic_full`, `ild_full`, `idea_full`, `maia_full` and `colliderml_full` 1.0.0, from a sample of their train events). Training fails with a clear error if the file for a selected version is missing. Compute it for a new version from the full training split:
 
 ```bash
 uv run python3 scripts/compute_input_normalization_stats.py map cld 3.4.0 \
@@ -179,6 +179,8 @@ The `cld_clic_colliderml_feature_bag` scenario compares joint training with and 
 The recommended CLD hit research preset is `pyg-cld-hits-heptv2-set-v1`: a HEPTv2 backbone, a particle-set decoder with global attention, supervised hit grouping, and tracker-neighborhood features. Train it with the `cld_pf_heptv2_default_50k` [scenario](scenarios.md). The [CLD hit-model evidence](../studies/cld_hit_results.md) records the ablations behind this choice.
 
 `pyg-cld-hits-heptv2-sector-set-v1` is an experimental variant in which decoder slots attend only to hits in nearby azimuthal sectors (`model.set_decoder.num_sectors`, default 32, and `sector_neighbors`, default 1). It avoids dense slot-by-hit attention but is not the recommended default.
+
+For FP32 training with a global set decoder, set `model.set_decoder.attention_mode: global-sdpa`. It keeps the same model parameters and attention mask as `global-flash`, which requires BF16 or FP16 on modern NVIDIA GPUs. Use `global-sdpa` in every arm of a controlled precision comparison to keep the decoder backend policy fixed.
 
 HEPTv2 on GPU requires compiled `torch.nn.attention.flex_attention`; the explicit score calculation is used only on CPU. Pad hit counts to a multiple of the HEPTv2 block size. On an allocated GPU, check fused attention and checkpoint replay before a campaign:
 

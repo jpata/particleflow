@@ -12,6 +12,7 @@ import torch
 from torch.optim import AdamW
 
 from mlpf.conf import LRSchedule
+from mlpf.model.losses import FAMOTaskLossWeights
 from mlpf.model.training import restore_checkpoint, restore_loader_states
 from mlpf.model.utils import get_lr_schedule, save_checkpoint
 
@@ -143,49 +144,58 @@ def test_weights_only_checks_keys(checkpoint):
         restore_checkpoint(checkpoint, model, optimizer, lr_schedule, _config(), weights_only=True)
 
 
-@pytest.mark.parametrize("reset", [False, True])
-@pytest.mark.parametrize("calibrated", [False, True], ids=["partial-calibration", "completed-calibration"])
-def test_weights_only_can_recalibrate_task_weights_for_new_data(reset, calibrated):
-    from mlpf.conf import TaskLossWeights
-    from mlpf.model.losses import make_task_loss_weighter
-
-    task_config = TaskLossWeights(calibration_steps=3, epsilon=1e-6, min_weight=0.2, max_weight=9)
+@pytest.mark.parametrize("source_method", ["fixed", "famo", "legacy"])
+@pytest.mark.parametrize("target_method", ["fixed", "famo"])
+def test_weights_only_starts_with_fresh_task_weight_state(source_method, target_method):
     source = torch.nn.Linear(4, 2)
-    source.task_loss_weighter = make_task_loss_weighter(task_config.model_dump())
-    source.task_loss_weighter.weights.fill_(7)
-    source.task_loss_weighter.loss_sums.fill_(11)
-    source.task_loss_weighter.calibration_count.fill_(2)
-    source.task_loss_weighter.calibration_observations.fill_(4)
-    source.task_loss_weighter.calibrated.fill_(calibrated)
-    checkpoint = {"model_state_dict": source.state_dict()}
-    original = {name: value.clone() for name, value in checkpoint["model_state_dict"].items()}
+    if source_method == "famo":
+        source.task_loss_weighter = FAMOTaskLossWeights()
+        source.task_loss_weighter.logits.fill_(7)
+        source.task_loss_weighter.updates.fill_(100)
+    state = source.state_dict()
+    if source_method == "legacy":
+        state["task_loss_weighter.weights"] = torch.arange(7, dtype=torch.float32)
+    checkpoint = {"model_state_dict": state}
+    before = {name: value.clone() for name, value in state.items()}
     target = torch.nn.Linear(4, 2)
-    target.task_loss_weighter = make_task_loss_weighter(TaskLossWeights().model_dump())
-    fresh = make_task_loss_weighter(task_config.model_dump())
-    expected = fresh.state_dict() if reset else source.task_loss_weighter.state_dict()
+    if target_method == "famo":
+        target.task_loss_weighter = FAMOTaskLossWeights(epsilon=1e-6)
 
-    step = restore_checkpoint(
-        checkpoint,
-        target,
-        None,
-        None,
-        _config(reset_task_loss_weights=reset, task_loss_weights=task_config),
-        weights_only=True,
-    )
+    step = restore_checkpoint(checkpoint, target, None, None, _config(), weights_only=True)
 
     assert step == 1
     torch.testing.assert_close(target.weight, source.weight)
     torch.testing.assert_close(target.bias, source.bias)
-    weighter = target.task_loss_weighter
-    torch.testing.assert_close(weighter.state_dict(), expected)
-    if reset:
-        for setting in task_config.model_dump():
-            assert getattr(weighter, setting) == getattr(fresh, setting)
-    torch.testing.assert_close(checkpoint["model_state_dict"], original)
+    if target_method == "famo":
+        assert target.task_loss_weighter.epsilon == 1e-6
+        torch.testing.assert_close(target.task_loss_weighter.state_dict(), FAMOTaskLossWeights().state_dict())
+    else:
+        assert all(not key.startswith("task_loss_weighter.") for key in target.state_dict())
+    torch.testing.assert_close(checkpoint["model_state_dict"], before)
 
 
-def test_full_resume_rejects_task_weight_reset(checkpoint):
+def test_full_resume_preserves_famo_state(checkpoint):
     checkpoint, _ = checkpoint
     model, optimizer, schedule = _setup(lr=1e-3)
-    with pytest.raises(ValueError, match="requires load_weights_only"):
-        restore_checkpoint(checkpoint, model, optimizer, schedule, _config(reset_task_loss_weights=True))
+    model.task_loss_weighter = FAMOTaskLossWeights()
+    famo = FAMOTaskLossWeights()
+    famo.logits.fill_(7)
+    famo.updates.fill_(100)
+    checkpoint["model_state_dict"].update({f"task_loss_weighter.{k}": v for k, v in famo.state_dict().items()})
+
+    assert restore_checkpoint(checkpoint, model, optimizer, schedule, _config()) == SAVED_STEP + 1
+    torch.testing.assert_close(model.task_loss_weighter.state_dict(), famo.state_dict())
+
+
+@pytest.mark.parametrize("source_method,target_method", [("legacy", "fixed"), ("famo", "fixed"), ("fixed", "famo")])
+def test_full_resume_rejects_changed_task_objective(checkpoint, source_method, target_method):
+    checkpoint, _ = checkpoint
+    model, optimizer, schedule = _setup(lr=1e-3)
+    if source_method == "legacy":
+        checkpoint["model_state_dict"]["task_loss_weighter.weights"] = torch.ones(7)
+    if source_method == "famo":
+        checkpoint["model_state_dict"].update({f"task_loss_weighter.{k}": v for k, v in FAMOTaskLossWeights().state_dict().items()})
+    if target_method == "famo":
+        model.task_loss_weighter = FAMOTaskLossWeights()
+    with pytest.raises(ValueError, match="use --load_weights_only true"):
+        restore_checkpoint(checkpoint, model, optimizer, schedule, _config())

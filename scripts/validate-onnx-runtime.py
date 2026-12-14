@@ -56,6 +56,22 @@ def load_inputs(path, session):
     return feeds, valid
 
 
+def output_error(name, target, value, valid, *, atol, rtol):
+    if value.shape != target.shape or value.shape[:2] != valid.shape:
+        raise ValueError(f"{name}: output shape {value.shape} does not match reference {target.shape} and mask {valid.shape}")
+    finite = bool(np.isfinite(target).all() and np.isfinite(value).all())
+    padded_zero = bool((value[~valid] == 0).all())
+    delta = np.abs(value[valid].astype(np.float32) - target[valid].astype(np.float32)) if finite else None
+    close = finite and padded_zero and bool(np.allclose(value[valid], target[valid], atol=atol, rtol=rtol))
+    result = {"finite": finite, "padded_zero": padded_zero, "close": close, "max_abs_error": float(delta.max()) if finite else None}
+    if name == "momentum" and delta is not None and delta.shape[-1] == 5:
+        result["components"] = {
+            feature: {"max_abs_error": float(column.max()), "p99_abs_error": float(np.quantile(column, 0.99))}
+            for feature, column in zip(("pt", "eta", "sin_phi", "cos_phi", "energy"), delta.T, strict=True)
+        }
+    return result
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--model", type=Path, required=True)
@@ -65,6 +81,7 @@ def main():
     parser.add_argument("--outdir", type=Path, required=True)
     parser.add_argument("--atol", type=float, default=2e-3)
     parser.add_argument("--rtol", type=float, default=3e-3)
+    parser.add_argument("--reference-from-inputs", action="store_true", help="Compare against PyTorch outputs saved in an export checkpoint bundle")
     parser.add_argument("--require-full-gpu", action="store_true", help="Fail if the profile contains any CPU compute nodes")
     args = parser.parse_args()
     provider = {"cpu": "CPUExecutionProvider", "cuda": "CUDAExecutionProvider", "migraphx": "MIGraphXExecutionProvider"}[args.provider]
@@ -87,14 +104,23 @@ def main():
         session = ort.InferenceSession(str(args.model), options, providers=[(provider, provider_options)])
     if provider not in session.get_providers():
         raise RuntimeError(f"Requested {provider}, session fell back to {session.get_providers()}")
-    cpu_options = ort.SessionOptions()
-    cpu_options.intra_op_num_threads = 1
-    reference = ort.InferenceSession(str(args.model), cpu_options, providers=["CPUExecutionProvider"])
+    if not args.reference_from_inputs:
+        cpu_options = ort.SessionOptions()
+        cpu_options.intra_op_num_threads = 1
+        reference = ort.InferenceSession(str(args.model), cpu_options, providers=["CPUExecutionProvider"])
+    output_names = [output.name for output in session.get_outputs()]
     results = []
     passed = True
     for path in args.inputs:
         feeds, valid = load_inputs(path, session)
-        expected = reference.run(None, feeds)
+        if args.reference_from_inputs:
+            with np.load(path, allow_pickle=False) as data:
+                missing = set(output_names).difference(data.files)
+                if missing:
+                    raise ValueError(f"{path}: missing saved reference outputs {sorted(missing)}")
+                expected = [data[name] for name in output_names]
+        else:
+            expected = reference.run(None, feeds)
         start = time.perf_counter()
         session.run(None, feeds)  # includes compilation for a new MIGraphX shape
         cold = time.perf_counter() - start
@@ -102,12 +128,9 @@ def main():
         actual = session.run(None, feeds)
         elapsed = time.perf_counter() - start
         errors = {}
-        for output, target, value in zip(session.get_outputs(), expected, actual):
-            target, value = target[valid].astype(np.float32), value[valid].astype(np.float32)
-            finite = bool(np.isfinite(target).all() and np.isfinite(value).all())
-            close = finite and bool(np.allclose(target, value, atol=args.atol, rtol=args.rtol))
-            errors[output.name] = {"finite": finite, "close": close, "max_abs_error": float(np.max(np.abs(target - value))) if finite else None}
-            passed &= close
+        for name, target, value in zip(output_names, expected, actual, strict=True):
+            errors[name] = output_error(name, target, value, valid, atol=args.atol, rtol=args.rtol)
+            passed &= errors[name]["close"]
         results.append(
             {
                 "inputs": str(path),
@@ -131,6 +154,7 @@ def main():
         "plugin_versions": plugin_versions,
         "model": str(args.model),
         "provider": provider,
+        "reference": "saved-pytorch" if args.reference_from_inputs else "ort-cpu",
         "provider_options": session.get_provider_options(),
         "profile": profile,
         "profile_node_calls": dict(nodes),

@@ -234,7 +234,7 @@ def export_mlpf(model, features, mask, path, *, source_id=None, attention_format
         if source_id is None or source_id.dtype != torch.int64 or source_id.shape != features.shape[:1]:
             raise ValueError("Normalized export requires source_id: int64[B], one dataset source per event")
         versions = model.input_normalization.versions
-        allowed = source_id.new_tensor([SOURCE_IDS[name] for name in versions])
+        allowed = source_id.new_tensor([SOURCE_IDS[name.removesuffix("_full")] for name in versions])
         if not torch.isin(source_id, allowed).all():
             raise ValueError("Export source_id must select a dataset with configured normalization statistics")
         source_id = source_id.to(features.device)
@@ -279,16 +279,19 @@ def export_mlpf(model, features, mask, path, *, source_id=None, attention_format
         elif compute_dtype is not None:
             _lower_elu_for_cuda(graph)
         finalize_export(graph, attention_format, attention_dtype, output_widths=widths)
+        metadata = {prop.key: prop.value for prop in graph.metadata_props}
+        if getattr(getattr(model, "config", None), "quantization", "none") == "int8":
+            metadata["projection_quantization"] = "int8-matmul"
         if uses_normalization:
             import json
 
-            metadata = {prop.key: prop.value for prop in graph.metadata_props}
             metadata.update(
                 input_normalization=json.dumps(
-                    {SOURCE_IDS[name]: {"dataset": name, "version": version} for name, version in versions.items()}, sort_keys=True
+                    {SOURCE_IDS[name.removesuffix("_full")]: {"dataset": name, "version": version} for name, version in versions.items()},
+                    sort_keys=True,
                 ),
                 source_id_contract="int64[B]; one source per event, from the input_normalization metadata; no external feature normalization",
             )
-            onnx.helper.set_model_props(graph, metadata)
+        onnx.helper.set_model_props(graph, metadata)
         onnx.checker.check_model(graph, full_check=True)
         onnx.save(graph, str(path))

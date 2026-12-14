@@ -3,6 +3,7 @@ import os
 import random
 import resource
 import math
+from pathlib import Path
 from types import SimpleNamespace
 
 import numpy as np
@@ -34,7 +35,17 @@ except Exception as e:
 
 
 class TFDSDataSource:
-    def __init__(self, ds, sort, pad_to_multiple=None, feature_dim=None, max_open_readers=None, build_target_set=False, full_elements=None):
+    def __init__(
+        self,
+        ds,
+        sort,
+        pad_to_multiple=None,
+        feature_dim=None,
+        max_open_readers=None,
+        build_target_set=False,
+        full_elements=None,
+        include_full_truth=False,
+    ):
         self.ds = ds
         tmp = self.ds.dataset_info
         self.ds.dataset_info = SimpleNamespace()
@@ -47,6 +58,7 @@ class TFDSDataSource:
         self.max_open_readers = max_open_readers
         self.build_target_set = build_target_set
         self.full_elements = tuple(full_elements) if full_elements is not None else DEFAULT_FULL_ELEMENTS
+        self.include_full_truth = include_full_truth
 
     def _close_extra_readers(self):
         # ArrayRecordDataSource caches one reader per shard file forever, so the
@@ -75,9 +87,11 @@ class TFDSDataSource:
         records = self.ds.data_source.__getitems__(item)
         self._close_extra_readers()
 
-        ret = [self.ds.dataset_info.features.deserialize_example_np(record, decoders=self.ds.decoders) for record in records]
-        assert len(ret) == 1
-        ret = ret[0]
+        assert len(records) == 1
+        return self.decode_record(records[0], item)
+
+    def decode_record(self, record, item=None):
+        ret = self.ds.dataset_info.features.deserialize_example_np(record, decoders=self.ds.decoders)
         ds_name = self.ds.dataset_info.name
         ret["sample_name"] = ds_name
         ret["source_id"] = np.int64(dataset_source_id(ds_name))
@@ -86,8 +100,20 @@ class TFDSDataSource:
         if is_full_example(ret):
             # Training on full datasets uses the set output mode (MLPFConfig rejects other modes);
             # analysis readers without a target set still get X, ytarget and ylabel.
-            raw_keys = [key for key in ret if key.startswith(("X_", "ylabel_"))] + ["ytarget_particles", "target_instances"]
+            raw_keys = [key for key in ret if key.startswith(("X_", "ylabel_"))] + ["target_instances"]
+            if not self.include_full_truth:
+                raw_keys.append("ytarget_particles")
             ret.update(materialize_full_example(ret, self.full_elements))
+            if ds_name.startswith("colliderml_") and "hit_tracker" in self.full_elements:
+                # ColliderML 1.0.0 stores tracker hit positions with empty angular columns.
+                features = ret["X"]
+                tracker_code = self.full_elements.index("hit_tracker") + 1
+                missing = (features[:, 0] == tracker_code) & (features[:, 3:5] == 0).all(axis=1)
+                x, y, z = features[missing, 6:9].T
+                rho = np.hypot(x, y)
+                features[missing, 2] = np.arcsinh(np.divide(z, rho, out=np.zeros_like(z), where=rho > 0))
+                features[missing, 3] = np.divide(y, rho, out=np.zeros_like(y), where=rho > 0)
+                features[missing, 4] = np.divide(x, rho, out=np.zeros_like(x), where=rho > 0)
             for key in raw_keys:
                 ret.pop(key, None)
             # Hit-only selections are indistinguishable from the legacy hit inputs for
@@ -214,13 +240,18 @@ class PFDataset:
         max_open_readers=None,
         build_target_set=False,
         full_elements=None,
+        include_full_truth=False,
+        valid_test_split=False,
     ):
         """
         Args
             data_dir: path to tensorflow_datasets (e.g. `../data/tensorflow_datasets/`)
             name: sample and version (e.g. `clic_edm_ttbar_pf:1.5.0`)
-            split: "train" or "test" (if "valid" then will use "test")
+            split: "train", "valid" or "test"; "valid" and "test" both read the TFDS "test" split
+            valid_test_split: if True, "valid" reads the even-indexed and "test" the odd-indexed events of the TFDS "test" split
+            num_samples: keep the first num_samples events (of the selected half)
         """
+        requested_split = split
         if split == "valid":
             split = "test"
 
@@ -242,10 +273,18 @@ class PFDataset:
             max_open_readers=max_open_readers,
             build_target_set=build_target_set,
             full_elements=full_elements,
+            include_full_truth=include_full_truth,
         )
 
-        if num_samples and num_samples < len(self.ds):
-            self.ds = torch.utils.data.Subset(self.ds, range(num_samples))
+        indices = range(len(self.ds))
+        if valid_test_split and requested_split in ("valid", "test"):
+            indices = indices[0::2] if requested_split == "valid" else indices[1::2]
+            if not indices:
+                raise ValueError(f"{name}: the {requested_split} half of {len(self.ds)} held-out events is empty")
+        if num_samples and num_samples < len(indices):
+            indices = indices[:num_samples]
+        if len(indices) < len(self.ds):
+            self.ds = torch.utils.data.Subset(self.ds, indices)
 
     def __len__(self):
         return len(self.ds)
@@ -260,6 +299,8 @@ class PFBatch:
         self.X = kwargs["X"]
         self.ytarget = kwargs.get("ytarget")
         self.ytarget_set = kwargs.get("ytarget_set")
+        # Physical units and original classes, unlike the view-specific ytarget_set.
+        self.ytarget_particles = kwargs.get("ytarget_particles")
         # per-element truth labels of full datasets (mlpf.data.full_targets.LABEL_FEATURES)
         self.ylabel = kwargs.get("ylabel")
         self.ytarget_pt_orig = kwargs.get("ytarget_pt_orig", None)
@@ -517,7 +558,7 @@ class ResumableSampler(torch.utils.data.Sampler):
 class InterleavedIterator(object):
     """Will combine DataLoaders of different lengths and batch sizes."""
 
-    def __init__(self, data_loaders, names=None):
+    def __init__(self, data_loaders, names=None, valid_test_split=False):
         _logger.info(f"Creating InterleavedIterator with {len(data_loaders)} data loaders.")
         self.data_loaders = data_loaders
         self.names = list(names) if names is not None else [str(i) for i in range(len(data_loaders))]
@@ -539,6 +580,7 @@ class InterleavedIterator(object):
         self.cur_index = 0
         self.batches_yielded_per_loader = [0] * len(self.data_loaders)
         self.name = ""
+        self.valid_test_split = valid_test_split
 
         _logger.debug(f"InterleavedIterator at {self.cur_index}/{len(self.loader_ds_indices)}")
 
@@ -587,10 +629,14 @@ class InterleavedIterator(object):
         return len(self.loader_ds_indices)
 
     def state_dict(self):
-        return {
+        state = {
             "cur_index": self.cur_index,
             "batches_yielded_per_loader": self.batches_yielded_per_loader,
         }
+        if self.valid_test_split:
+            # records that this loader read only the validation half, checked when a checkpoint is loaded
+            state["valid_test_split"] = True
+        return state
 
     def load_state_dict(self, state_dict):
         self.cur_index = state_dict["cur_index"]
@@ -629,7 +675,7 @@ class WeightedMixIterator(object):
     weights (scheduled). Resuming with other weights resets scheduled, so the new shares apply from then on.
     """
 
-    def __init__(self, data_loaders, weights=None, names=None, world_size=1):
+    def __init__(self, data_loaders, weights=None, names=None, world_size=1, microbatches_per_step=1, validate_resume_layout=False):
         _logger.info(f"Creating WeightedMixIterator with {len(data_loaders)} data loaders.")
         self.data_loaders = data_loaders
         self.lens = [len(dl) for dl in data_loaders]
@@ -638,6 +684,16 @@ class WeightedMixIterator(object):
             raise ValueError(f"got {len(self.weights)} weights for {len(data_loaders)} data loaders")
         self.names = list(names) if names is not None else [str(i) for i in range(len(data_loaders))]
         self.events_per_batch = [dl.batch_size * world_size for dl in data_loaders]  # summed over ranks
+        self.microbatches_per_step = microbatches_per_step
+        self.resume_layout = (
+            {
+                "world_size": world_size,
+                "batch_sizes": [dl.batch_size for dl in data_loaders],
+                "microbatches_per_step": microbatches_per_step,
+            }
+            if validate_resume_layout
+            else None
+        )
         self.active = [i for i, n in enumerate(self.lens) if n > 0]
         for i, n in enumerate(self.lens):
             if n == 0:
@@ -664,8 +720,9 @@ class WeightedMixIterator(object):
     def _start(self, i):
         """A fresh iterator for group i, from its current epoch and batch."""
         loader = self.data_loaders[i]
-        loader.sampler.set_epoch(self.epochs[i])
-        loader.sampler.load_state_dict({"start_index": self.batches_in_epoch[i] * loader.batch_size})
+        sampler = loader.dataset if isinstance(loader.dataset, torch.utils.data.IterableDataset) else loader.sampler
+        sampler.set_epoch(self.epochs[i])
+        sampler.load_state_dict({"start_index": self.batches_in_epoch[i] * loader.batch_size})
         self.iterators[i] = iter(loader)
 
     def _next_from(self, i):
@@ -681,16 +738,24 @@ class WeightedMixIterator(object):
             return next(self.iterators[i])
 
     def __next__(self):
+        return self.next_update(1)[0]
+
+    def next_update(self, num_microbatches):
+        """Pick a group once per update and consume all its microbatches."""
+        if num_microbatches < 1:
+            raise ValueError("An update must contain at least one microbatch")
         if not self.active:
             raise RuntimeError(f"WeightedMixIterator {self.name}: every data loader is empty")
         pick = next_group([self.scheduled[i] for i in self.active], [self.weights[i] for i in self.active])
         i = self.active[pick]
-        batch = self._next_from(i)
+        batches = []
+        for _ in range(num_microbatches):
+            batches.append(self._next_from(i))
+            self.batches_in_epoch[i] += 1
         self.scheduled[i] += 1
-        self.batches_in_epoch[i] += 1
         self.last_loader_index = i
         _logger.debug(f"WeightedMixIterator {self.name}: group {self.names[i]} batch {self.batches_in_epoch[i]} of epoch {self.epochs[i]}")
-        return batch
+        return batches
 
     def __len__(self):
         # batches in one pass over every group; the iterator itself never ends
@@ -702,10 +767,10 @@ class WeightedMixIterator(object):
         lines = []
         for i in range(len(self.data_loaders)):
             share = self.weights[i] / total if i in self.active else 0.0
-            passes = num_steps * share / self.lens[i] if self.lens[i] else 0.0
+            passes = num_steps * share * self.microbatches_per_step / self.lens[i] if self.lens[i] else 0.0
             lines.append(
                 f"{self.names[i]}: weight={self.weights[i]:g} step_share={share:.3f} batches_per_epoch={self.lens[i]} "
-                f"events_per_step={self.events_per_batch[i]} expected_passes_in_{num_steps}_steps={passes:.2f}"
+                f"events_per_step={self.events_per_batch[i] * self.microbatches_per_step} expected_passes_in_{num_steps}_steps={passes:.2f}"
             )
         return lines
 
@@ -721,14 +786,19 @@ class WeightedMixIterator(object):
         return out
 
     def state_dict(self):
-        return {
+        state = {
             "batches_in_epoch": list(self.batches_in_epoch),
             "epochs": list(self.epochs),
             "scheduled": list(self.scheduled),
             "weights": list(self.weights),
         }
+        if self.resume_layout is not None:
+            state["accumulation_layout"] = self.resume_layout.copy()
+        return state
 
     def load_state_dict(self, state_dict):
+        if self.resume_layout != state_dict.get("accumulation_layout"):
+            raise ValueError("Cannot restore the training sampler with a changed accumulation layout; use a fresh sampler")
         if "loader_state_dict" in state_dict:
             # checkpoint from the earlier EndlessIterator(InterleavedIterator): one shared epoch
             in_epoch = list(state_dict["loader_state_dict"]["batches_yielded_per_loader"])
@@ -767,16 +837,92 @@ def set_worker_sharing_strategy(worker_id: int) -> None:
         pass
 
 
-def _train_mix_iterator(physical_groups, data_loaders, world_size):
+def _train_mix_iterator(physical_groups, data_loaders, world_size, config):
     """WeightedMixIterator over the train groups, with their configured weights (all or none, see MLPFConfig)."""
     names = list(physical_groups)
     weights = [physical_groups[name].weight for name in names]
-    return WeightedMixIterator(data_loaders, weights=None if weights[0] is None else weights, names=names, world_size=world_size)
+    return WeightedMixIterator(
+        data_loaders,
+        weights=None if weights[0] is None else weights,
+        names=names,
+        world_size=world_size,
+        microbatches_per_step=config.gradient_accumulation_steps,
+        validate_resume_layout=config.normalize_effective_batch or config.gradient_accumulation_steps > 1,
+    )
+
+
+def _group_train_fraction(physical_ds, config):
+    return config.train_fraction if physical_ds.train_fraction is None else physical_ds.train_fraction
+
+
+def _train_subset_indices(num_events, fraction, seed, sample_name, split_config):
+    rng = np.random.default_rng([seed, *f"{sample_name}/{split_config}".encode()])
+    size = max(1, math.floor(num_events * fraction))
+    return np.sort(rng.permutation(num_events)[:size]).tolist()
+
+
+def _stream_training_loader(physical_ds, world_size, rank, config):
+    from mlpf.model.tfds_stream import ArrayRecordStreamDataset, StreamShard
+
+    if config.ntrain is not None or _group_train_fraction(physical_ds, config) != 1.0:
+        raise ValueError("sequential-stream needs full training shards; select TFDS configs instead of ntrain or train_fraction")
+    shards, decoders = [], []
+    for sample_name, sample in physical_ds.samples.items():
+        root = Path(config.data_dir_for(sample_name))
+        for split_config in sample.splits:
+            folder_parts = (sample_name, str(split_config), sample.version)
+            builder = tfds.builder_from_directory(root.joinpath(*folder_parts))
+            if builder.info.file_format != tfds.core.FileFormat.ARRAY_RECORD:
+                raise ValueError(f"{sample_name}/{split_config}: sequential-stream expects ArrayRecord")
+            decoder = TFDSDataSource(
+                SimpleNamespace(dataset_info=builder.info, decoders=None),
+                sort=config.sort_data,
+                pad_to_multiple=config.pad_to_multiple_elements,
+                feature_dim=config.input_dim,
+                build_target_set=config.model.output_mode == OutputMode.SET,
+                full_elements=config.full_elements,
+            )
+            for instruction in builder.info.splits["train"].file_instructions:
+                if instruction.skip or instruction.take != instruction.examples_in_shard:
+                    raise ValueError("sequential-stream expects whole training shards")
+                parts = (*folder_parts, Path(instruction.filename).name)
+                shards.append(StreamShard(root.joinpath(*parts), parts, instruction.take, len(decoders)))
+            decoders.append(decoder.decode_record)
+    batch_size = physical_ds.batch_size * config.gpu_batch_multiplier
+    rank_index = rank if isinstance(rank, int) else 0
+    dataset = ArrayRecordStreamDataset(
+        shards,
+        decoders,
+        rank=rank_index,
+        world_size=world_size,
+        num_workers=config.num_workers,
+        batch_size=batch_size,
+        seed=config.seed,
+        webdav_url=config.train_webdav_url,
+    )
+    per_particle_keys = ["X", "ytarget"]
+    if config.model.output_mode == OutputMode.SET:
+        per_particle_keys.append("ytarget_set")
+    if any(sample_name.endswith("_full") for sample_name in physical_ds.samples):
+        per_particle_keys.append("ylabel")
+    _logger.info(f"Sequential training stream: {len(shards)} whole shards, {len(dataset)} events per rank, WebDAV={bool(config.train_webdav_url)}")
+    worker_kwargs = dict(prefetch_factor=config.prefetch_factor, worker_init_fn=set_worker_sharing_strategy) if config.num_workers else {}
+    return torch.utils.data.DataLoader(
+        dataset,
+        batch_size=batch_size,
+        collate_fn=Collater(per_particle_keys, ["genmet", "source_id", "input_type_id"]),
+        num_workers=config.num_workers,
+        drop_last=True,
+        generator=torch.Generator().manual_seed(config.seed + 10_000 * rank_index),
+        **worker_kwargs,
+    )
 
 
 def get_interleaved_dataloaders(world_size, rank, config: MLPFConfig, use_cuda, use_ray, shuffle_train=True):
     loaders = {}
     samplers = {}
+    if config.train_webdav_url and config.sampler_mode != DatasetSamplerMode.SEQUENTIAL_STREAM:
+        raise ValueError("train_webdav_url requires sampler_mode=sequential-stream")
     # build train, valid dataset and dataloaders
     for split in ["train", "valid"]:
         loaders[split] = []
@@ -784,11 +930,18 @@ def get_interleaved_dataloaders(world_size, rank, config: MLPFConfig, use_cuda, 
         dataset_config = getattr(config, f"{split}_dataset")
         if dataset_config is None:
             continue
-        subset_rng = np.random.default_rng(config.seed) if split == "train" and config.train_fraction < 1.0 else None
 
         for type_ in dataset_config[config.dataset.value]:
             dataset = []
             physical_ds = dataset_config[config.dataset.value][type_]
+            if split == "train" and config.sampler_mode == DatasetSamplerMode.SEQUENTIAL_STREAM:
+                loader = _stream_training_loader(physical_ds, world_size, rank, config)
+                loaders[split].append(loader)
+                samplers[split].append(loader.dataset)
+                continue
+            train_fraction = _group_train_fraction(physical_ds, config) if split == "train" else 1.0
+            full_samples = {name for name in physical_ds.samples if name.endswith("_full")}
+            include_full_truth = split == "valid" and config.validation_particle_metrics
             for sample_name, sample in physical_ds.samples.items():
                 version = sample.version
                 split_configs = sample.splits
@@ -814,16 +967,18 @@ def get_interleaved_dataloaders(world_size, rank, config: MLPFConfig, use_cuda, 
                         max_open_readers=config.max_open_readers,
                         build_target_set=config.model.output_mode == OutputMode.SET,
                         full_elements=config.full_elements,
+                        include_full_truth=include_full_truth and sample_name in full_samples,
+                        valid_test_split=config.valid_test_split,
                     ).ds
 
-                    if subset_rng is not None:
-                        # Take a prefix of the same seeded permutation for every fraction.
-                        size = max(1, math.floor(len(ds) * config.train_fraction))
-                        indices = np.sort(subset_rng.permutation(len(ds))[:size]).tolist()
-                        ds = torch.utils.data.Subset(ds, indices)
+                    if train_fraction < 1.0:
+                        ds = torch.utils.data.Subset(ds, _train_subset_indices(len(ds), train_fraction, config.seed, sample_name, split_config))
 
                     if (rank == 0) or (rank == "cpu"):
-                        _logger.info(f"{split}_dataset: {sample_name}, {len(ds)}", color="blue")
+                        _logger.info(
+                            f"{split}_dataset: {sample_name}, {len(ds)}" + (f" (train_fraction={train_fraction:g})" if train_fraction < 1.0 else ""),
+                            color="blue",
+                        )
 
                     dataset.append(ds)
             dataset = torch.utils.data.ConcatDataset(dataset)
@@ -850,8 +1005,10 @@ def get_interleaved_dataloaders(world_size, rank, config: MLPFConfig, use_cuda, 
             per_particle_keys = ["X", "ytarget"]
             if config.model.output_mode == OutputMode.SET:
                 per_particle_keys.append("ytarget_set")
-            if any(sample_name.endswith("_full") for sample_name in physical_ds.samples):
+            if full_samples:
                 per_particle_keys.append("ylabel")
+                if include_full_truth:
+                    per_particle_keys.append("ytarget_particles")
             loader_generator = torch.Generator()
             rank_index = int(rank) if isinstance(rank, int) else 0
             split_offset = 0 if split == "train" else 1000
@@ -888,12 +1045,14 @@ def get_interleaved_dataloaders(world_size, rank, config: MLPFConfig, use_cuda, 
             samplers[split].append(sampler)
 
         if split == "train":
-            loaders[split] = _train_mix_iterator(dataset_config[config.dataset.value], loaders[split], world_size)
+            loaders[split] = _train_mix_iterator(dataset_config[config.dataset.value], loaders[split], world_size, config)
             if (rank == 0) or (rank == "cpu"):
                 for line in loaders[split].describe(config.num_steps):
                     _logger.info(f"train mix: {line}")
         else:
-            loaders[split] = InterleavedIterator(loaders[split], names=list(dataset_config[config.dataset.value]))
+            loaders[split] = InterleavedIterator(
+                loaders[split], names=list(dataset_config[config.dataset.value]), valid_test_split=config.valid_test_split
+            )
         loaders[split].name = split
 
     return loaders, samplers

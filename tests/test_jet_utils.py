@@ -5,6 +5,7 @@ from types import SimpleNamespace
 import awkward as ak
 import numpy as np
 import pytest
+import torch
 
 from mlpf.conf import Dataset, JET_CONFIG, JetConfig
 from mlpf.jet_utils import get_jet_config, jet_matching_metrics, match_jets
@@ -136,3 +137,55 @@ def test_jet_response_metrics_uses_both_collection_denominators():
     assert metrics["angular_fake_rate"] == pytest.approx(2 / 4)
     assert metrics["response_qualified_recall"] == pytest.approx(1 / 3)
     assert metrics["response_qualified_precision"] == pytest.approx(1 / 4)
+
+
+@pytest.mark.parametrize("include_full_truth", [True, False])
+def test_inference_logs_shared_truth_jet_denominator(tmp_path, monkeypatch, include_full_truth):
+    from mlpf.conf import OutputMode
+    from mlpf.model import inference
+    from mlpf.model.PFDataset import PFBatch
+    from mlpf.model.training import _jet_validation_scalars
+    from mlpf.model.utils import unpack_target
+
+    # One predicted jet, plus an unpredicted photon far from the charged target.
+    physical = torch.zeros(1, 2, 14)
+    physical[0, :, 0] = torch.tensor([1, 3])
+    physical[0, :, 2] = torch.tensor([20.0, 10.0])
+    physical[0, :, 3] = torch.tensor([0.2, 0.3])
+    physical[0, :, 6] = physical[0, :, 2] * physical[0, :, 3].cosh()
+    physical[0, 0, 5] = physical[0, 1, 4] = 1.0
+    predictions = unpack_target(physical[:, :1], None)
+    view = physical[:, :1].clone()
+    view[..., [2, 6]] = view[..., [2, 6]].log()
+    batch = PFBatch(
+        X=torch.ones(1, 1, 15),
+        ytarget_set=view,
+        ytarget_particles=physical if include_full_truth else None,
+        ycand=torch.zeros_like(view),
+        genmet=torch.zeros(1),
+        genjets=torch.zeros(1, 0, 4),
+    )
+    model = SimpleNamespace(output_mode=OutputMode.SET, predict_particles=lambda *args, **kwargs: predictions)
+    sample = "maia_edm_ttbar_full" if include_full_truth else "maia_edm_ttbar_hits"
+    (tmp_path / "preds" / sample).mkdir(parents=True)
+    ds = Dataset.MAIA
+    inference.predict_one_batch(None, model, 0, batch, "cpu", *get_jet_config(ds), tmp_path, "", sample)
+
+    monkeypatch.setattr(inference, "plot_num_elements", lambda *a, **k: None)
+    monkeypatch.setattr(inference, "plot_jets", lambda *a, **k: None)
+    monkeypatch.setattr(
+        inference,
+        "plot_jet_ratio",
+        lambda yvals, **k: {"jet_ratio_target_to_pred_pt": jet_response_metrics(yvals, "target", "pred")},
+    )
+    metrics = _jet_validation_scalars(inference.make_plots(tmp_path, sample, ds), sample)
+    assert metrics[f"step/{sample}/jet_ratio/jet_ratio_target_to_pred_pt/angular_recall"] == 1.0
+    if include_full_truth:
+        shared = f"validation/shared_truth/sample/{sample}/jet"
+        assert metrics[f"{shared}/num_reference_jets"] == 2
+        assert metrics[f"{shared}/angular_recall"] == 0.5
+        assert metrics[f"{shared}/response_qualified_f1"] == pytest.approx(2 / 3)
+        assert metrics[f"{shared}/med"] == pytest.approx(1.0)
+        assert metrics[f"validation/view_truth/sample/{sample}/jet/num_reference_jets"] == 1
+    else:
+        assert not any("shared_truth" in tag or "view_truth" in tag for tag in metrics)

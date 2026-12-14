@@ -41,12 +41,12 @@ assert len(_X_FEATURES) == 17
 
 # versions whose targets need a specific converter setting, as recorded in the parquet metadata
 # (postprocessing._assignment_tag): the build refuses parquet written with another setting
-TARGET_ASSIGNMENT = {"1.6.0": b"majority_deposit+same_origin-v1"}
+TARGET_ASSIGNMENT = {"1.5.0": b"majority_energy-v1", "1.6.0": b"majority_deposit+same_origin-v1"}
 RELEASE_NOTE_1_6_0 = (
     "Deposit-greedy cluster assignment, now the converter default (--assignment majority_deposit --merge-policy "
     "same_origin): a trackless particle keeps the cluster holding most of its deposit instead of being moved to make "
     "room for a particle that barely deposited there, and particles left without an input merge only into a target of "
-    "the same origin (hard scatter / pileup), otherwise dropped, so ispu is binary."
+    "the same origin (hard scatter / pileup), otherwise dropped, so ispu is binary. Examples are keyed by source event ID."
 )
 
 
@@ -57,10 +57,11 @@ def check_target_assignment(manual_dir: Path, expected: bytes) -> None:
     files = sorted(Path(manual_dir).glob("*.parquet"))
     bad = [f.name for f in files if (pq.read_metadata(f).metadata or {}).get(b"mlpf.target_assignment") != expected]
     if bad:
+        assignment, _, merge_policy = expected.decode().removesuffix("-v1").partition("+")
         raise ValueError(
             f"{len(bad)} of {len(files)} parquet files in {manual_dir} were not converted with target assignment "
-            f"{expected.decode()} (e.g. {bad[0]}); reconvert them with the converter defaults "
-            "(--assignment majority_deposit --merge-policy same_origin)"
+            f"{expected.decode()} (e.g. {bad[0]}); reconvert them with "
+            f"--assignment {assignment} --merge-policy {merge_policy or 'any'}"
         )
 
 
@@ -124,7 +125,7 @@ class CollidermlTtbarNopuPf(tfds.core.GeneratorBasedBuilder):
         expected = TARGET_ASSIGNMENT.get(str(self.version))
         if expected is not None:
             check_target_assignment(Path(dl_manager.manual_dir), expected)
-        return split_sample(Path(dl_manager.manual_dir), self.builder_config, num_splits=NUM_SPLITS)
+        return split_sample(Path(dl_manager.manual_dir), self.builder_config, num_splits=NUM_SPLITS, gen_fn=self._generate_examples)
 
     def _generate_examples(self, files):
-        return generate_examples(files)
+        return generate_examples(files, stable_event_keys=str(self.version) == "1.6.0")

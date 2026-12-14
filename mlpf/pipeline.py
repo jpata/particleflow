@@ -232,17 +232,18 @@ def main():
 
     # Load Spec and Build Config using the new Pydantic-based system
     config_obj = MLPFConfig.from_spec(args.spec_file, args.model_name, args.production_name, args, extra_args)
-    config = config_obj.model_dump()
+    if config_obj.device_microbatch_policy is not None and cmd in (Command.RAY_TRAIN, Command.RAY_HPO):
+        raise ValueError("Device microbatch lookup is supported by the native train command")
+    if config_obj.gpu_requirement is not None and cmd in (Command.RAY_TRAIN, Command.RAY_HPO):
+        raise ValueError("Fixed execution-layout GPU checks are supported by the native train command")
+    if cmd == Command.TRAIN and config_obj.gpu_requirement is not None:
+        from mlpf.runtime_batching import DeviceMicrobatchError, validate_runtime_gpu_requirement
 
-    logging.getLogger().info("Final configuration (dot-notation):")
-    flat_config = config_obj.flatten_config()
-    for k in sorted(flat_config.keys()):
-        logging.getLogger().info(f"  --{k} {flat_config[k]}")
-
-    # --- Main logic based on sub-command ---
-    if cmd == Command.RAY_HPO:
-        run_hpo(config, args, loglevel=loglevel)
-    else:
+        try:
+            validate_runtime_gpu_requirement(config_obj.gpus, config_obj.gpu_requirement)
+        except DeviceMicrobatchError as error:
+            raise SystemExit(str(error)) from None
+    if cmd != Command.RAY_HPO:
         experiment_dir = args.experiment_dir
         if experiment_dir is None:
             # Use model_name and production_name for prefix if available
@@ -251,6 +252,24 @@ def main():
                 prefix=prefix,
                 experiments_dir=args.experiments_dir if args.experiments_dir else "experiments",
             )
+        if cmd == Command.TRAIN and config_obj.device_microbatch_policy is not None:
+            from mlpf.runtime_batching import DeviceMicrobatchError, apply_runtime_microbatch
+
+            try:
+                config_obj, decision = apply_runtime_microbatch(config_obj, experiment_dir)
+            except DeviceMicrobatchError as error:
+                raise SystemExit(str(error)) from None
+            logging.getLogger().info("Runtime microbatch layout: %s", decision)
+
+    config = config_obj.model_dump()
+    logging.getLogger().info("Final configuration (dot-notation):")
+    flat_config = config_obj.flatten_config()
+    for k in sorted(flat_config.keys()):
+        logging.getLogger().info(f"  --{k} {flat_config[k]}")
+
+    if cmd == Command.RAY_HPO:
+        run_hpo(config, args, loglevel=loglevel)
+    else:
 
         # Save config for later reference.
         config_filename = f"{cmd.value}-config.yaml"

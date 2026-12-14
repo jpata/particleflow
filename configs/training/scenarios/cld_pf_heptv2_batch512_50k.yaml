@@ -48,6 +48,7 @@ allowed_variant_differences:
   - model.attention
   - model.heptv2
   - model.output_mode
+  - model.hit_type_encoding  # The track-and-cluster reference has no hit categories.
   - model.set_decoder
   - model.hit_feature_engineering.tracker_neighborhood
   - train_dataset

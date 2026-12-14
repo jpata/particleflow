@@ -530,6 +530,8 @@ def assign_genparticles_to_obj_and_merge(  # noqa: C901
     # pileup energy of each particle, accumulated like the energy on merging
     # input (per-particle, binary) pileup flags: the origin compared by merge_policy="same_origin"
     ispu_in = np.asarray(awkward.to_numpy(gpdata.gen_features["ispu"]), dtype=np.float64)
+    if merge_policy == "same_origin" and not np.isin(ispu_in, [0.0, 1.0]).all():
+        raise ValueError("same_origin requires binary input pileup flags")
     pu_energy_arr = energy_arr.astype(np.float64) * ispu_in
 
     # Merge full truth four-vectors and pileup energy; the host keeps its other labels.
@@ -596,8 +598,12 @@ def assign_genparticles_to_obj_and_merge(  # noqa: C901
         pu_energy_arr[idx_gp_bestcluster] += pu_energy_arr[igp_unmatched]
 
     idx_all_masked = np.where(mask_gp_unmatched)[0]
-    energy_total = energy_arr.astype(np.float64)
-    ispu_new = np.clip(np.divide(pu_energy_arr, energy_total, out=np.zeros_like(energy_total), where=energy_total > 0), 0.0, 1.0)
+    if merge_policy == "same_origin":
+        # A same-origin merge preserves the host flag exactly, including after rounding its energy.
+        ispu_new = ispu_in
+    else:
+        energy_total = energy_arr.astype(np.float64)
+        ispu_new = np.clip(np.divide(pu_energy_arr, energy_total, out=np.zeros_like(energy_total), where=energy_total > 0), 0.0, 1.0)
     ispu_new = ispu_new[mask_gp_unmatched].astype(np.float32)
     gen_features_new = {
         "PDG": np.abs(gpdata.gen_features["PDG"][mask_gp_unmatched]),

@@ -1,0 +1,44 @@
+name: maia_attention_set_20k
+spec_file: particleflow_spec.yaml
+production_name: maia
+seeds: [12345]
+
+variants:
+  tracks_clusters:
+    model_name: pyg-maia-attention-set-v1
+    global_batch_size: 16
+    overrides:
+      full_elements: [track, cluster]
+  tracks_calohits:
+    model_name: pyg-maia-attention-set-v1
+    overrides:
+      full_elements: [track, hit_calo]
+  raw_hits:
+    model_name: pyg-maia-attention-set-v1
+    overrides:
+      full_elements: [hit_tracker, hit_calo]
+
+training:
+  global_batch_size: 1
+  parameters:
+    optimizer: lamb
+    lr: 0.0003
+    lr_schedule: onecycle
+    lr_schedule_config.onecycle.pct_start: 0.1
+    num_steps: 20000
+    val_freq: 2000
+    checkpoint_freq: 2000
+    patience: 4
+    nvalid: 256
+    validation_particle_metrics: true
+    validation_particle_metrics_max_events: 256
+    sampler_mode: interleaved-shards
+    benchmark.enabled: true
+
+common_overrides:
+  data_dir: /local/joosep/mlpf/maia/8a4c7740_tfds
+
+allowed_variant_differences:
+  - full_elements
+  - input_dim
+  - gpu_batch_multiplier

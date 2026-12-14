@@ -99,19 +99,17 @@ def split_sample_several(paths, builder_config, num_splits=NUM_SPLITS, test_frac
 
 
 def prepare_data_clic(fn):
-    ret = ak.from_parquet(fn)
+    rows = (row[1:] for row in track_cluster_rows(ak.from_parquet(fn)))
+    return tuple(map(list, zip(*rows))) or ([], [], [], [], [], [])
+
+
+def track_cluster_rows(ret):
     X_track = ret["X_track"]
     X_cluster = ret["X_cluster"]
 
     assert len(X_track) == len(X_cluster)
     nev = len(X_track)
 
-    Xs = []
-    ytargets = []
-    ycands = []
-    genmets = []
-    genjets = []
-    targetjets = []
     for iev in range(nev):
 
         X1 = ak.to_numpy(X_track[iev])
@@ -175,28 +173,22 @@ def prepare_data_clic(fn):
         arr = np.array([labels.index(p) for p in ycand[:, 0]])
         ycand[:, 0][:] = arr[:]
 
-        Xs.append(X)
-        ytargets.append(ytarget)
-        ycands.append(ycand)
-        genmets.append(genmet)
-        genjets.append(genjet)
-        targetjets.append(targetjet)
-    return Xs, ytargets, ycands, genmets, genjets, targetjets
+        yield iev, X, ytarget, ycand, genmet, genjet, targetjet
+
+
+def track_cluster_examples(data):
+    for index, x, target, candidate, met, jets, targetjets in track_cluster_rows(data):
+        yield index, {
+            "X": x.astype(np.float32),
+            "ytarget": target.astype(np.float32),
+            "ycand": candidate.astype(np.float32),
+            "genmet": met[0],
+            "genjets": jets.astype(np.float32),
+            "targetjets": targetjets.astype(np.float32),
+        }
 
 
 def generate_examples(files):
     for fi in files:
-        Xs, ytargets, ycands, genmets, genjets, targetjets = prepare_data_clic(fi)
-        print(fi, [len(x) for x in Xs])
-        for iev in range(len(Xs)):
-            gm = genmets[iev][0]
-            gj = genjets[iev]
-            tj = targetjets[iev]
-            yield str(fi) + "_" + str(iev), {
-                "X": Xs[iev].astype(np.float32),
-                "ytarget": ytargets[iev].astype(np.float32),
-                "ycand": ycands[iev].astype(np.float32),
-                "genmet": gm,
-                "genjets": gj.astype(np.float32),
-                "targetjets": tj.astype(np.float32),
-            }
+        for iev, (_, example) in enumerate(track_cluster_examples(ak.from_parquet(fi))):
+            yield f"{fi}_{iev}", example

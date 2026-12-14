@@ -1,0 +1,44 @@
+# Short matched comparison on CLD 3.4.0 with one local GPU.
+name: cld_quantization_smoke
+spec_file: particleflow_spec.yaml
+production_name: cld
+
+variants:
+  unquantized:
+    model_name: pyg-cld-v1
+  int8:
+    model_name: pyg-cld-v1
+    overrides:
+      model.quantization: int8
+
+seeds: [12345]
+
+training:
+  global_batch_size: 4
+  parameters:
+    lr: 0.0003
+    num_steps: 100
+    val_freq: 25
+    checkpoint_freq: 25
+    nvalid: 32
+    ntest: 32
+    tensorboard_step_freq: 5
+    make_plots: false
+
+common_overrides:
+  model.input_normalization: true
+  model.attention.num_convs: 2
+  model.attention.num_heads: 8
+  model.attention.head_dim: 16
+  train_dataset.cld.physical.samples.cld_edm_ttbar_pf.splits: ["1"]
+  train_dataset.cld.physical.samples.cld_edm_ww_fullhad_pf.splits: ["1"]
+  train_dataset.cld.physical.samples.cld_edm_qq_pf.splits: ["1"]
+  valid_dataset.cld.physical.samples.cld_edm_ttbar_pf.splits: ["1"]
+  valid_dataset.cld.physical.samples.cld_edm_ww_fullhad_pf.splits: ["1"]
+  valid_dataset.cld.physical.samples.cld_edm_qq_pf.splits: ["1"]
+  test_dataset.cld_edm_ttbar_pf.splits: ["1"]
+  test_dataset.cld_edm_ww_fullhad_pf.splits: ["1"]
+  test_dataset.cld_edm_qq_pf.splits: ["1"]
+
+allowed_variant_differences:
+  - model.quantization

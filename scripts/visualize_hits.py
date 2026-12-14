@@ -8,13 +8,14 @@ import json
 
 from mlpf.model.mlpf import MLPF
 from mlpf.model.PFDataset import PFDataset, Collater
+from mlpf.model.utils import load_model_weights
 from mlpf.conf import MLPFConfig
 
 
 def load_model(checkpoint_path, config):
     model = MLPF(config)
     checkpoint = torch.load(checkpoint_path, map_location="cpu", weights_only=False)
-    model.load_state_dict(checkpoint["model_state_dict"])
+    load_model_weights(checkpoint, model, load_task_weights=False)
     model.eval()
     return model
 
@@ -86,7 +87,7 @@ def main():
 
     valid_keys = MLPFConfig.model_fields.keys()
     filtered_config_dict = {k: v for k, v in config_dict.items() if k in valid_keys}
-    config = MLPFConfig.model_validate(filtered_config_dict)
+    config = MLPFConfig.from_saved(filtered_config_dict)
 
     print("Loading model...")
     model = load_model(checkpoint_path, config)

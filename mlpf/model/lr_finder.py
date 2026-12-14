@@ -6,10 +6,6 @@ curve against the learning rate shows where training starts to make progress, wh
 fastest and where it diverges; the run stops early once the smoothed loss exceeds
 `lr_finder.divergence_factor` times its minimum.
 
-The first `task_loss_weights.calibration_steps` steps run at `start_lr` and are not recorded:
-the task-loss weights are calibrated on them (as at the start of a normal training) and the
-optimized loss changes scale once the calibrated weights apply.
-
 Run via `mlpf/pipeline.py ... lr-find`, which reuses the model, optimizer, data and DDP setup of
 `train`. Results go to `<experiment dir>/lr_find/` (`lr_find.json`, `lr_find.png`).
 """
@@ -30,16 +26,15 @@ from torch.utils.tensorboard import SummaryWriter
 from mlpf.conf import LRFinderConfig, MLPFConfig
 from mlpf.logger import _logger
 from mlpf.model.training import UNIT_REGRESSION_WEIGHTS, UNWEIGHTED_TOTAL, train_step
+from mlpf.model.utils import rank_device
 
 MIN_STEPS_BEFORE_STOP = 10  # the bias-corrected EMA is still noisy over the first few steps
 SAVE_FREQ = 50  # steps between intermediate result dumps (kept if a later step crashes)
 
 
-def lr_at_step(index, cfg: LRFinderConfig, warmup_steps=0):
-    """Learning rate of the 0-based step `index`: start_lr during warmup, then an exponential ramp."""
-    if index < warmup_steps:
-        return cfg.start_lr
-    t = min((index - warmup_steps) / (cfg.num_steps - 1), 1.0)
+def lr_at_step(index, cfg: LRFinderConfig):
+    """Learning rate of the 0-based step `index` in the exponential ramp."""
+    t = min(index / (cfg.num_steps - 1), 1.0)
     return cfg.start_lr * (cfg.end_lr / cfg.start_lr) ** t
 
 
@@ -175,25 +170,20 @@ def lr_range_test(
 ):
     """Run the range test in place of train_all_steps (same per-step train_step, DDP-aware)."""
     cfg = config.lr_finder
-    warmup_steps = config.task_loss_weights.calibration_steps
-    total_steps = warmup_steps + cfg.num_steps
     is_main = (rank == 0) or (rank == "cpu")
     device_type = "cuda" if isinstance(rank, int) else "cpu"
     resultdir = Path(outdir) / "lr_find"
 
     # LambdaLR scales the group's initial_lr, which an earlier scheduler may already have set
     base_lr = optimizer.param_groups[0].setdefault("initial_lr", optimizer.param_groups[0]["lr"])
-    lr_schedule = torch.optim.lr_scheduler.LambdaLR(optimizer, lambda index: lr_at_step(index, cfg, warmup_steps) / base_lr)
+    lr_schedule = torch.optim.lr_scheduler.LambdaLR(optimizer, lambda index: lr_at_step(index, cfg) / base_lr)
     scaler = torch.amp.GradScaler()
     tracker = LRRangeTest(cfg)
     tensorboard_writer = SummaryWriter(f"{outdir}/runs/lr_find") if is_main else None
 
-    _logger.info(
-        f"LR range test: {warmup_steps} calibration steps at lr={cfg.start_lr:.1e}, then {cfg.num_steps} steps "
-        f"from {cfg.start_lr:.1e} to {cfg.end_lr:.1e} on rank {rank} of {world_size}"
-    )
+    _logger.info(f"LR range test: {cfg.num_steps} steps from {cfg.start_lr:.1e} to {cfg.end_lr:.1e} on rank {rank} of {world_size}")
     train_iterator = iter(train_loader)
-    for step in range(1, total_steps + 1):
+    for step in range(1, cfg.num_steps + 1):
         lr = optimizer.param_groups[0]["lr"]  # the lr this step trains with (the schedule steps after it)
         batch = next(train_iterator)
         losses, _, _ = train_step(
@@ -211,14 +201,11 @@ def lr_range_test(
             dtype=dtype,
             scaler=scaler,
         )
-        if step <= warmup_steps:
-            continue
-
         # losses are already averaged over ranks, so every rank takes the same decision; the
         # all_reduce only guards against any rank disagreeing
         stop = tracker.record(lr, losses)
         if world_size > 1:
-            flag = torch.tensor(float(stop), device=rank)
+            flag = torch.tensor(float(stop), device=rank_device(rank))
             dist.all_reduce(flag, op=dist.ReduceOp.MAX)
             stop = bool(flag.item())
 
@@ -230,7 +217,7 @@ def lr_range_test(
                 comet_experiment.log_metrics(metrics, prefix="lr_find", step=step)
             if step % config.tensorboard_step_freq == 0:
                 _logger.info(
-                    f"LR range test step {step}/{total_steps} | lr={lr:.3e} | loss={metrics['loss']:.4f} | smoothed={metrics['smoothed_loss']:.4f}"
+                    f"LR range test step {step}/{cfg.num_steps} | lr={lr:.3e} | loss={metrics['loss']:.4f} | smoothed={metrics['smoothed_loss']:.4f}"
                 )
             if len(tracker.lrs) % SAVE_FREQ == 0:
                 tracker.save(resultdir, plot=False)
