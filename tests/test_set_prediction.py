@@ -10,6 +10,7 @@ from mlpf.model.PFDataset import PFBatch
 from mlpf.model.set_decoder import _flash_multihead_attention, _phi_sector
 from mlpf.model.set_losses import (
     SetMatcherWeights,
+    _pairwise_matching_cost,
     hit_grouping_loss,
     hungarian_match,
     set_event_loss,
@@ -1318,3 +1319,65 @@ def test_full_shared_validation_metrics_ignore_view_filtering_and_charge_remappi
             assert metrics[f"{prefix}/matching/f1"] == pytest.approx(0.8)
             assert metrics[f"{prefix}/matched/pid_accuracy"] == pytest.approx(1.0)
             assert metrics[f"{prefix}/event/scalar_pt_response_mean"] == pytest.approx(11.5 / 31.5)
+
+
+def random_set_batch(seed, num_events=6, num_slots=12, num_targets=9, layers=3):
+    """Random targets with scattered (non-prefix) valid rows, an empty event and several decoder layers."""
+    generator = torch.Generator().manual_seed(seed)
+    mask = torch.rand(num_events, num_targets, generator=generator) < 0.6
+    mask[0] = False
+    targets = {"cls_id": torch.randint(0, 6, (num_events, num_targets), generator=generator) * mask}
+    for key in ("pt", "eta", "sin_phi", "cos_phi", "energy"):
+        targets[key] = torch.randn(num_events, num_targets, generator=generator)
+
+    def layer():
+        values = {"cls_binary": torch.randn(num_events, num_slots, 2, generator=generator)}
+        values["cls_id_onehot"] = torch.randn(num_events, num_slots, 6, generator=generator)
+        for key in ("pt", "eta", "sin_phi", "cos_phi", "energy"):
+            values[key] = torch.randn(num_events, num_slots, generator=generator)
+        return {key: value.requires_grad_(True) for key, value in values.items()}
+
+    return targets, [layer() for _ in range(layers)], mask
+
+
+@pytest.mark.parametrize("seed", range(5))
+def test_batched_hungarian_match_equals_per_event_assignment(seed):
+    from scipy.optimize import linear_sum_assignment
+
+    targets, (predictions, *_), mask = random_set_batch(seed)
+    weights = SetMatcherWeights(geometry=2.0)
+    matches = hungarian_match(targets, predictions, mask, weights)
+
+    assert len(matches) == mask.shape[0]
+    for event_idx, (slots, target_indices) in enumerate(matches):
+        valid = mask[event_idx]
+        event_targets = {key: value[event_idx][valid] for key, value in targets.items()}
+        event_predictions = {key: value[event_idx] for key, value in predictions.items()}
+        cost = _pairwise_matching_cost(event_targets, event_predictions, weights)
+        expected_slots, expected_targets = linear_sum_assignment(cost.numpy()) if valid.any() else ([], [])
+        assert slots.tolist() == list(expected_slots)
+        assert target_indices.tolist() == list(expected_targets)
+        # The flat indices address the same pairs in the padded tensors.
+        selected = matches.batch_index == event_idx
+        assert matches.slot_index[selected].tolist() == list(expected_slots)
+        assert matches.target_row[selected].tolist() == valid.nonzero().squeeze(1)[target_indices].tolist()
+
+
+@pytest.mark.parametrize("seed", range(5))
+def test_set_loss_with_batched_matches_equals_per_event_gather(seed):
+    targets, layers, mask = random_set_batch(seed)
+    matches = hungarian_match(targets, layers[0], mask)
+    per_event_pairs = list(matches)  # a plain list takes the per-event path
+    for predictions in layers:
+        batched, _ = set_event_loss(targets, predictions, mask, REGRESSION_WEIGHTS, matches=matches, cardinality_loss_weight=0.05)
+        plain, _ = set_event_loss(targets, predictions, mask, REGRESSION_WEIGHTS, matches=per_event_pairs, cardinality_loss_weight=0.05)
+        assert batched.keys() == plain.keys()
+        for key in batched:
+            assert torch.equal(batched[key], plain[key]), key
+
+        # Reference: gather each event's matched slots and its valid targets one event at a time.
+        slots = torch.cat([event_slots for event_slots, _ in matches])
+        events = torch.cat([torch.full_like(event_slots, event_idx) for event_idx, (event_slots, _) in enumerate(matches)])
+        matched_pt = torch.cat([targets["pt"][event_idx][mask[event_idx]][indices] for event_idx, (_, indices) in enumerate(matches)])
+        expected_pt = ((predictions["pt"][events, slots] - matched_pt).square() * matched_pt.exp().sqrt()).sum() / len(slots)
+        torch.testing.assert_close(batched["Regression_pt"], expected_pt, rtol=0, atol=0)
