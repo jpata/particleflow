@@ -250,9 +250,7 @@ def test_resume_reconverts_outputs_without_pileup_truth(tmp_path):
     assert set(old_fields).issubset(restored.column_names)
 
 
-@pytest.mark.parametrize(
-    ("key", "value"), [(b"mlpf.forward_truth", b"drop-eta3.5-v1"), (b"mlpf.full_truth_azimuth", b"sin-cos-v1")]
-)
+@pytest.mark.parametrize(("key", "value"), [(b"mlpf.forward_truth", b"drop-eta3.5-v1"), (b"mlpf.full_truth_azimuth", b"sin-cos-v1")])
 def test_resume_reconverts_outputs_without_truth_metadata(tmp_path, key, value):
     make_fixture(tmp_path / "src", n_events=6)
     paths = [shard_paths(tmp_path / "src", "ttbar_pu0", obj)[0] for obj in ("particles", "tracks", "calo_hits", "tracker_hits")]
