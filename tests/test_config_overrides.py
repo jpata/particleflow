@@ -272,6 +272,7 @@ class TestConfigOverrides(unittest.TestCase):
                 self.assertNotEqual(train.splits, ["original"])
                 self.assertEqual(train.splits, valid.splits)
                 self.assertEqual(train.splits, config.test_dataset[override.sample_name].splits)
+                self.assertEqual(train.version, config.test_dataset[override.sample_name].version)
 
     def test_pipeline_dataset_overrides_are_immutable(self):
         with self.assertRaises(FrozenInstanceError):

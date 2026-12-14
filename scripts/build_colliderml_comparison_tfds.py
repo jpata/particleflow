@@ -5,6 +5,7 @@ import argparse
 from pathlib import Path
 
 import awkward as ak
+import pyarrow.parquet as pq
 import tensorflow_datasets as tfds
 
 from mlpf.heptfds.colliderml_pf.ttbar import CollidermlTtbarNopuPf
@@ -40,8 +41,11 @@ def write_smoke_shards(input_path, manual_dir, train_fraction=0.5):
         raise ValueError("At least two events are required")
     manual_dir.mkdir(parents=True, exist_ok=True)
     middle = max(1, min(len(table) - 1, int(len(table) * train_fraction)))
+    metadata = {k: v for k, v in (pq.read_schema(input_path).metadata or {}).items() if k.startswith(b"mlpf.")}
     for index, (start, count) in enumerate(((0, middle), (middle, len(table) - middle))):
-        ak.to_parquet(table[start : start + count], manual_dir / f"train-{index:05d}-of-00002.parquet")
+        shard = ak.to_arrow_table(table[start : start + count])
+        shard = shard.replace_schema_metadata({**(shard.schema.metadata or {}), **metadata})
+        pq.write_table(shard, manual_dir / f"train-{index:05d}-of-00002.parquet", compression="zstd")
 
 
 def main():

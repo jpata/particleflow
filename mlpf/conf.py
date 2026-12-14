@@ -1498,7 +1498,7 @@ _PIPELINE_DATASETS = {
     "cms": _PipelineDatasetOverride("physical_pu", "cms_pf_ttbar", "3.2.0"),
     "cld": _PipelineDatasetOverride("physical", "cld_edm_ttbar_pf", "3.4.0", gpu_batch_multiplier=8),
     "clic": _PipelineDatasetOverride("physical", "clic_edm_ttbar_pf", "3.4.0"),
-    "colliderml": _PipelineDatasetOverride("physical", "colliderml_ttbar_nopu_pf", "1.5.0", gpu_batch_multiplier=8),
+    "colliderml": _PipelineDatasetOverride("physical", "colliderml_ttbar_nopu_pf", "1.6.0", gpu_batch_multiplier=8),
     "maia": _PipelineDatasetOverride("physical", "maia_edm_ttbar_pf", "1.4.0", gpu_batch_multiplier=1),
     "colliderml_hits": _PipelineDatasetOverride("physical", "colliderml_ttbar_full", "1.0.0"),
     "cld_hits": _PipelineDatasetOverride("physical", "cld_edm_ttbar_full", "1.0.0"),
@@ -1672,7 +1672,7 @@ def _apply_pipeline_overrides(config, dataset_name):
             }
     if override.sample_name in config.get("test_dataset", {}):
         config["test_dataset"] = {override.sample_name: config["test_dataset"][override.sample_name]}
-        config["test_dataset"][override.sample_name]["splits"] = ["10"]
+        config["test_dataset"][override.sample_name].update(splits=["10"], version=override.version)
 
 
 class BenchmarkConfig(BaseModel):

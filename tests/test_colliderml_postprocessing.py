@@ -213,12 +213,12 @@ def test_resume_reconverts_greedy_targets_with_same_event_count(tmp_path):
     ofn = tmp_path / "out" / "shard.parquet"
     process_one_file(*paths, ofn)
     table = pq.read_table(ofn)
-    assert table.schema.metadata[b"mlpf.target_assignment"] == b"majority_energy-v1"
+    assert table.schema.metadata[b"mlpf.target_assignment"] == b"majority_deposit+same_origin-v1"
     pq.write_table(table.replace_schema_metadata(None), ofn)
     process_one_file(*paths, ofn)
-    assert pq.read_metadata(ofn).metadata[b"mlpf.target_assignment"] == b"majority_energy-v1"
+    assert pq.read_metadata(ofn).metadata[b"mlpf.target_assignment"] == b"majority_deposit+same_origin-v1"
     # a complete output of another rule is reconverted, not skipped
-    process_one_file(*paths, ofn, assignment="greedy")
+    process_one_file(*paths, ofn, assignment="greedy", merge_policy="any")
     assert pq.read_metadata(ofn).metadata[b"mlpf.target_assignment"] == b"greedy-v1"
 
 
@@ -246,7 +246,7 @@ def test_resume_reconverts_outputs_without_pileup_truth(tmp_path):
 
     restored = pq.read_table(ofn)
     assert restored.schema.metadata[b"mlpf.pileup_truth"] == b"energy-fraction-v1"
-    assert restored.schema.metadata[b"mlpf.target_assignment"] == b"majority_energy-v1"
+    assert restored.schema.metadata[b"mlpf.target_assignment"] == b"majority_deposit+same_origin-v1"
     assert set(old_fields).issubset(restored.column_names)
 
 
@@ -280,7 +280,12 @@ def test_pileup_fields_roundtrip_to_tfds(tmp_path):
     ofn = tmp_path / "events.parquet"
     pq.write_table(pa.Table.from_arrays([a for _, a in cols], names=[k for k, _ in cols]), ofn)
 
-    ((_, example),) = generate_examples([ofn])
+    ((legacy_key, example),) = generate_examples([ofn])
+    ((stable_key, _),) = generate_examples([ofn], stable_event_keys=True)
+    relocated = ofn.rename(tmp_path / "relocated.parquet")
+    ((relocated_key, _),) = generate_examples([relocated], stable_event_keys=True)
+    assert legacy_key == f"{ofn}_0"
+    assert stable_key == relocated_key == "123"
 
     assert example["event_id"] == 123
     assert example["pufrac"].shape == (len(example["X"]),)
