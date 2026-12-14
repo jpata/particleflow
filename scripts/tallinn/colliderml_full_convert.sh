@@ -33,8 +33,9 @@ export KERAS_BACKEND=torch
 export OMP_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1 MKL_NUM_THREADS=1 NUMEXPR_NUM_THREADS=1
 
 NAME=$(printf 'train-%05d-of-%05d.parquet' "${SHARD}" "${TOTAL}")
+# Keep the clustered columns compatible with existing shards in this full-view production.
 if [ -s "${POST_DIR}/${NAME}" ] && "${PYTHON}" -c \
-  'import sys; from mlpf.data.colliderml.postprocessing import _parquet_usable; sys.exit(not _parquet_usable(sys.argv[1]))' \
+  'import sys; from mlpf.data.colliderml.postprocessing import _parquet_usable; sys.exit(not _parquet_usable(sys.argv[1], assignment="majority_energy", merge_policy="any"))' \
   "${POST_DIR}/${NAME}"; then
   echo "${POST_DIR}/${NAME} is current, nothing to do"
   exit 0
@@ -78,6 +79,8 @@ echo "$(date): converting"
   --outpath "${POST_DIR}" \
   --shards 0:1 \
   --algorithm clue \
-  --clue-preset "${SAMPLE##*_}"
+  --clue-preset "${SAMPLE##*_}" \
+  --assignment majority_energy \
+  --merge-policy any
 ls -l "${POST_DIR}/${NAME}"
 echo "$(date): done"
