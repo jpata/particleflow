@@ -2,7 +2,6 @@
 Spec: Tests core data pipeline logic in 'mlpf.model.PFDataset'. Validates 'PFBatch' creation and device transfer, 'Collater' padding and stacking for multi-particle events, and 'TFDSDataSource' transformations. Key checks: CMS-specific PID remapping and log-based target feature scaling (e.g., pt/energy normalization).
 """
 
-import pytest
 import unittest
 import torch
 import numpy as np
@@ -162,9 +161,6 @@ def test_collater_drops_events_with_more_targets_than_slots():
     batch = collater(items)
     assert batch.X.shape[0] == 2
     torch.testing.assert_close(batch.target_mask.sum(dim=1), torch.tensor([2, 1]))
-
-    with pytest.raises(ValueError, match="more than 2 targets"):
-        collater(items[1:2])
 
 
 if __name__ == "__main__":

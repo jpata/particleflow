@@ -327,10 +327,7 @@ class PFBatch:
 
 
 def set_max_targets(config):
-    """Training/validation drop events that do not fit the set decoder's slots (Hungarian matching needs one slot per target)."""
-    if config.model.output_mode != OutputMode.SET:
-        return None
-    return config.model.set_decoder.num_slots
+    return config.model.set_decoder.num_slots if config.model.output_mode == OutputMode.SET else None
 
 
 # pads items with variable lengths (seq_len1, seq_len2, ...) to [batch, max(seq_len), ...]
@@ -340,21 +337,17 @@ class Collater:
         self.per_particle_keys_to_get = per_particle_keys_to_get  # these quantities are a variable-length tensor per each event
         self.per_event_keys_to_get = per_event_keys_to_get  # these quantities are one value (scalar) per event
         self.include_sample_names = include_sample_names
-        # drop events with more set targets than this (the set decoder's num_slots)
         self.max_targets = max_targets
-
-    def drop_oversized(self, inputs):
-        kept = [inp for inp in inputs if int(np.count_nonzero(inp["ytarget_set"][:, 0])) <= self.max_targets]
-        if len(kept) < len(inputs):
-            _logger.info(f"Dropped {len(inputs) - len(kept)} of {len(inputs)} events with more than {self.max_targets} targets")
-        if not kept:
-            raise ValueError(f"every event in the batch has more than {self.max_targets} targets")
-        return kept
 
     def __call__(self, inputs):
         ret = {}
-        if self.max_targets is not None and "ytarget_set" in self.per_particle_keys_to_get:
-            inputs = self.drop_oversized(inputs)
+
+        # drop events with more set targets than the set decoder has slots
+        if self.max_targets is not None:
+            kept = [inp for inp in inputs if np.count_nonzero(inp["ytarget_set"][:, 0]) <= self.max_targets]
+            if len(kept) < len(inputs):
+                _logger.info(f"Dropped {len(inputs) - len(kept)} of {len(inputs)} events with more than {self.max_targets} targets")
+            inputs = kept
 
         # per-particle quantities need to be padded across events of different size
         for key_to_get in self.per_particle_keys_to_get:
