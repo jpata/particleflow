@@ -107,11 +107,7 @@ def _flat_matches(matches, target_mask):
 
 
 def hungarian_match(targets, predictions, target_mask, weights=None):
-    """Match particle slots to targets independently for each event.
-
-    The cost matrices of all events are computed in one call and copied to the host once; only the
-    assignment itself runs per event, on the CPU.
-    """
+    """Match particle slots to targets independently for each event."""
 
     weights = weights or SetMatcherWeights()
     num_events, num_slots = predictions["cls_binary"].shape[:2]
