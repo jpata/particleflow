@@ -59,9 +59,13 @@ PYTHONPATH=. uv run python3 scripts/plot_full_datasets.py \
 | ColliderML | `colliderml_ttbar_pu200_full` | Builder only | 1–10 |
 | MAIA | `maia_edm_{ttbar,vbf_hbb,qq}_full` | Builder only | 1–10 |
 
-All builders are at version **1.0.0** and write ArrayRecord files, which are read
-with `as_data_source()`. Each configuration holds a tenth of the events, split
-90/10 into `train` and `test`. One `colliderml_ttbar_full` configuration is about
+The ColliderML full builders use **1.1.0** for corrected truth azimuth and
+truth jets. Keep the archived **1.0.0** data for reproducing the original
+ColliderML runs and select **1.1.0** for retraining after the rebuild.
+The other full builders default to **1.0.0**. All write ArrayRecord files,
+which are read with `as_data_source()`. Each configuration holds a tenth
+of the events, split 90/10 into `train` and `test`. One
+`colliderml_ttbar_full` configuration is about
 100 GB. The key4hep samples are the same events as the
 [Key4hep v1.4.0 production](key4hep-50k.md) of the track/cluster datasets: ttbar,
 fully hadronic WW and inclusive qq at 365 GeV (CLICdet: 380 GeV), and Z→qq and

@@ -1,8 +1,7 @@
 """ColliderML ttbar, pileup 200: tracks, clusters, tracker hits and calorimeter hits with truth labels."""
 
-from mlpf.heptfds.full_utils.builder import FullBuilder
+from mlpf.heptfds.colliderml_full.ttbar import CollidermlTtbarFull
 
 
-class CollidermlTtbarPu200Full(FullBuilder):
-    DETECTOR = "colliderml"
+class CollidermlTtbarPu200Full(CollidermlTtbarFull):
     PROCESS = "ttbar_pu200"
