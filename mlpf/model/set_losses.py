@@ -1,6 +1,8 @@
 import math
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 
+import numpy as np
 import torch
 from scipy.optimize import linear_sum_assignment
 from torch.nn import functional as F
@@ -75,6 +77,10 @@ def _flat_matches(matches, device):
     return batch_index, slot_index, target_index
 
 
+# Cap on the threads matching one batch: each rank shares its CPUs with the dataloader workers.
+MAX_MATCH_THREADS = 8
+
+
 def hungarian_match(targets, predictions, target_mask, weights=None):
     """Match particle slots to targets independently for each event."""
 
@@ -97,15 +103,16 @@ def hungarian_match(targets, predictions, target_mask, weights=None):
         return [(empty, empty)] * num_events
 
     first_targets = {key: value[:, :max_targets] for key, value in targets.items()}
-    cost = _pairwise_matching_cost(first_targets, predictions, weights).float().cpu()
+    cost = _pairwise_matching_cost(first_targets, predictions, weights).float().cpu().numpy()
 
-    pairs, slot_parts, target_parts = [], [], []
+    event_costs = []
     for event_idx, count in enumerate(num_targets):
         if count == 0:
             continue
         event_cost = cost[event_idx, :, :count]
-        bad_cost = ~torch.isfinite(event_cost)
-        if bad_cost.any():
+        # numpy, not torch: torch's multi-threaded CPU kernels contend with the dataloader workers for the rank's CPUs.
+        if not np.isfinite(event_cost).all():
+            bad_cost = ~torch.isfinite(torch.from_numpy(event_cost))
             slot_idx, target_idx = bad_cost.nonzero()[0].tolist()
             event_targets = {key: value[event_idx, :count] for key, value in targets.items()}
             event_predictions = {key: value[event_idx] for key, value in predictions.items()}
@@ -116,18 +123,27 @@ def hungarian_match(targets, predictions, target_mask, weights=None):
             raise ValueError(
                 f"Non-finite Hungarian matching cost in event {event_idx}: "
                 f"{int(bad_cost.sum())} invalid entries; first at slot {slot_idx}, "
-                f"target {target_idx}, value={event_cost[slot_idx, target_idx].item()}; "
+                f"target {target_idx}, value={event_cost[slot_idx, target_idx]}; "
                 f"prediction fields: {prediction_fields}; target fields: {target_fields}"
             )
-        slot_indices, target_indices = linear_sum_assignment(event_cost.numpy())
-        slot_parts.append(torch.as_tensor(slot_indices, dtype=torch.long))
-        target_parts.append(torch.as_tensor(target_indices, dtype=torch.long))
+        event_costs.append(event_cost)
+
+    # scipy releases the GIL in linear_sum_assignment, so the events are solved in parallel threads.
+    num_threads = min(len(event_costs), MAX_MATCH_THREADS)
+    if num_threads > 1:
+        with ThreadPoolExecutor(num_threads) as pool:
+            assignments = list(pool.map(linear_sum_assignment, event_costs))
+    else:
+        assignments = [linear_sum_assignment(event_cost) for event_cost in event_costs]
+    slot_parts = [torch.as_tensor(slots, dtype=torch.long) for slots, _ in assignments]
+    target_parts = [torch.as_tensor(targets, dtype=torch.long) for _, targets in assignments]
 
     # One host-to-device copy for all events; the per-event pairs are views into it.
     lengths = [len(part) for part in slot_parts]
     flat = torch.stack([torch.cat(slot_parts), torch.cat(target_parts)]).to(device)
     slot_views = iter(flat[0].split(lengths))
     target_views = iter(flat[1].split(lengths))
+    pairs = []
     for count in num_targets:
         pairs.append((next(slot_views), next(target_views)) if count else (empty, empty))
     return pairs
