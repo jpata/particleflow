@@ -226,6 +226,7 @@ def publish_sample(plan, chunks, output_root):
     for interrupted in output_root.glob(stage_prefix + "*"):
         shutil.rmtree(interrupted)
     published = {}
+    seed_routing = {}
     with ExitStack() as stack:
         client = cache = None
         if "webdav" in plan:
@@ -237,6 +238,8 @@ def publish_sample(plan, chunks, output_root):
         for view, mapping in plan["datasets"].items():
             event_split = plan["detector"] == "idea" and view == "pf"
             assigned = assign_splits(selected, mapping["config_ids"], legacy_splits(plan, view), event_split)
+            if not event_split:
+                seed_routing[view] = {str(seed): config_split for (seed, _), config_split in assigned.items()}
             with TemporaryDirectory(prefix=stage_prefix, dir=output_root) as stage, ExitStack() as writers_stack:
                 builders = {config: builder_for(mapping, config, stage) for config in mapping["config_ids"]}
                 writers = {}
@@ -264,6 +267,8 @@ def publish_sample(plan, chunks, output_root):
                     splits = [writers[config, split].finish(builder.name) for split in ("train", "test")]
                     builder.info.set_splits(tfds.core.SplitDict(splits))
                     builder.info.metadata["key4hep_run_id"] = plan["run_id"]
+                    if "seed_scheme" in plan:
+                        builder.info.metadata["key4hep_seed_scheme"] = plan["seed_scheme"]
                     builder.info.write_to_directory(builder.data_dir)
                     staged = Path(builder.data_dir)
                     destination = output_root / staged.relative_to(stage)
@@ -282,6 +287,7 @@ def publish_sample(plan, chunks, output_root):
     return {
         "datasets": published,
         "events": selected,
+        "seed_routing": seed_routing,
         "failed_seeds": sorted({seed for receipt in receipts for seed in receipt["failed"]}),
     }
 

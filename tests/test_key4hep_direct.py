@@ -1,6 +1,7 @@
 import hashlib
 import json
 import subprocess
+import tarfile
 from contextlib import contextmanager
 from pathlib import Path
 from threading import Barrier
@@ -51,6 +52,7 @@ def test_paired_publish_trims_and_preserves_legacy_split(tmp_path, monkeypatch):
     result = direct.publish_sample(plan, chunks, tmp_path / "tfds")
     assert result["failed_seeds"] == [2]
     assert result["events"][-3:] == [(4, i) for i in range(3)]
+    assert result["seed_routing"] == {view: {"1": (1, "test"), "3": (1, "train"), "4": (1, "train")} for view in plan["datasets"]}
     assert direct.publish_sample(plan, chunks, tmp_path / "tfds") == result
     for path, counts in result["datasets"].items():
         assert counts == {"train": 13, "test": 10}
@@ -102,6 +104,9 @@ def test_resume_and_replace_failed_allocation(tmp_path, monkeypatch):
     workflow.run_sample(args, plan.copy(), work)
     assert requested == ["wave", "wave", "published.json"]
     assert not (work / "chunks").exists()
+    with tarfile.open(work / workflow.CHUNK_RECEIPTS_ARCHIVE) as archive:
+        assert archive.getnames() == [f"chunks/{seed}/receipt.json" for seed in (1, 3, 4, 5)]
+        assert json.load(archive.extractfile("chunks/5/receipt.json"))["events"][-1] == [5, 9]
 
 
 def test_wave_with_no_success_stops(tmp_path, monkeypatch):
@@ -112,6 +117,29 @@ def test_wave_with_no_success_stops(tmp_path, monkeypatch):
     with pytest.raises(subprocess.CalledProcessError):
         workflow.run_wave(None, None, tmp_path / "plan.json", {"1": 2}, {})
     assert not (tmp_path / "retired.json").exists()
+
+
+def test_publish_preserves_receipts_before_starting_the_worker(tmp_path, monkeypatch):
+    plan_path = tmp_path / "plan.json"
+    settings = {"output_root": str(tmp_path / "tfds"), "scratch": str(tmp_path), "local_python": "python"}
+    workflow.write_json(plan_path, settings)
+    chunk = tmp_path / "chunks" / "1"
+    chunk.mkdir(parents=True)
+    receipt = {"events": [[1, 0]], "failed": []}
+    workflow.write_json(chunk / "receipt.json", receipt)
+    committed = tmp_path / "committed.json"
+    workflow.write_json(committed, {"chunks": [str(chunk)], "failed_seeds": []})
+
+    def run(*args, **kwargs):
+        with tarfile.open(tmp_path / workflow.CHUNK_RECEIPTS_ARCHIVE) as archive:
+            assert json.load(archive.extractfile("chunks/1/receipt.json")) == receipt
+        raise subprocess.CalledProcessError(1, ["publish"])
+
+    monkeypatch.setattr(workflow.subprocess, "run", run)
+    with pytest.raises(subprocess.CalledProcessError):
+        workflow.publish(plan_path, str(committed), tmp_path / "published.json")
+    assert (chunk / "receipt.json").is_file()
+    assert (tmp_path / workflow.CHUNK_RECEIPTS_ARCHIVE).is_file()
 
 
 def test_exhausted_nominal_block_uses_disjoint_reserve(tmp_path, monkeypatch):
@@ -140,6 +168,105 @@ def test_exhausted_nominal_block_uses_disjoint_reserve(tmp_path, monkeypatch):
     monkeypatch.setattr(workflow, "snakemake", run_snakemake)
     workflow.run_sample(SimpleNamespace(dry_run=False, wave_seeds=None), plan, tmp_path)
     assert waves == [["300000", "300001", "300002"], ["1300000", "1300001"]]
+
+
+def direct_plan_args(detector, sample, **options):
+    defaults = dict(
+        events=1_000_000,
+        configs=None,
+        legacy_dir=None,
+        legacy_only=False,
+        scratch_dir=None,
+        output_root=None,
+        generation_image=None,
+        local_python=None,
+        chunk_runtime=480,
+        seeds_per_job=None,
+    )
+    return SimpleNamespace(detector=detector, sample=sample, **{**defaults, **options})
+
+
+def test_fresh_campaign_allocates_disjoint_seeds_per_detector_and_sample():
+    spec = workflow.load_spec(workflow.REPO / "particleflow_spec.yaml")
+    allocations = []
+    campaigns = [direct_plan_args(d, s) for d in workflow.DETECTORS for s in workflow.SAMPLES]
+    campaigns += [direct_plan_args("clic", s, clic_365=True) for s in workflow.CLIC_365_SAMPLES]
+    for args in campaigns:
+        plan = workflow.make_plan(args, spec)
+        start = workflow.seed_start(args.detector, args.sample, plan.get("cms_energy_gev"))
+        assert plan["seed_range"] == [start, start]
+        assert plan["legacy_post"] == {}
+        assert plan["seed_scheme"] == workflow.INDEPENDENT_SEED_SCHEME
+        blocks = [
+            (start, start + workflow.SEEDS_PER_BLOCK),
+            (start + workflow.RESERVE_SEED_OFFSET, start + workflow.RESERVE_SEED_OFFSET + workflow.SEEDS_PER_BLOCK),
+            (start + workflow.CANARY_SEED_OFFSET, start + workflow.CANARY_SEED_OFFSET + 1),
+        ]
+        for block in blocks:
+            workflow.check_chunk_seeds(plan, *block)
+        allocations.extend(blocks)
+        with pytest.raises(ValueError, match="outside the seed allocation"):
+            workflow.check_chunk_seeds(plan, 300_000, 300_010)
+        with pytest.raises(ValueError, match="outside the seed allocation"):
+            workflow.check_chunk_seeds(plan, start + workflow.SEEDS_PER_BLOCK - 1, start + workflow.SEEDS_PER_BLOCK + 1)
+    allocations.sort()
+    assert all(left[1] <= right[0] for left, right in zip(allocations, allocations[1:]))
+
+
+@pytest.mark.parametrize("sample,seed", [("ttbar", 20_500_000), ("ww_fullhad", 20_600_000), ("qq", 20_700_000)])
+def test_clic_365_plan_uses_shared_365_cards_and_energy_qualified_builders(tmp_path, sample, seed):
+    spec = workflow.load_spec(workflow.REPO / "particleflow_spec.yaml")
+    plan = workflow.make_plan(direct_plan_args("clic", sample, clic_365=True), spec)
+    old = workflow.make_plan(direct_plan_args("clic", sample), spec)
+    assert plan["events"] == 1_000_000 and plan["events_per_seed"] == 10
+    assert plan["process"] == spec["productions"]["cld"]["samples"][sample]["process_name"]
+    assert plan["seed_range"] == [seed, seed]
+    assert old["process"].endswith("_ecm380")
+    assert plan["output_root"].endswith("events_1000000_ecm365/tfds")
+    for view, version in (("pf", "3.5.0"), ("full", "1.1.0")):
+        builder = direct.builder_for(plan["datasets"][view], 1, tmp_path)
+        old_builder = direct.builder_for(old["datasets"][view], 1, tmp_path)
+        assert builder.name.endswith(f"365_{view}") and builder.name != old_builder.name
+        assert str(builder.version) == version and builder.info.metadata["cms_energy_gev"] == 365
+        assert "365 GeV" in builder.info.description
+        assert builder.info.features.get_serialized_info() == old_builder.info.features.get_serialized_info()
+
+
+def test_old_campaign_requires_explicit_legacy_mode_to_resume(tmp_path, monkeypatch):
+    spec = workflow.load_spec(workflow.REPO / "particleflow_spec.yaml")
+    old = workflow.make_plan(direct_plan_args("ild", "qq", reuse_legacy_seeds=True), spec)
+    assert old["seed_range"] == [500_000, 505_000]
+    assert "seed_scheme" not in old and old["legacy_post"]
+    for opts in ({"legacy_only": True}, {"legacy_dir": tmp_path / "old-root"}):
+        explicit = workflow.make_plan(direct_plan_args("ild", "qq", **opts), spec)
+        assert explicit["seed_range"] == old["seed_range"]
+
+    workflow.write_json(tmp_path / "plan.json", {**old, "run_id": "old-run"})
+    args = direct_plan_args("ild", "qq", dry_run=True, wave_seeds=10)
+    fresh = workflow.make_plan(args, spec)
+    with pytest.raises(ValueError, match="differ from the saved plan"):
+        workflow.run_sample(args, fresh, tmp_path)
+    assert json.loads((tmp_path / "plan.json").read_text())["run_id"] == "old-run"
+
+    observed = []
+    monkeypatch.setattr(workflow, "snakemake", lambda args, plan, path, config, target: observed.extend(config["chunks"]))
+    workflow.run_sample(args, fresh, tmp_path / "new")
+    assert observed == ["30200000", "30200010"]
+
+
+@pytest.mark.parametrize("sample", workflow.SAMPLES)
+def test_idea_200k_plans_use_one_version_bump_and_fresh_seeds(tmp_path, sample):
+    spec = workflow.load_spec(workflow.REPO / "particleflow_spec.yaml")
+    plan = workflow.make_plan(direct_plan_args("idea", sample, events=200_000), spec)
+    assert plan["events"] == 200_000
+    assert plan["events_per_seed"] == 10 and plan["seeds_per_job"] == 2
+    assert plan["chunk_memory"] == 36_000 and plan["slurm_partition"] == "main"
+    assert plan["seed_range"] == [workflow.seed_start("idea", sample)] * 2 and not plan["legacy_post"]
+    assert plan["output_root"].endswith("/idea/v1.4.0/events_200000/tfds")
+    for view, version in (("pf", "0.6.0"), ("full", "1.1.0")):
+        builder = direct.builder_for(plan["datasets"][view], 1, tmp_path)
+        assert str(builder.version) == version
+        assert version in builder.RELEASE_NOTES
 
 
 def test_generation_retries_the_seed_and_uses_scratch(tmp_path, monkeypatch):
@@ -217,6 +344,64 @@ def test_webdav_packs_fit_small_and_use_a_minute_between_status_checks(tmp_path,
     assert "--keep-going" not in command
     packs = json.loads((tmp_path / "snakemake.json").read_text())["packs"]
     assert max(map(len, packs.values())) == 25
+
+
+def test_unlimited_resume_uses_frozen_array_manifest(tmp_path, monkeypatch):
+    calls = []
+    monkeypatch.setattr(workflow.subprocess, "run", lambda command, **kwargs: calls.append(command))
+    args = SimpleNamespace(snakemake="snakemake", jobs="unlimited", detector="ild", executor="slurm", dry_run=False)
+    plan_path = tmp_path / "plan.json"
+    plan_path.touch()
+    args.frozen_wave = tmp_path / "original-wave.json"
+    workflow.write_json(args.frozen_wave, {"plan": str(plan_path), "chunks": {"1": 2, "2": 3, "3": 4}})
+    with pytest.raises(ValueError, match="seed ranges"):
+        workflow.frozen_chunks(args, plan_path, {"1": 2, "2": 4})
+    chunks = workflow.frozen_chunks(args, plan_path, {"1": 2, "2": 3, "3": 4})
+    receipt = tmp_path / "chunks" / "1" / "receipt.json"
+    receipt.parent.mkdir(parents=True)
+    receipt.touch()
+    assert workflow.run_wave(args, {}, plan_path, chunks, {})
+    command = calls[0]
+    assert command[command.index("--jobs") + 1] == "unlimited"
+    assert command[command.index("--scheduler") + 1] == "greedy"
+    assert command[command.index("--slurm-array-jobs") + 1] == "produce_chunk"
+    assert "--max-jobs-per-timespan" not in command
+    config = Path(command[command.index("--configfile") + 1])
+    assert config.parent == tmp_path / "wave-configs"
+    assert json.loads(config.read_text())["chunks"] == {"2": 3, "3": 4}
+
+    # Reuse the exact manifest on restart, then leave it intact for older
+    # workers when some of those chunks are complete or a top-up is needed.
+    mtime = config.stat().st_mtime_ns
+    assert workflow.run_wave(args, {}, plan_path, chunks, {})
+    assert calls[-1] == command and config.stat().st_mtime_ns == mtime
+    assert workflow.run_wave(args, {}, plan_path, {"5": 6, "6": 7}, {})
+    assert calls[-1] != command
+    assert json.loads(config.read_text())["chunks"] == {"2": 3, "3": 4}
+
+
+@pytest.mark.parametrize("jobs", [20, "unlimited"])
+def test_individual_slurm_jobs_can_freeze_their_manifest_and_skip_receipts(tmp_path, monkeypatch, jobs):
+    calls = []
+    monkeypatch.setattr(workflow.subprocess, "run", lambda command, **kwargs: calls.append(command))
+    args = SimpleNamespace(
+        snakemake="snakemake", jobs=jobs, freeze_waves=True, no_slurm_arrays=True, detector="idea", executor="slurm", dry_run=False
+    )
+    plan_path = tmp_path / "plan.json"
+    plan_path.touch()
+    done = tmp_path / "chunks" / "40000000"
+    done.mkdir(parents=True)
+    (done / "receipt.json").touch()
+    chunks = {"40000000": 40000002, "40000002": 40000004}
+    assert workflow.run_wave(args, {}, plan_path, chunks, {})
+    command = calls[0]
+    assert command[command.index("--jobs") + 1] == str(jobs)
+    assert command[command.index("--scheduler") + 1] == "greedy"
+    assert "--slurm-array-jobs" not in command
+    assert command[command.index("--max-jobs-per-timespan") + 1] == "5/1s"
+    manifest = Path(command[command.index("--configfile") + 1])
+    assert manifest.parent == tmp_path / "wave-configs"
+    assert json.loads(manifest.read_text())["chunks"] == {"40000002": 40000004}
 
 
 def test_failed_upload_stops_new_generation_and_preserves_pending_chunk(tmp_path, monkeypatch):

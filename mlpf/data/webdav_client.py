@@ -373,5 +373,6 @@ class WebDAV:
                 if size < 0 or len(digest) != 16:
                     raise ValueError("invalid size or digest")
             except (KeyError, ValueError) as exc:
-                raise WebDAVError(f"{url}: server did not return a valid MD5 and file size") from exc
+                # XRootD can briefly return a successful HEAD before the checksum is available.
+                raise WebDAVError(f"{url}: server did not return a valid MD5 and file size", retryable=True) from exc
             return size, digest

@@ -152,13 +152,20 @@ Use the direct Snakemake runner to extend **one detector and sample at a time**
 when the only new data you need to keep are the final `_pf` and `_full` TFDS
 datasets. The target counts the same accepted events in both views, summed
 over configurations and splits. One million events means one million in each
-view, including the accepted events from existing ROOT files.
+view.
 
-The runner reads the original ROOT files in place and preserves their legacy
-train/test assignments. It simulates missing and new seeds on job scratch and
-converts them directly to paired ArrayRecord chunks without writing new
-Parquet. It retries failed generation and schedules additional seeds from a
-disjoint reserve block if needed. The chunks stay on shared storage until
+Fresh direct runs generate all events. CLD, CLICdet, ILD and IDEA start at
+10, 20, 30 and 40 million respectively. Each sample has its own 100,000-seed
+block, with separate reserve and canary seeds. The historical 50k campaign
+above is unchanged. To explicitly continue an old shared-seed production,
+pass `--reuse-legacy-seeds`. That mode can read the original ROOT files in
+place and preserve their legacy train/test assignments. `--legacy-only` and
+`--legacy-dir` also select historical seeds. Use a fresh `--work-root` for a
+fresh production if the existing work directory has a historical plan.
+
+The runner converts simulated events on job scratch directly to paired
+ArrayRecord chunks without writing new Parquet. It retries failures and uses
+reserve seeds if needed. The chunks stay on shared storage until
 both views are repacked and verified, then the runner removes them. Budget for
 the chunks and the TFDS shards to coexist during repacking.
 
@@ -167,7 +174,7 @@ the chunks and the TFDS shards to coexist during repacking.
 Use the [Tallinn setup](#running-on-tallinn), including the pinned
 `key4hep-dev.sif` generation image and the Pixi environment. Check that the
 active site is `tallinn` in `particleflow_spec.yaml`, and that its analysis
-container, legacy ROOT directory, shared storage, and scratch paths are
+container, shared storage and scratch paths are
 available from compute nodes. Pass `--generation-image /path/to/key4hep-dev.sif`
 to both the canary and production if the image is not at the configured path.
 Keep the checkout and images available and unchanged while the jobs run.
@@ -179,7 +186,8 @@ ttbar, use **3.5.0 for `_pf` and 1.1.0 for `_full`**. Increment each view
 once per release, not once per sample. The runner sets the versions in
 [`key4hep_tfds.py`](../../mlpf/snakemake/key4hep_tfds.py), independently of
 the legacy 50k versions. Keep the 100k and 1M outputs in separate TFDS roots
-even though they share version numbers.
+even though they share version numbers. If running a fresh campaign for a
+version that already exists, choose a separate `--output-root`.
 
 From the repository root, preview a 500-job slice of the graph:
 
@@ -275,6 +283,14 @@ Estimate events per hour from two readings during steady-state generation.
 Reusing old ROOT files is faster than simulating new seeds. Allow additional
 time for the last workers, top-ups and repacking after generation.
 
+Keep `plan.json`, `committed.json`, `published.json` and
+`chunk-receipts.tar.gz` with the production work directory after publication.
+The publisher archives the chunk receipts before cleanup removes the temporary
+ArrayRecords. For CLD, CLIC and ILD, `published.json` records each view's
+`seed_routing` from seed to (configuration, split). Filtering its ordered
+`events` list by that routing gives the record order within each split, so
+Pandora candidates can be joined from `_pf` to `_full` by (seed, ROOT entry).
+
 If the driver fails or reaches its time limit, check its log and wait for any
 remaining workers from that attempt to exit. Resubmit the same production
 command without the canary dependency. Keep the work directory, plan and
@@ -282,6 +298,14 @@ chunk receipts intact so completed chunks can be reused. Resume the active
 sample before starting a different one in the same work root. To run samples
 concurrently, give each driver its own `--work-root` and budget shared
 storage for all active samples.
+
+On Tallinn Slurm, `--jobs unlimited` queues all unfinished chunks in a wave
+using small Slurm arrays. Slurm still decides how many tasks can run at once.
+For a handoff, save the old first-wave `snakemake.json` before stopping its
+driver. After its workers exit, pass that copy as `--frozen-wave <path>` on
+the replacement command. The new driver checks the original seed ranges,
+skips chunks with receipts and stores a separate immutable manifest for each
+wave so queued workers keep the same task assignments even after a restart.
 
 For 1M CLD, the final root is
 `<storage_root>/cld/v1.4.0/events_1000000/tfds/`. Expect ten configurations
@@ -298,19 +322,46 @@ test without simulation, pass `--legacy-only --events 100 --configs 1
 --legacy-dir /path/to/legacy/root` and use separate `--work-root` and
 `--output-root` directories.
 
+### CLIC at 365 GeV
+
+For `ttbar`, `ww_fullhad` and `qq`, use `--clic-365` on the preview, canary and
+production driver. This selects the same 365 GeV Pythia cards as CLD and ILD,
+with the established CLIC o3 v14 geometry and CLIC reconstruction settings.
+It does not reuse any 380 GeV CLIC files or change the historical campaign.
+The first production seeds are `20500000`, `20600000` and `20700000`, in that
+order. Reserve seeds start one million higher, and canary seeds two million
+higher. These allocations also exclude the direct 380 GeV CLIC seeds.
+
+```bash
+for sample in ttbar ww_fullhad qq; do
+  pixi run python3 -m mlpf.snakemake.key4hep_tfds clic "$sample" \
+    --clic-365 --events 1000000 --jobs unlimited --chunk-runtime 480 --dry-run
+done
+```
+
+Use the canary dependency and `main` partition from the Tallinn launch example.
+Run samples sequentially under one work root, or give each its own root if
+they run in parallel. The 1M outputs go under
+`<storage_root>/clic/v1.4.0/events_1000000_ecm365/tfds/` in energy-qualified
+datasets such as `clic_edm_qq365_pf/<config>/3.5.0/` and
+`clic_edm_qq365_full/<config>/1.1.0/`.
+
+For IDEA at 200k per sample, use the [IDEA Tallinn preset](idea.md#direct-200k-production-on-tallinn).
+
 ### Continue a run staged to Grid WebDAV
 
 For a run staged by the [LUMI direct workflow](../../lumi-gen/README.md),
 append `--import-grid-run "$grid_run_url"` to the Tallinn production
 arguments, not to the canary. Set `grid_run_url` to the run-ID collection
-itself, above the numbered chunk directories. Use the same detector, sample
-and seeds per worker as the source, keep the default wave size, and use a
-valid [Grid proxy](webdav.md#setup).
+itself, above the numbered chunk directories. Use the same detector, sample,
+seed scheme and seeds per worker as the source, keep the default wave size,
+and use a valid [Grid proxy](webdav.md#setup). For a historical Grid run that
+used the shared seed ranges, add `--reuse-legacy-seeds`.
 
 The importer verifies the size, MD5 and record count for both files in each
 pair. Without the source receipts, it only reuses chunks with every expected
-entry, whose seed and entry IDs can be recovered in writer order. The
-original local ROOT files supply the legacy seed range. Snakemake schedules
-any remaining gaps and uses reserve seeds to reach the full target.
+entry, whose seed and entry IDs can be recovered in writer order. In historical
+mode only, the original local ROOT files supply the legacy seed range.
+Snakemake schedules any remaining gaps and uses reserve seeds to reach the full target.
 `grid_import.json` reports the import result. Keep the same import URL when
 resuming. Allow shared space for the imported chunks and the TFDS repack.

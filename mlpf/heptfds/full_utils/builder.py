@@ -14,8 +14,9 @@ from .utils import CLASS_LABELS, OPTIONAL_EVENT_FIELDS, Y_FEATURES, generate_exa
 class FullBuilder(tfds.core.GeneratorBasedBuilder, skip_registration=True):
     VERSION = tfds.core.Version(os.environ.get("TFDS_VERSION", "1.0.0"))
     RELEASE_NOTES = {
+        "1.1.0": "Expanded Key4hep v1.4.0 samples with paired direct track/cluster and full TFDS output.",
         "1.0.0": "Tracks, clusters, tracker and calorimeter hits with one cluster-independent target table and "
-        "per-element particle, instance and origin labels. Replaces the *_hits and *_track_calo views."
+        "per-element particle, instance and origin labels. Replaces the *_hits and *_track_calo views.",
     }
     MANUAL_DOWNLOAD_INSTRUCTIONS = """
     Convert source data with the current key4hep postprocessor. Place event-disjoint
@@ -25,6 +26,7 @@ class FullBuilder(tfds.core.GeneratorBasedBuilder, skip_registration=True):
     BUILDER_CONFIGS = [tfds.core.BuilderConfig(name=str(i)) for i in range(1, 11)]
     DETECTOR = None
     PROCESS = None
+    CMS_ENERGY_GEV = None
 
     @tfds.core.utils.classproperty
     @classmethod
@@ -57,9 +59,11 @@ class FullBuilder(tfds.core.GeneratorBasedBuilder, skip_registration=True):
                 features[name] = tfds.features.Scalar(dtype=np.float32)
             else:
                 features[name.replace("genjet_", "genjets_")] = tfds.features.Tensor(shape=(None, 4), dtype=np.float32)
+        energy = f" at {self.CMS_ENERGY_GEV} GeV" if self.CMS_ENERGY_GEV is not None else ""
+        energy_metadata = {"cms_energy_gev": self.CMS_ENERGY_GEV} if energy else {}
         return tfds.core.DatasetInfo(
             builder=self,
-            description=f"{self.DETECTOR} {self.PROCESS}: tracks, clusters, tracker hits and calorimeter hits with "
+            description=f"{self.DETECTOR} {self.PROCESS}{energy}: tracks, clusters, tracker hits and calorimeter hits with "
             "cluster-independent particle targets and per-element truth labels.",
             features=tfds.features.FeaturesDict(features),
             homepage="https://github.com/jpata/particleflow",
@@ -77,6 +81,7 @@ class FullBuilder(tfds.core.GeneratorBasedBuilder, skip_registration=True):
                 class_labels=CLASS_LABELS,
                 target_assignment="full_v1",
                 units={"momentum_energy": "GeV", "position_D0_Z0_radius": "mm", "omega": "1/mm", "time": "ns"},
+                **energy_metadata,
             ),
         )
 

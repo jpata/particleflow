@@ -15,7 +15,7 @@ pipeline but not for judging physics performance.
 | Z→qq | `p8_ee_Z_qq_ecm91` | `idea_edm_z_qq_pf` | 91 GeV |
 | Z→tautau | `p8_ee_Z_tautau_ecm91` | `idea_edm_z_tautau_pf` | 91 GeV |
 
-All datasets use version **0.5.0** and configuration **1**. The
+The published 10k datasets use version **0.5.0** and configuration **1**. The
 `pyg-idea-pipeline-v1` recipe trains on ttbar, WW and qq;
 `pyg-idea-key4hep-v140` uses all five samples. Version 0.5.0 is
 [published](catalog.md#published-availability) on the Hub. The Hub also keeps
@@ -59,6 +59,59 @@ only vertex smearing. See the
 The datasets come from the [Key4hep v1.4.0 production](key4hep-50k.md):
 10,000 events per sample, split into 8,000 training and 2,000 test events.
 Reconstruction needs about 23 GiB of memory per 10-event job.
+
+## Direct 200k production on Tallinn
+
+[`key4hep_idea_200k.sh`](../../scripts/tallinn/key4hep_idea_200k.sh) prepares
+200,000 fresh events per sample in both `_pf` and `_full`. It uses the same
+one-release bump as the other direct datasets, from `0.5.0` to `0.6.0` for
+IDEA `_pf` and from `1.0.0` to `1.1.0` for `_full`. It keeps the legacy
+versions untouched. The output root is
+`<storage_root>/idea/v1.4.0/events_200000/tfds/`.
+
+| Sample key | Primary seeds, inclusive |
+|---|---|
+| `ttbar` | `40000000–40019999` |
+| `ww_fullhad` | `40100000–40119999` |
+| `qq` | `40200000–40219999` |
+| `z_qq` | `40300000–40319999` |
+| `z_tautau` | `40400000–40419999` |
+
+Reserve blocks start one million above the corresponding primary start.
+A canary uses one seed two million above that start. The primary, reserve
+and canary seeds do not overlap with other detectors. The workflow never
+reads the legacy ROOT files. It generates on scratch and removes the paired
+intermediate ArrayRecords after publishing and verifying the final TFDS.
+
+Preview one sample from the repository root without submitting jobs:
+
+```bash
+sample=ttbar
+bash scripts/tallinn/key4hep_idea_200k.sh "$sample" --dry-run --wave-seeds 20
+```
+
+When ready to launch a sample, give the canary the same 36,000 MiB as a
+simulation worker. The driver itself needs only 4 GiB. Keep `main` for both.
+
+```bash
+mkdir -p logs_slurm
+script=scripts/tallinn/key4hep_idea_200k.sh
+canary=$(sbatch --parsable --time=04:00:00 --mem=36000M \
+  --job-name="idea-$sample-200k-canary" "$script" "$sample" --canary)
+sbatch --dependency="afterok:${canary%%;*}" --kill-on-invalid-dep=yes \
+  --job-name="idea-$sample-200k" "$script" "$sample"
+```
+
+The driver starts with a pilot cap of 20 queued or running workers, two
+ten-event seeds per worker and an eight-hour worker limit. Raise the cap
+with `--jobs N`, or use `--jobs unlimited --no-slurm-arrays` to lift it
+while retaining one independent Slurm allocation per worker. The driver
+saves immutable manifests and skips chunks with completed receipts on resume. Run one
+sample at a time to keep the peak shared disk usage down. The driver on
+`main` has a 48-hour limit, so
+expect to [resume after its workers finish](key4hep-50k.md#monitor-resume-and-verify)
+using the same sample and work directory. Do not start a second driver for
+the same sample while its workers are still active.
 
 ## Inputs and targets
 
@@ -113,6 +166,7 @@ and computes shower widths from the cells instead.
 
 | Version | Change |
 |---|---|
+| 0.6.0 | Direct 200k production with detector-disjoint seeds and no legacy ROOT reuse |
 | 0.5.0 | Fitted GGTF/GenFit tracks with truth used only for labels; Z→qq and Z→tautau samples; Key4hep v1.4.0 production |
 | 0.3.0 | Track phi, D0, and Z0 stored at the perigee relative to the origin, as for CLD and CLIC (previously at the production vertex for secondaries); `radiusOfInnermostHit` from the AtFirstHit track state |
 | 0.2.1 | Cluster shower widths from the associated calorimeter cells |

@@ -133,8 +133,11 @@ sbatch --output="$run/driver-%j.log" scripts/lumi/key4hep_tfds_driver.sh \
 each of five single-node Slurm jobs, for up to 250 simultaneous workers. Each
 worker requests 4,000 MiB. The final repack runs on `small`. For individual
 chunk submissions, use `--partition small --jobs 200` or a lower cap. Use
-`--legacy-dir` to read an existing CLD WW ROOT archive in place. In a fresh run,
-the initial seed block is `[400000, 500000)` and the reserve starts at `1400000`.
+`--legacy-dir` to read an existing CLD WW ROOT archive in place. Fresh direct
+runs use detector-specific seeds. For CLD WW, the initial block is
+`[10100000, 10200000)` and the reserve starts at `11100000`. Pass
+`--reuse-legacy-seeds` only when continuing a historical direct run using the
+shared seed blocks, such as a prior CLD WW run starting at `400000`.
 
 Inspect the driver log for the accepted event count, failures and child Slurm IDs.
 Per-chunk logs under `work/cld/ww_fullhad/1000000/.snakemake/slurm_logs/` record
