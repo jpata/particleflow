@@ -1,0 +1,140 @@
+# Six packed FlashAttention sizes, each training for one balanced CLD stream epoch.
+# The distributed reader trims only the uneven worker tails.
+# This gives 2,699,648 presentations at global batches 32 and 16, and 2,699,664 at batch 8.
+# Train with one native batch per update. Validation uses one event per GPU.
+name: cld_hits_1m_webdav_attention_scaling
+spec_file: particleflow_spec.yaml
+production_name: cld
+seeds: [12345]
+
+variants:
+  d128_l4:
+    model_name: pyg-cld-hits-attention-set-v1
+    global_batch_size: 32
+    overrides:
+      train_dataset.cld_hits.physical.batch_size: 8
+      model.attention.width: 128
+      model.attention.ffn_dim: 1024
+      model.attention.num_heads: 4
+      model.attention.num_convs: 4
+      model.backbone.num_convs: 4
+      lr: 0.002
+      num_steps: 84364
+      val_freq: 84364
+      checkpoint_freq: 125
+      lr_schedule_config.wsd.warmup_steps: 4218
+  d192_l5:
+    model_name: pyg-cld-hits-attention-set-v1
+    global_batch_size: 16
+    overrides:
+      train_dataset.cld_hits.physical.batch_size: 4
+      model.attention.width: 192
+      model.attention.ffn_dim: 1536
+      model.attention.num_heads: 6
+      model.attention.num_convs: 5
+      model.backbone.num_convs: 5
+      lr: 0.0016
+      num_steps: 168728
+      val_freq: 168728
+      checkpoint_freq: 250
+      lr_schedule_config.wsd.warmup_steps: 8436
+  d256_l6:
+    model_name: pyg-cld-hits-attention-set-v1
+    overrides:
+      model.attention.width: 256
+      model.attention.ffn_dim: 2048
+      model.attention.num_heads: 8
+      model.attention.num_convs: 6
+      model.backbone.num_convs: 6
+      lr: 0.001
+  d320_l8:
+    model_name: pyg-cld-hits-attention-set-v1
+    overrides:
+      model.attention.width: 320
+      model.attention.ffn_dim: 2560
+      model.attention.num_heads: 10
+      model.attention.num_convs: 8
+      model.backbone.num_convs: 8
+      lr: 0.00089
+  d384_l12:
+    model_name: pyg-cld-hits-attention-set-v1
+    overrides:
+      model.attention.width: 384
+      model.attention.ffn_dim: 3072
+      model.attention.num_heads: 12
+      model.attention.num_convs: 12
+      model.backbone.num_convs: 12
+      lr: 0.00082
+  d512_l16:
+    model_name: pyg-cld-hits-attention-set-v1
+    overrides:
+      model.attention.width: 512
+      model.attention.ffn_dim: 4096
+      model.attention.num_heads: 16
+      model.attention.num_convs: 16
+      model.backbone.num_convs: 16
+      lr: 0.00071
+
+training:
+  global_batch_size: 8
+  parameters:
+    optimizer: lamb
+    task_loss_weights.method: fixed
+    lr_schedule: wsd
+    lr_schedule_config.wsd:
+      warmup_steps: 16872
+      decay_fraction: 0.2
+      decay_shape: sqrt
+      min_lr_ratio: 0.0
+    num_steps: 337458
+    val_freq: 337458
+    checkpoint_freq: 500
+    checkpoint_keep: 1
+    nvalid: 1536  # Per sample, 4,608 validation events in total.
+    validation_particle_metrics_max_events: 512  # Per rank, 2,048 matched events in total.
+    validation_test_mode: disabled
+    valid_test_split: false
+    sampler_mode: sequential-stream
+    train_webdav_url: https://xrootd.hep.kbfi.ee:1094/store/user/jpata/mlpf/tfds/cld/v1.4.0_1m
+    make_plots: false
+    pad_to_multiple_elements: 128
+    benchmark.enabled: true
+    benchmark.gpu_timing_interval: 0
+
+common_overrides:
+  train_dataset.cld_hits.physical.batch_size: 2
+  full_elements: [hit_tracker, hit_calo]
+  # Keep 32 channels per head and an FFN eight times the embedding width.
+  model.attention.head_dim: 32
+  model.set_decoder.num_slots: 768
+  # Train on all ten configs per process in the 1M-event campaign.
+  # Validate on 192 held-out events per config from configs 1–8.
+  # Reserve config 10's test split for later independent inference.
+  train_dataset.cld_hits.physical.samples.cld_edm_ttbar_full.version: "1.1.0"
+  train_dataset.cld_hits.physical.samples.cld_edm_ww_fullhad_full.version: "1.1.0"
+  train_dataset.cld_hits.physical.samples.cld_edm_qq_full.version: "1.1.0"
+  valid_dataset.cld_hits.physical.samples.cld_edm_ttbar_full.version: "1.1.0"
+  valid_dataset.cld_hits.physical.samples.cld_edm_ww_fullhad_full.version: "1.1.0"
+  valid_dataset.cld_hits.physical.samples.cld_edm_qq_full.version: "1.1.0"
+  valid_dataset.cld_hits.physical.samples.cld_edm_ttbar_full.splits: &validation_configs ["1", "2", "3", "4", "5", "6", "7", "8"]
+  valid_dataset.cld_hits.physical.samples.cld_edm_ww_fullhad_full.splits: *validation_configs
+  valid_dataset.cld_hits.physical.samples.cld_edm_qq_full.splits: *validation_configs
+  test_dataset.cld_edm_ttbar_full.version: "1.1.0"
+  test_dataset.cld_edm_ww_fullhad_full.version: "1.1.0"
+  test_dataset.cld_edm_qq_full.version: "1.1.0"
+  test_dataset.cld_edm_ttbar_full.splits: &test_configs ["10"]
+  test_dataset.cld_edm_ww_fullhad_full.splits: *test_configs
+  test_dataset.cld_edm_qq_full.splits: *test_configs
+
+allowed_variant_differences:
+  - train_dataset.cld_hits.physical.batch_size
+  - model.attention.width
+  - model.attention.ffn_dim
+  - model.attention.num_heads
+  - model.attention.num_convs
+  - model.backbone.num_convs
+  - lr
+  - num_steps
+  - val_freq
+  - checkpoint_freq
+  - lr_schedule_config.wsd.warmup_steps
