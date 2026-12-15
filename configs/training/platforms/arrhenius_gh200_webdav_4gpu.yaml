@@ -1,0 +1,20 @@
+name: arrhenius_gh200_webdav_4gpu
+gpus: 4
+# Run inside the Arrhenius ARM64 Apptainer launcher.
+python_command: [python3]
+data_dir:
+  colliderml: ${MLPF_COLLIDERML_DATA_DIR}
+experiments_dir: ${ARRHENIUS_WORK_DIR}/experiments
+runtime_overrides:
+  dtype: bfloat16
+  compile: false
+  num_workers: 2
+  prefetch_factor: 2
+slurm:
+  partition: gpu
+  time: "1-00:00:00"
+  nodes: 1
+  tasks_per_node: 1
+  cpus_per_task: 32
+  gpu_request: gpus-per-node
+  memory: 128G
