@@ -25,11 +25,6 @@ def log_gpu_utilization_to_tensorboard(tensorboard_writer, step):
 
 
 def _count_fds(process):
-    """Number of open file descriptors of a process.
-
-    Uses psutil's num_fds(), which on Linux only lists /proc/<pid>/fd. Process.open_files() is avoided because it
-    also readlinks and stats every descriptor, which can take seconds with many files on a network filesystem.
-    """
     if hasattr(process, "num_fds"):
         return process.num_fds()
     return len(process.open_files())
