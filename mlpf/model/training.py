@@ -1350,6 +1350,35 @@ def get_train_epoch(train_loader):
     return sum(train_loader.batches) / len(train_loader)
 
 
+def _save_periodic_checkpoint(checkpoint_dir, step, model, optimizer, lr_schedule, train_loader, valid_loader, keep_checkpoints, writer=None):
+    checkpoint_start = time.perf_counter()
+    extra_state = {
+        "step": step,
+        "optimizer_state_dict": optimizer.state_dict(),
+        "lr_schedule_state_dict": lr_schedule.state_dict(),
+        "train_loader_state_dict": train_loader.state_dict(),
+        "valid_loader_state_dict": valid_loader.state_dict(),
+    }
+    checkpoint_path = (Path(checkpoint_dir) / f"checkpoint-{step:02d}.pth").resolve()
+    _logger.info(f"saving checkpoint {checkpoint_path}")
+    save_checkpoint(checkpoint_path, model, optimizer, extra_state)
+    if writer is not None:
+        writer.add_scalar("diagnostic/log_and_checkpoint/time_checkpoint_save", time.perf_counter() - checkpoint_start, step)
+
+    # The new file is published atomically before pruning, and stays first even if mtimes tie.
+    cleanup_start = time.perf_counter()
+    checkpoints = sorted(
+        checkpoint_path.parent.glob("checkpoint-*.pth"),
+        key=lambda path: (path == checkpoint_path, path.stat().st_mtime_ns),
+        reverse=True,
+    )
+    for old in checkpoints[max(keep_checkpoints, 1) :]:
+        _logger.info(f"removing old checkpoint {old}")
+        old.unlink()
+    if writer is not None:
+        writer.add_scalar("diagnostic/log_and_checkpoint/time_checkpoint_cleanup", time.perf_counter() - cleanup_start, step)
+
+
 def _log_and_checkpoint_step(
     rank,
     world_size,
@@ -1367,7 +1396,7 @@ def _log_and_checkpoint_step(
     valid_loader,
     train_sampler,
     valid_sampler,
-    num_patience,
+    keep_checkpoints,
     tensorboard_step_freq,
     losses_train_group,
     train_group,
@@ -1410,37 +1439,18 @@ def _log_and_checkpoint_step(
         if log_this_step and ((rank == 0) or (rank == "cpu")):
             tensorboard_writer_train.add_scalar("diagnostic/log_and_checkpoint/time_comet_logging", time.perf_counter() - comet_start, step)
 
-    # Save a periodic checkpoint
-    if checkpoint_freq and (step % checkpoint_freq == 0):
-        if (rank == 0) or (rank == "cpu"):
-            checkpoint_start = time.perf_counter()
-            extra_state = {
-                "step": step,
-                "optimizer_state_dict": optimizer.state_dict(),
-                "lr_schedule_state_dict": lr_schedule.state_dict(),
-                "train_loader_state_dict": train_loader.state_dict(),
-                "valid_loader_state_dict": valid_loader.state_dict(),
-            }
-
-            checkpoint_path = (Path(checkpoint_dir) / f"checkpoint-{step:02d}.pth").resolve()
-            _logger.info(f"saving checkpoint {checkpoint_path}")
-            save_checkpoint(checkpoint_path, model, optimizer, extra_state)
-            if log_this_step:
-                tensorboard_writer_train.add_scalar(
-                    "diagnostic/log_and_checkpoint/time_checkpoint_save", time.perf_counter() - checkpoint_start, step
-                )
-
-            # Clean up old checkpoints, keeping the last num_patience; the one just written is never removed
-            cleanup_start = time.perf_counter()
-            checkpoints = sorted(Path(checkpoint_dir).glob("checkpoint-*.pth"), key=os.path.getmtime)
-            for old_checkpoint in checkpoints[: max(len(checkpoints) - num_patience, 0)]:
-                if old_checkpoint.resolve() != checkpoint_path:
-                    _logger.info(f"removing old checkpoint {old_checkpoint}")
-                    os.remove(old_checkpoint)
-            if log_this_step:
-                tensorboard_writer_train.add_scalar(
-                    "diagnostic/log_and_checkpoint/time_checkpoint_cleanup", time.perf_counter() - cleanup_start, step
-                )
+    if checkpoint_freq and step % checkpoint_freq == 0 and rank in (0, "cpu"):
+        _save_periodic_checkpoint(
+            checkpoint_dir,
+            step,
+            model,
+            optimizer,
+            lr_schedule,
+            train_loader,
+            valid_loader,
+            keep_checkpoints,
+            writer=tensorboard_writer_train if log_this_step else None,
+        )
 
     if log_this_step and ((rank == 0) or (rank == "cpu")):
         tensorboard_writer_train.flush()
@@ -1752,6 +1762,8 @@ def train_all_steps(
     if max_training_seconds is not None and world_size != 1:
         raise ValueError("max_training_seconds requires single-rank training")
     durable = getattr(config, "durable_training_dir", None)
+    checkpoint_keep = getattr(config, "checkpoint_keep", None)
+    keep_checkpoints = config.patience if checkpoint_keep is None else checkpoint_keep
     segment_end = getattr(config, "stop_after_step", None) or num_steps
     if segment_end > num_steps or (segment_end != num_steps and not durable):
         raise ValueError("Segment ends require durable checkpointing and cannot exceed num_steps")
@@ -1913,7 +1925,9 @@ def train_all_steps(
 
         deadline_reached = deadline is not None and time.monotonic() >= deadline
         final_step = step == num_steps or deadline_reached
-        # Every run ends with a reloadable checkpoint at its actual final step (num_steps or the time budget).
+        # The scenario runner uses a checkpoint at num_steps to identify completed runs.
+        # With explicit retention, keep the previous recovery point until final validation returns.
+        defer_checkpoint = final_step and checkpoint_keep is not None and not durable
         _log_and_checkpoint_step(
             rank,
             world_size,
@@ -1925,13 +1939,13 @@ def train_all_steps(
             task_loss_diagnostics,
             tensorboard_writer_train,
             comet_experiment,
-            None if durable else (1 if final_step else checkpoint_freq),
+            None if durable or defer_checkpoint else (1 if final_step else checkpoint_freq),
             checkpoint_dir,
             train_loader,
             valid_loader,
             train_sampler,
             valid_sampler,
-            config.patience,
+            keep_checkpoints,
             config.tensorboard_step_freq,
             losses_train_group=losses_train_group,
             train_group=train_group,
@@ -1968,6 +1982,19 @@ def train_all_steps(
                 train_sampler,
                 losses_train_group=losses_train_group,
                 final_validation=final_step,
+            )
+
+        if defer_checkpoint and rank in (0, "cpu"):
+            _save_periodic_checkpoint(
+                checkpoint_dir,
+                step,
+                model,
+                optimizer,
+                lr_schedule,
+                train_loader,
+                valid_loader,
+                keep_checkpoints,
+                writer=tensorboard_writer_train if log_this_step else None,
             )
 
         if durable and (validated or step == segment_end or (checkpoint_freq and step % checkpoint_freq == 0)):

@@ -1717,6 +1717,7 @@ class MLPFConfig(BaseModel):
     max_training_seconds: Optional[float] = Field(default=None, gt=0, description="Single-rank soft training deadline, followed by final validation")
     patience: int = Field(default=10000, ge=0, description="Consecutive validation cycles without loss improvement before early stopping")
     checkpoint_freq: int = 10000
+    checkpoint_keep: Optional[int] = Field(default=None, ge=1, description="Number of periodic checkpoints to retain; defaults to patience")
     val_freq: int = 10000
     test_freq: Optional[int] = Field(
         default=None, gt=0, description="Steps between periodic test inference and plots in all mode. Defaults to every validation cycle."

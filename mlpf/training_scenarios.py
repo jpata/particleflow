@@ -663,6 +663,7 @@ def find_scenario_continuation(job, platform):
             # Older manifests retain the original defaults for these settings.
             for field in (
                 "validation_particle_metrics_max_events",
+                "checkpoint_keep",
                 "train_fraction",
                 "valid_test_split",
                 "test_freq",

@@ -52,6 +52,7 @@ The essential options are:
 | `--gpus 0` | Run on CPU. Use `1` for one GPU. |
 | `--num_steps` | Stop after this many parameter updates. |
 | `--val_freq`, `--checkpoint_freq` | Choose how often validation and checkpoint writing occur. |
+| `--checkpoint_keep` | Number of periodic checkpoints to retain. The validation-selected `best.pth` is separate. |
 
 All other values come from three layers, in order: typed defaults in `mlpf/conf.py`, the selected recipes in `particleflow_spec.yaml`, and command-line overrides. The program logs the final flattened configuration before it starts.
 
