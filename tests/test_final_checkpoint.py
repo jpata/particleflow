@@ -1,7 +1,8 @@
 """
 Spec: Ensures every training run ends with a checkpoint at its final step, also when num_steps is not a multiple of
-checkpoint_freq. Key assertions: the final checkpoint is written exactly once, survives the retention cleanup of the same
-step, and a run resumed from it continues bit-exactly like an uninterrupted run (step, LR schedule, loader state, weights).
+checkpoint_freq, and that every step of checkpoint_steps gets a checkpoint that the retention cleanup keeps. Key
+assertions: the final checkpoint is written exactly once, survives the retention cleanup of the same step, and a run
+resumed from it continues bit-exactly like an uninterrupted run (step, LR schedule, loader state, weights).
 """
 
 from types import SimpleNamespace
@@ -19,8 +20,9 @@ from mlpf.model.utils import get_lr_schedule
 from tests.mock_data import MockDataset
 
 
-def _config(retention):
+def _config(retention, checkpoint_steps=()):
     return SimpleNamespace(
+        checkpoint_steps=list(checkpoint_steps),
         tensorboard_step_freq=100,
         patience=retention,
         max_training_seconds=None,
@@ -52,12 +54,12 @@ def run_training(monkeypatch):
     monkeypatch.setattr(training, "get_train_epoch", lambda loader: 0.0)
     monkeypatch.setattr(training, "_run_validation_cycle", Mock(return_value=(float("inf"), 0)))
 
-    def run(checkpoint_dir, num_steps, checkpoint_freq, retention=5, load=None):
+    def run(checkpoint_dir, num_steps, checkpoint_freq, retention=5, load=None, checkpoint_steps=()):
         checkpoint_dir.mkdir(parents=True, exist_ok=True)
         torch.manual_seed(0)
         model = torch.nn.Linear(1, 1)
         optimizer = AdamW(model.parameters(), lr=1e-2)
-        config = _config(retention)
+        config = _config(retention, checkpoint_steps)
         lr_schedule = get_lr_schedule(config, optimizer, num_steps)
         loaders = {"train": _loader(), "valid": _loader()}
         start_step = 1
@@ -127,3 +129,9 @@ def test_resume_from_final_checkpoint_matches_uninterrupted(tmp_path, run_traini
     assert sorted(resumed_seen) == [8, 9, 10]
     assert {step: reference_seen[step] for step in resumed_seen} == resumed_seen
     torch.testing.assert_close(resumed.state_dict(), reference.state_dict(), rtol=0, atol=0)
+
+
+def test_checkpoint_steps_are_saved_and_kept(tmp_path, run_training):
+    run_training(tmp_path, 12, checkpoint_freq=3, retention=1, checkpoint_steps=[2, 5, 9])
+    remaining = sorted(int(path.stem.split("-")[1]) for path in tmp_path.glob("checkpoint-*.pth"))
+    assert remaining == [2, 5, 9, 12]

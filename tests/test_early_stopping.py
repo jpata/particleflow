@@ -74,6 +74,7 @@ def test_training_stops_on_validation_patience(tmp_path, monkeypatch, rank, vali
         patience=patience,
         outdir=str(tmp_path),
         config=SimpleNamespace(
+            checkpoint_steps=[],
             tensorboard_step_freq=100,
             patience=patience,
             enabled_test_datasets=[],
