@@ -24,9 +24,21 @@ def log_gpu_utilization_to_tensorboard(tensorboard_writer, step):
         tensorboard_writer.add_scalar("system/gpu_utilization_avg", metrics["mean_percent"], step)
 
 
+def _count_fds(process):
+    """Number of open file descriptors of a process.
+
+    Uses psutil's num_fds(), which on Linux only lists /proc/<pid>/fd. Process.open_files() is avoided because it
+    also readlinks and stats every descriptor, which can take seconds with many files on a network filesystem.
+    """
+    if hasattr(process, "num_fds"):
+        return process.num_fds()
+    return len(process.open_files())
+
+
 def monitor_open_files():
     """
-    Monitors the number of open files for the current process and its children.
+    Monitors the number of open file descriptors (files, sockets, pipes, ...) for the current process and its children.
+    This is what counts towards RLIMIT_NOFILE.
     Returns a dictionary with different file descriptor metrics.
     """
     metrics = defaultdict(int)
@@ -36,11 +48,10 @@ def monitor_open_files():
     current_process = psutil.Process()
 
     try:
-        # Get open files for current process
-        open_files = current_process.open_files()
-        metrics["process_open_files"] = len(open_files)
+        # Get open file descriptors for current process
+        metrics["process_open_files"] = _count_fds(current_process)
 
-        # Get open files for child processes
+        # Get open file descriptors for child processes
         try:
             children = current_process.children(recursive=True)
         except (psutil.NoSuchProcess, psutil.AccessDenied):
@@ -49,7 +60,7 @@ def monitor_open_files():
         child_files = 0
         for child in children:
             try:
-                child_files += len(child.open_files())
+                child_files += _count_fds(child)
             except (psutil.NoSuchProcess, psutil.AccessDenied):
                 continue
         metrics["child_process_open_files"] = child_files
