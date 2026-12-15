@@ -1372,6 +1372,7 @@ def _log_and_checkpoint_step(
     losses_train_group,
     train_group,
     view_truth=False,
+    checkpoint_steps=(),
 ):
     """Helper function to log training information and save periodic checkpoints.
 
@@ -1411,7 +1412,7 @@ def _log_and_checkpoint_step(
             tensorboard_writer_train.add_scalar("diagnostic/log_and_checkpoint/time_comet_logging", time.perf_counter() - comet_start, step)
 
     # Save a periodic checkpoint
-    if checkpoint_freq and (step % checkpoint_freq == 0):
+    if (checkpoint_freq and (step % checkpoint_freq == 0)) or step in checkpoint_steps:
         if (rank == 0) or (rank == "cpu"):
             checkpoint_start = time.perf_counter()
             extra_state = {
@@ -1430,9 +1431,12 @@ def _log_and_checkpoint_step(
                     "diagnostic/log_and_checkpoint/time_checkpoint_save", time.perf_counter() - checkpoint_start, step
                 )
 
-            # Clean up old checkpoints, keeping the last num_patience; the one just written is never removed
+            # Clean up old checkpoints, keeping the last num_patience and those of checkpoint_steps; the one just written is never removed
             cleanup_start = time.perf_counter()
-            checkpoints = sorted(Path(checkpoint_dir).glob("checkpoint-*.pth"), key=os.path.getmtime)
+            checkpoints = sorted(
+                (path for path in Path(checkpoint_dir).glob("checkpoint-*.pth") if int(path.stem.split("-")[1]) not in checkpoint_steps),
+                key=os.path.getmtime,
+            )
             for old_checkpoint in checkpoints[: max(len(checkpoints) - num_patience, 0)]:
                 if old_checkpoint.resolve() != checkpoint_path:
                     _logger.info(f"removing old checkpoint {old_checkpoint}")
@@ -1936,6 +1940,7 @@ def train_all_steps(
             losses_train_group=losses_train_group,
             train_group=train_group,
             view_truth=view_truth,
+            checkpoint_steps=set(config.checkpoint_steps),
         )
 
         # Run validation, testing, and plotting cycle at specified frequency, or at the last step
