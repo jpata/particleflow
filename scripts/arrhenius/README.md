@@ -46,6 +46,43 @@ Experiments and checkpoints are stored under `$ARRHENIUS_WORK_DIR/experiments`.
 See the [Arrhenius Quick Start](https://user.naiss.se/arrhenius_hpc/quickstart/)
 for cluster access, storage and job management.
 
+## ColliderML hit-based WebDAV learning-rate sweep
+
+The `colliderml_pu0_hits_webdav_wsd_100k` scenario trains the ColliderML
+tracker- and calorimeter-hit HEPTv2 set model on the archived
+`colliderml_ttbar_full` 1.0.0 dataset from the original sweep. Version 1.1.0
+has corrected truth azimuth and truth jets. [Dataset versions](../../docs/datasets/full.md)
+
+Each array task runs one learning rate on one
+four-GH200 node with one event per GPU. The schedule warms up for 5,000
+updates, stays at the peak through update 80,000, and then applies
+square-root decay to zero. Validation runs only at update 100,000 and writes
+`best.pth`. A separate recovery checkpoint is saved every 1,000 updates.
+Only the latest numbered checkpoint is retained, and the previous one is
+kept until final validation completes. Pass `--continue` to resume a
+compatible interrupted run.
+
+Stage `dataset_info.json` and `features.json` for configurations 1–10
+under `$MLPF_COLLIDERML_DATA_DIR/colliderml_ttbar_full/<config>/1.0.0/`.
+Stage the first 27 test shards of configuration 1, which cover the
+1,024 held-out validation events. The train shards are streamed over
+HTTPS and do not need to be staged. Set `X509_USER_PROXY` to a readable
+Grid proxy that will remain valid through the run. The default local TFDS
+root is `$ARRHENIUS_WORK_DIR/tfds-colliderml`.
+
+The 24-hour limit leaves room above the original runs, which took roughly
+12 hours each. Submit the five learning rates as a Slurm array.
+
+```bash
+export ARRHENIUS_SCENARIO=configs/training/scenarios/colliderml_pu0_hits_webdav_wsd_100k.yaml
+export ARRHENIUS_PLATFORM=configs/training/platforms/arrhenius_gh200_webdav_4gpu.yaml
+
+sbatch -A "$ARRHENIUS_GPU_ACCOUNT" --partition=gpu --nodes=1 --ntasks-per-node=1 \
+  --gpus=4 --cpus-per-task=32 --mem=128G --time=1-00:00:00 --array=0-4 \
+  --job-name=colliderml-wsd --output="$ARRHENIUS_WORK_DIR/colliderml-wsd-%A_%a.log" \
+  scripts/arrhenius/train_cld.sbatch
+```
+
 ## GPU energy
 
 The launcher records the allocated GPU's NVML cumulative energy counter before

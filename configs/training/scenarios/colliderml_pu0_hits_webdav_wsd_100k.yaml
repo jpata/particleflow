@@ -1,0 +1,60 @@
+# Original ColliderML 1.0.0 HEPTv2 hit-model sweep. Only the peak LR varies.
+name: colliderml_pu0_hits_webdav_wsd_100k
+spec_file: particleflow_spec.yaml
+production_name: colliderml
+seeds: [12345]
+
+variants:
+  lr_0p00025:
+    model_name: pyg-colliderml-hits-heptv2-set-v1
+    overrides: {lr: 0.00025}
+  lr_0p0005:
+    model_name: pyg-colliderml-hits-heptv2-set-v1
+    overrides: {lr: 0.0005}
+  lr_0p001:
+    model_name: pyg-colliderml-hits-heptv2-set-v1
+    overrides: {lr: 0.001}
+  lr_0p002:
+    model_name: pyg-colliderml-hits-heptv2-set-v1
+    overrides: {lr: 0.002}
+  lr_0p004:
+    model_name: pyg-colliderml-hits-heptv2-set-v1
+    overrides: {lr: 0.004}
+
+allowed_variant_differences: [lr]
+
+training:
+  # One event per GPU on the four-GH200 profile, matching the base hit recipe.
+  global_batch_size: 4
+  parameters:
+    optimizer: lamb
+    lr_schedule: wsd
+    lr_schedule_config.wsd:
+      warmup_steps: 5000
+      decay_steps: 20000
+      decay_shape: sqrt
+      min_lr_ratio: 0.0
+    num_steps: 100000
+    val_freq: 100000
+    checkpoint_freq: 1000
+    checkpoint_keep: 1  # Keep the latest recovery checkpoint separately from best.pth.
+    nvalid: 1024
+    valid_test_split: false
+    sampler_mode: sequential-stream
+    train_webdav_url: https://xrootd.hep.kbfi.ee:1094/store/user/jpata/mlpf/tfds/colliderml
+    validation_test_mode: disabled  # No additional test-inference pass.
+    make_plots: false
+    pad_to_multiple_elements: 128
+    benchmark.enabled: true
+    benchmark.gpu_timing_interval: 0
+
+common_overrides:
+  full_elements: [hit_tracker, hit_calo]
+  model.heptv2.activation_checkpointing: true
+  model.set_decoder.num_slots: 768
+  # The recipe streams the train split of all ten configs. Only config 1's
+  # separate test split is used for validation, from locally staged shards.
+  train_dataset.colliderml_hits.physical.samples.colliderml_ttbar_full.version: "1.0.0"
+  valid_dataset.colliderml_hits.physical.samples.colliderml_ttbar_full.version: "1.0.0"
+  valid_dataset.colliderml_hits.physical.samples.colliderml_ttbar_full.splits: ["1"]
+  test_dataset.colliderml_ttbar_full.version: "1.0.0"

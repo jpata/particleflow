@@ -1721,6 +1721,7 @@ class MLPFConfig(BaseModel):
         default_factory=list,
         description="Steps that always get a checkpoint, kept regardless of checkpoint cleanup (e.g. the decay starts of WSD branches)",
     )
+    checkpoint_keep: Optional[int] = Field(default=None, ge=1, description="Number of rolling checkpoints to retain; defaults to patience")
     val_freq: int = 10000
     test_freq: Optional[int] = Field(
         default=None, gt=0, description="Steps between periodic test inference and plots in all mode. Defaults to every validation cycle."

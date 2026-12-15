@@ -5,13 +5,16 @@ and LR schedule; weights_only starts from step 1 with a fresh optimizer, LR sche
 """
 
 import logging
+from contextlib import nullcontext
 from types import SimpleNamespace
+from unittest.mock import Mock
 
 import pytest
 import torch
 from torch.optim import AdamW
 
 from mlpf.conf import LRSchedule
+from mlpf.model import training
 from mlpf.model.losses import FAMOTaskLossWeights
 from mlpf.model.training import restore_checkpoint, restore_loader_states
 from mlpf.model.utils import get_lr_schedule, save_checkpoint
@@ -80,6 +83,107 @@ def test_failed_checkpoint_write_preserves_previous_checkpoint(tmp_path, monkeyp
 
     assert list(tmp_path.iterdir()) == [checkpoint]
     assert checkpoint.read_bytes() == previous
+
+
+@pytest.mark.parametrize("checkpoint_steps", [[], [1, 5]])
+@pytest.mark.parametrize("validation_interrupted", [False, True])
+def test_one_rolling_checkpoint_is_resumable_even_if_final_validation_is_interrupted(tmp_path, monkeypatch, validation_interrupted, checkpoint_steps):
+    class CursorLoader:
+        names = []
+
+        def __init__(self):
+            self.batches = [0]
+
+        def __len__(self):
+            return 5
+
+        def __iter__(self):
+            while self.batches[0] < len(self):
+                self.batches[0] += 1
+                yield SimpleNamespace(X=torch.ones(3, 4))
+
+        def state_dict(self):
+            return {"consumed_batches": self.batches[0]}
+
+        def load_state_dict(self, state):
+            self.batches[0] = state["consumed_batches"]
+
+        def reset(self):
+            self.batches[0] = 0
+
+    model, optimizer, schedule = _setup(lr=1e-3)
+    checkpoint_dir = tmp_path / "checkpoints"
+    checkpoint_dir.mkdir()
+
+    def train_step(*, batch, **kwargs):
+        optimizer.zero_grad()
+        model(batch.X).sum().backward()
+        optimizer.step()
+        schedule.step()
+        return {"Total": 1.0, training.UNWEIGHTED_TOTAL: 1.0}, {}, {}
+
+    def validate(*, step, **kwargs):
+        assert step == 5
+        # The step-2 checkpoint was pruned. The step-4 one must still be usable
+        # until final validation completes, or --continue would skip the job.
+        expected_names = {"checkpoint-04.pth"}
+        if 1 in checkpoint_steps:
+            expected_names.add("checkpoint-01.pth")
+        assert {p.name for p in checkpoint_dir.glob("checkpoint-*.pth")} == expected_names
+        if validation_interrupted:
+            raise TimeoutError("validation interrupted")
+        return {"Total": 1.0, training.UNWEIGHTED_TOTAL: 1.0}
+
+    evaluate = Mock(side_effect=validate)
+    monkeypatch.setattr(training, "train_step", train_step)
+    monkeypatch.setattr(training, "evaluate", evaluate)
+    monkeypatch.setattr(training, "SummaryWriter", Mock())
+    monkeypatch.setattr(training, "log_memory", Mock())
+    config = _config(
+        lr=1e-3,
+        patience=5,
+        checkpoint_keep=1,
+        checkpoint_steps=checkpoint_steps,
+        benchmark=SimpleNamespace(enabled=False),
+        tensorboard_step_freq=100,
+        enabled_test_datasets=[],
+        max_training_seconds=None,
+        validation_test_mode="disabled",
+    )
+    context = pytest.raises(TimeoutError, match="validation interrupted") if validation_interrupted else nullcontext()
+    with context:
+        training.train_all_steps(
+            rank="cpu",
+            world_size=1,
+            model=model,
+            optimizer=optimizer,
+            train_loader=CursorLoader(),
+            valid_loader=CursorLoader(),
+            num_steps=5,
+            patience=config.patience,
+            outdir=str(tmp_path),
+            config=config,
+            lr_schedule=schedule,
+            checkpoint_freq=2,
+            val_freq=5,
+            checkpoint_dir=str(checkpoint_dir),
+        )
+    evaluate.assert_called_once()
+    expected_step = 4 if validation_interrupted else 5
+    latest = checkpoint_dir / f"checkpoint-{expected_step:02d}.pth"
+    expected_names = {latest.name}
+    if 1 in checkpoint_steps:
+        expected_names.update(["checkpoint-01.pth", "checkpoint-04.pth"])
+    assert {p.name for p in checkpoint_dir.glob("checkpoint-*.pth")} == expected_names
+    assert (checkpoint_dir / "best.pth").is_file() == (not validation_interrupted)
+    checkpoint = torch.load(latest)
+    model, optimizer, schedule = _setup(lr=1e-3)
+    assert restore_checkpoint(checkpoint, model, optimizer, schedule, config) == expected_step + 1
+    assert schedule.last_epoch == expected_step
+    assert optimizer.state
+    loaders = {"train": CursorLoader(), "valid": CursorLoader()}
+    restore_loader_states(loaders, checkpoint, config)
+    assert loaders["train"].batches == [expected_step]
 
 
 def test_full_resume(checkpoint):

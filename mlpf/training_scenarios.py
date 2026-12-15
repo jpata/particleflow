@@ -663,6 +663,7 @@ def find_scenario_continuation(job, platform):
             # Older manifests retain the original defaults for these settings.
             for field in (
                 "validation_particle_metrics_max_events",
+                "checkpoint_keep",
                 "train_fraction",
                 "valid_test_split",
                 "test_freq",
@@ -672,6 +673,7 @@ def find_scenario_continuation(job, platform):
                 "gpu_requirement",
             ):
                 saved_config.setdefault(field, MLPFConfig.model_fields[field].default)
+            saved_config.setdefault("checkpoint_steps", [])
             saved_model = saved_config.get("model")
             saved_attention = saved_model.get("attention") if isinstance(saved_model, dict) else None
             if isinstance(saved_attention, dict):
