@@ -131,7 +131,8 @@ def test_resume_from_final_checkpoint_matches_uninterrupted(tmp_path, run_traini
     torch.testing.assert_close(resumed.state_dict(), reference.state_dict(), rtol=0, atol=0)
 
 
-def test_checkpoint_steps_are_saved_and_kept(tmp_path, run_training):
-    run_training(tmp_path, 12, checkpoint_freq=3, retention=1, checkpoint_steps=[2, 5, 9])
+@pytest.mark.parametrize("retention,checkpoint_steps", [(1, [2, 5, 9]), (0, [2, 5, 9, 12])])
+def test_checkpoint_steps_are_saved_and_kept(tmp_path, run_training, retention, checkpoint_steps):
+    run_training(tmp_path, 12, checkpoint_freq=3, retention=retention, checkpoint_steps=checkpoint_steps)
     remaining = sorted(int(path.stem.split("-")[1]) for path in tmp_path.glob("checkpoint-*.pth"))
     assert remaining == [2, 5, 9, 12]

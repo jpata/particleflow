@@ -515,6 +515,8 @@ def test_continuation_chooses_most_advanced_compatible_checkpoint(tmp_path):
         if suffix == "best":
             del manifest["resolved_config"]["validation_particle_metrics_max_events"]
             del manifest["resolved_config"]["train_fraction"]
+            del manifest["resolved_config"]["checkpoint_keep"]
+            del manifest["resolved_config"]["checkpoint_steps"]
             del manifest["resolved_config"]["valid_test_split"]
             del manifest["resolved_config"]["test_freq"]
             del manifest["resolved_config"]["model"]["attention"]["width"]
