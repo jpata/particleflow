@@ -2,6 +2,7 @@ from unittest.mock import Mock
 
 import pytest
 import torch
+from scipy.optimize import linear_sum_assignment
 
 from mlpf.conf import DatasetSample, MLPFConfig, PhysicalDataset
 from mlpf.model.losses import LOSS_TASKS, FAMOTaskLossWeights
@@ -642,6 +643,32 @@ def test_hungarian_match_finds_permuted_particles():
     slot_indices, target_indices = matches[0]
     assert slot_indices.tolist() == [0, 1]
     assert target_indices.tolist() == [1, 0]
+
+
+@pytest.mark.parametrize("num_events", [1, 2, 13])
+def test_threaded_hungarian_match_equals_serial_per_event_assignment(num_events):
+    torch.manual_seed(7)
+    num_slots, max_targets = 12, 9
+    target_tensor = make_target_tensor(batch_size=num_events, num_targets=max_targets)
+    counts = torch.randint(0, max_targets + 1, (num_events,))
+    counts[0], counts[-1] = 0, max_targets  # an empty and a full event
+    target_tensor[torch.arange(max_targets) >= counts[:, None]] = 0.0
+    target_mask = target_tensor[..., 0] != 0
+    targets = unpack_target(target_tensor, None)
+    predictions = {
+        "cls_binary": torch.randn(num_events, num_slots, 2),
+        "cls_id_onehot": torch.randn(num_events, num_slots, 6),
+        **{key: torch.randn(num_events, num_slots) for key in ("pt", "eta", "sin_phi", "cos_phi", "energy")},
+    }
+
+    matches = hungarian_match(targets, predictions, target_mask)
+
+    cost = _pairwise_matching_cost(targets, predictions, SetMatcherWeights())
+    assert len(matches) == num_events
+    for event_idx, (slots, target_indices) in enumerate(matches):
+        expected_slots, expected_targets = linear_sum_assignment(cost[event_idx, :, : counts[event_idx]].numpy())
+        assert slots.tolist() == expected_slots.tolist()
+        assert target_indices.tolist() == expected_targets.tolist()
 
 
 def test_hungarian_match_reports_nonfinite_prediction():
@@ -1387,4 +1414,14 @@ def test_hungarian_match_rejects_padding_before_valid_targets():
     mask[2, [0, 2]] = True
 
     with pytest.raises(ValueError, match="Event 2 has padded target rows before valid ones"):
+        hungarian_match(targets, predictions, mask)
+
+
+def test_hungarian_match_rejects_nonfinite_cost():
+    targets, (predictions, *_), mask = random_set_batch(0)
+    event_idx = int(mask.sum(dim=1).argmax())
+    predictions = {key: value.clone() for key, value in predictions.items()}
+    predictions["eta"][event_idx, 3] = float("nan")
+
+    with pytest.raises(ValueError, match=f"Non-finite Hungarian matching cost in event {event_idx}: .* first at slot 3"):
         hungarian_match(targets, predictions, mask)
