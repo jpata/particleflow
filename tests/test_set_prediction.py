@@ -4,11 +4,11 @@ import pytest
 import torch
 from scipy.optimize import linear_sum_assignment
 
-from mlpf.conf import DatasetSample, MLPFConfig, PhysicalDataset
+from mlpf.conf import DatasetSample, MLPFConfig, PhysicalDataset, SetDecoderConfig
 from mlpf.model.losses import LOSS_TASKS, FAMOTaskLossWeights
 from mlpf.model.mlpf import MLPF
 from mlpf.model.PFDataset import PFBatch
-from mlpf.model.set_decoder import _flash_multihead_attention, _phi_sector
+from mlpf.model.set_decoder import ParticleSetDecoder, _flash_multihead_attention, _phi_sector
 from mlpf.model.set_losses import (
     SetMatcherWeights,
     _flat_matches,
@@ -1425,3 +1425,93 @@ def test_hungarian_match_rejects_nonfinite_cost():
 
     with pytest.raises(ValueError, match=f"Non-finite Hungarian matching cost in event {event_idx}: .* first at slot 3"):
         hungarian_match(targets, predictions, mask)
+
+
+def _decoder_batch(num_events=5, num_elements=40, width=16, seed=0):
+    """Padded events of different lengths, including an empty one; more tracker cells than tracker slots."""
+    generator = torch.Generator().manual_seed(seed)
+    lengths = torch.randint(1, num_elements + 1, (num_events,), generator=generator)
+    lengths[0], lengths[1] = num_elements, 0
+    mask = torch.arange(num_elements) < lengths[:, None]
+    features = torch.randn(num_events, num_elements, 15, generator=generator)
+    features[..., 0] = torch.randint(1, 3, mask.shape, generator=generator)
+    features[..., 6:9] *= 300
+    memory = torch.randn(num_events, num_elements, width, generator=generator)
+    return memory * mask[..., None], mask, features * mask[..., None]
+
+
+@pytest.mark.parametrize("proposal_mode", ["topk", "grid-diverse"])
+@pytest.mark.parametrize("num_slots", [8, 24, 64])
+def test_batched_query_selection_matches_per_event_reference(proposal_mode, num_slots):
+    _, mask, features = _decoder_batch()
+    decoder = ParticleSetDecoder(
+        16, 6, SetDecoderConfig(num_slots=num_slots, num_layers=1, num_heads=2, query_init="input-conditioned", proposal_mode=proposal_mode)
+    )
+    element_type = features[..., 0]
+    score = torch.log1p(features[..., 1].abs()) + torch.log1p(features[..., 5].abs())
+    candidates, candidate_scores = mask, score
+    if proposal_mode == "grid-diverse":
+        _, candidate_scores, candidates = decoder._batched_grid_summary(features, mask, decoder.proposal_grid_size)
+    indices, filled = decoder._select_proposals(element_type, mask, candidates, candidate_scores, score)
+
+    for event in range(len(mask)):
+        if proposal_mode == "grid-diverse":
+            _, ranks, representatives = decoder._angular_grid_summary(features[event], mask[event], decoder.proposal_grid_size)
+            assert torch.equal(candidates[event], representatives)
+            torch.testing.assert_close(candidate_scores[event], ranks)
+
+        chosen = []
+
+        def take(allowed, ranks, count):
+            ranked = sorted((i for i in torch.nonzero(allowed).flatten().tolist() if i not in chosen), key=lambda i: -ranks[i].item())
+            chosen.extend(ranked[:count])
+
+        take(candidates[event] & (element_type[event] == 1), candidate_scores[event], round(num_slots * decoder.tracker_query_fraction))
+        take(candidates[event] & (element_type[event] == 2), candidate_scores[event], num_slots - len(chosen))
+        take(candidates[event], candidate_scores[event], num_slots - len(chosen))
+        take(mask[event], score[event], num_slots - len(chosen))
+        assert indices[event, filled[event]].tolist() == chosen
+
+
+@pytest.mark.parametrize(
+    "overrides",
+    [
+        {},
+        {"hit_grouping_sparse": True, "hit_grouping_topk": 3},
+        {"tracker_momentum_readout": True},
+        {"hit_grouping_sparse": True, "tracker_momentum_readout": True},
+        {"tracker_group_readout": True},
+    ],
+)
+def test_batched_set_decoder_equals_one_event_at_a_time(overrides):
+    torch.manual_seed(3)
+    memory, mask, features = _decoder_batch()
+    config = SetDecoderConfig(
+        num_slots=24,
+        num_layers=1,
+        num_heads=2,
+        query_init="input-conditioned",
+        proposal_mode="grid-diverse",
+        use_aggregate_anchors=True,
+        hit_grouping=True,
+        hit_grouping_chunk_size=7,
+        **overrides,
+    )
+    decoder = ParticleSetDecoder(16, 6, config)
+    for parameter in decoder.parameters():  # Also exercise the zero-initialized projections.
+        torch.nn.init.normal_(parameter, std=0.2)
+
+    def run(events):
+        decoder.zero_grad()
+        inputs = memory[events].clone().requires_grad_()
+        outputs = torch.cat([output.flatten(1) for output in decoder(inputs, mask[events], features[events])], dim=1)
+        outputs.square().sum().backward()
+        gradients = [torch.zeros_like(p) if p.grad is None else p.grad.clone() for p in decoder.parameters()]
+        return outputs.detach(), inputs.grad, gradients
+
+    batched = run(slice(None))
+    single = [run(slice(event, event + 1)) for event in range(len(mask))]
+    torch.testing.assert_close(batched[0], torch.cat([outputs for outputs, _, _ in single]), rtol=1e-4, atol=1e-4)
+    torch.testing.assert_close(batched[1], torch.cat([gradient for _, gradient, _ in single]), rtol=1e-3, atol=1e-3)
+    for index, gradient in enumerate(batched[2]):
+        torch.testing.assert_close(gradient, sum(gradients[index] for _, _, gradients in single), rtol=1e-3, atol=1e-2)

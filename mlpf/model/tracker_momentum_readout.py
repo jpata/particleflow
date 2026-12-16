@@ -19,76 +19,77 @@ def association_weights(hit_keys, slot_keys, background, topk, temperature, spar
 
     Sparse normalization uses only the selected top-k slots and background. It
     is a truncated softmax, not an approximation preserving full-softmax mass.
-    The caller chunks hits, bounding temporary candidate scores by chunk x slots.
+    The caller chunks hits, bounding temporary candidate scores by chunk x slots
+    per event. All inputs may have a leading batch dimension.
     """
     with torch.autocast(device_type=hit_keys.device.type, enabled=False):
         hit_keys, slot_keys, background = hit_keys.float(), slot_keys.float(), background.float()
+        num_slots = slot_keys.shape[-2]
         with torch.no_grad():
-            scores = 10.0 * (hit_keys @ slot_keys.T)
+            scores = 10.0 * (hit_keys @ slot_keys.transpose(-1, -2))
             if not sparse:
                 winner = torch.cat((scores, background), dim=-1).argmax(-1)
-                return winner.clamp_max(len(slot_keys) - 1)[:, None], (winner < len(slot_keys)).float()[:, None]
+                return winner.clamp_max(num_slots - 1).unsqueeze(-1), (winner < num_slots).float().unsqueeze(-1)
             destinations = scores.topk(topk, dim=-1).indices
         # Recompute just selected affinities, so autograd never retains H x S.
-        selected = (hit_keys[:, None, :] * slot_keys[destinations]).sum(-1) * 10.0
+        rows = destinations
+        if slot_keys.dim() == 3:
+            rows = destinations + num_slots * torch.arange(len(slot_keys), device=slot_keys.device)[:, None, None]
+        selected = (hit_keys.unsqueeze(-2) * slot_keys.flatten(0, -2)[rows]).sum(-1) * 10.0
         logits = torch.cat((selected, background), dim=-1) / temperature
-        weights = logits.softmax(-1)[:, :-1]
+        weights = logits.softmax(-1)[..., :-1]
         return destinations, weights
 
 
 def pool_hit_associations(memory, memory_mask, features, grouping, num_slots, chunk_size, topk, temperature, sparse, tracker_summary=False):
     """Detector-wise weighted means and optional tracker radial geometry summaries."""
     hit_keys, slot_keys, background = grouping
-    width = memory.shape[-1]
-    all_summaries, all_tracker = [], []
+    batch_size, _, width = memory.shape
     with torch.autocast(device_type=memory.device.type, enabled=False):
-        for event in range(len(memory)):
-            # A connected zero also keeps empty-event DDP parameter usage valid.
-            zero = (memory[event].float().sum() + hit_keys[event].sum() + slot_keys[event].sum() + background[event].sum()) * 0
-            pooled = torch.zeros(num_slots * 2, width, device=memory.device) + zero
-            counts = torch.zeros(num_slots * 2, device=memory.device) + zero
-            energy = torch.zeros_like(counts) + zero
-            geom = torch.zeros(num_slots * RADIAL_BINS, GEOMETRY_DIM, device=memory.device) + zero
-            geom_counts = torch.zeros(num_slots * RADIAL_BINS, device=memory.device) + zero
-            indices = torch.nonzero(memory_mask[event], as_tuple=True)[0]
-            for idx in indices.split(chunk_size):
-                if not len(idx):
-                    continue
-                dest, weights = association_weights(hit_keys[event, idx], slot_keys[event], background[event, idx], topk, temperature, sparse)
-                detector = (features[event, idx, 0] == 2).long()
-                emb = memory[event, idx].float()
-                deposit = features[event, idx, 5].float().clamp_min(0)
-                if tracker_summary:
-                    xyz = features[event, idx, 6:9].float() * 0.001
-                    tracker = (features[event, idx, 0] == 1) & torch.isfinite(xyz).all(-1)
-                    xyz = torch.nan_to_num(xyz, nan=0.0, posinf=0.0, neginf=0.0)
-                    x, y, z = xyz.unbind(-1)
-                    radius2 = x.square() + y.square()
-                    radius = radius2.clamp_min(1e-12).sqrt()
-                    # Regularized conformal coordinates supplement Cartesian moments.
-                    u, v = 0.1 * x / radius2.clamp_min(1e-6), 0.1 * y / radius2.clamp_min(1e-6)
-                    geometry = torch.stack((x, y, z, radius, u, v, x.square(), y.square(), x * y, z * radius), -1)
-                    radial_bin = torch.bucketize(radius, radius.new_tensor([0.1, 0.3, 0.7]))
-                for k in range(weights.shape[1]):
-                    w = weights[:, k]
-                    flat = dest[:, k] * 2 + detector
-                    pooled = pooled.index_add(0, flat, emb * w[:, None])
-                    counts = counts.index_add(0, flat, w)
-                    energy = energy.index_add(0, flat, deposit * w)
-                    if tracker_summary:
-                        gflat = dest[:, k] * RADIAL_BINS + radial_bin
-                        gw = w * tracker.float()
-                        geom = geom.index_add(0, gflat, geometry * gw[:, None])
-                        geom_counts = geom_counts.index_add(0, gflat, gw)
-            counts = counts.view(num_slots, 2)
-            # Clamp at one to suppress nearly empty slots, preserving background gating.
-            mean = pooled.view(num_slots, 2, width) / counts.clamp_min(1)[..., None]
-            all_summaries.append(torch.cat((mean[:, 0], mean[:, 1], counts.log1p(), energy.view(num_slots, 2)[:, 1:2].log1p()), -1))
-            if tracker_summary:
-                gmean = geom / geom_counts.clamp_min(1)[:, None]
-                radial = torch.cat((gmean, geom_counts.log1p()[:, None]), -1).view(num_slots, -1)
-                all_tracker.append(torch.cat((mean[:, 0], radial), -1))
-        return torch.stack(all_summaries), torch.stack(all_tracker) if tracker_summary else None
+        # A connected zero also keeps empty-event DDP parameter usage valid.
+        zero = sum(tensor.float().sum((1, 2)) for tensor in (memory, hit_keys, slot_keys, background)) * 0
+        associations = [
+            association_weights(keys, slot_keys, rejection, topk, temperature, sparse)
+            for keys, rejection in zip(hit_keys.split(chunk_size, dim=1), background.split(chunk_size, dim=1))
+        ]
+        event, hit = torch.nonzero(memory_mask, as_tuple=True)
+        # Slot of every (valid hit, candidate) pair, numbered through the whole batch.
+        dest = torch.cat([pair[0] for pair in associations], dim=1)[event, hit] + num_slots * event[:, None]
+        weights = torch.cat([pair[1] for pair in associations], dim=1)[event, hit]
+        hits = features[event, hit]
+
+        def pool(values, weight, index, bins):
+            """Weighted sum of per-hit values in each of the bins of every slot."""
+            total = torch.zeros(batch_size, num_slots * bins, values.shape[-1], device=memory.device) + zero[:, None, None]
+            total = total.flatten(0, 1)
+            for k in range(weight.shape[1]):
+                total = total.index_add(0, dest[:, k] * bins + index, values * weight[:, k, None])
+            return total.view(batch_size, num_slots, bins, -1)
+
+        detector = (hits[:, 0] == 2).long()
+        ones = torch.ones(len(hits), 1, device=memory.device)
+        counts = pool(ones, weights, detector, 2).squeeze(-1)
+        energy = pool(hits[:, 5:6].float().clamp_min(0), weights, detector, 2).squeeze(-1)
+        # Clamp at one to suppress nearly empty slots, preserving background gating.
+        mean = pool(memory[event, hit].float(), weights, detector, 2) / counts.clamp_min(1)[..., None]
+        summary = torch.cat((mean[:, :, 0], mean[:, :, 1], counts.log1p(), energy[:, :, 1:2].log1p()), -1)
+        if not tracker_summary:
+            return summary, None
+
+        xyz = hits[:, 6:9].float() * 0.001
+        tracker = (hits[:, 0] == 1) & torch.isfinite(xyz).all(-1)
+        x, y, z = torch.nan_to_num(xyz, nan=0.0, posinf=0.0, neginf=0.0).unbind(-1)
+        radius2 = x.square() + y.square()
+        radius = radius2.clamp_min(1e-12).sqrt()
+        # Regularized conformal coordinates supplement Cartesian moments.
+        u, v = 0.1 * x / radius2.clamp_min(1e-6), 0.1 * y / radius2.clamp_min(1e-6)
+        geometry = torch.stack((x, y, z, radius, u, v, x.square(), y.square(), x * y, z * radius), -1)
+        radial_bin = torch.bucketize(radius, radius.new_tensor([0.1, 0.3, 0.7]))
+        tracker_weights = weights * tracker.float()[:, None]
+        geom_counts = pool(ones, tracker_weights, radial_bin, RADIAL_BINS)
+        gmean = pool(geometry, tracker_weights, radial_bin, RADIAL_BINS) / geom_counts.clamp_min(1)
+        radial = torch.cat((gmean, geom_counts.log1p()), -1).flatten(2)
+        return summary, torch.cat((mean[:, :, 0], radial), -1)
 
 
 class TrackerMomentumReadout(nn.Module):
