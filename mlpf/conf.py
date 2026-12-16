@@ -1714,7 +1714,9 @@ class MLPFConfig(BaseModel):
     num_steps: int = 100000
     stop_after_step: Optional[int] = Field(default=None, gt=0, description="Stop this segment at a global step without changing the LR schedule")
     durable_training_dir: Optional[str] = None  # optional single-worker checkpoint and telemetry location
-    max_training_seconds: Optional[float] = Field(default=None, gt=0, description="Single-rank soft training deadline, followed by final validation")
+    max_training_seconds: Optional[float] = Field(
+        default=None, gt=0, description="Soft training deadline, followed by final validation; with several ranks, rank 0's clock decides for all"
+    )
     patience: int = Field(default=10000, ge=0, description="Consecutive validation cycles without loss improvement before early stopping")
     checkpoint_freq: int = 10000
     checkpoint_steps: List[int] = Field(
