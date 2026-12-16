@@ -7,25 +7,32 @@ from pathlib import Path
 from threading import Barrier
 from types import SimpleNamespace
 
+import awkward as ak
 import numpy as np
 import pytest
 import tensorflow_datasets as tfds
+from tensorflow_datasets.core.example_parser import ExampleParserNp
 
 from mlpf.heptfds import key4hep_direct as direct
-from mlpf.heptfds import key4hep_webdav
+from mlpf.heptfds import key4hep_recover_ycand, key4hep_webdav
+from mlpf.heptfds.edm4hep_utils import utils_idea
 from mlpf.snakemake import key4hep_tfds as workflow
 from scripts.tfds_webdav_client import WebDAVError
 from tests.test_full_dataset import parquet_event
 
 
-def test_paired_publish_trims_and_preserves_legacy_split(tmp_path, monkeypatch):
+@pytest.mark.parametrize("full_version", ["1.1.0", "1.2.0"])
+def test_paired_publish_trims_and_preserves_legacy_split(tmp_path, monkeypatch, full_version):
     root = tmp_path / "input"
     root.touch()
     full = direct.convert_event(parquet_event(), "cld")
-    x = np.zeros((1, 19), dtype=np.float32)
-    labels = np.zeros((1, 14), dtype=np.float32)
+    n_pandora_rows = len(full["X_track"]) + len(full["X_cluster"])
+    x = np.zeros((n_pandora_rows, 19), dtype=np.float32)
+    labels = np.zeros((n_pandora_rows, 14), dtype=np.float32)
+    candidate = labels.copy()
+    candidate[:, 0] = 2
     jets = np.empty((0, 4), dtype=np.float32)
-    pf = {"X": x, "ytarget": labels, "ycand": labels, "genmet": 1.0, "genjets": jets, "targetjets": jets}
+    pf = {"X": x, "ytarget": labels, "ycand": candidate, "genmet": 1.0, "genjets": jets, "targetjets": jets}
 
     def examples(source, detector, count):
         assert detector == "cld" and count == 10
@@ -43,12 +50,19 @@ def test_paired_publish_trims_and_preserves_legacy_split(tmp_path, monkeypatch):
         "run_id": "test-run",
         "datasets": {
             "pf": {"builder_path": "mlpf/heptfds/cld_pf_edm4hep/ttbar", "version": "3.5.0", "config_ids": [1]},
-            "full": {"builder_path": "mlpf/heptfds/cld_full/ttbar", "version": "1.1.0", "config_ids": [1]},
+            "full": {"builder_path": "mlpf/heptfds/cld_full/ttbar", "version": full_version, "config_ids": [1]},
         },
     }
     chunks = [tmp_path / "chunk1", tmp_path / "chunk2"]
     direct.encode_chunk(plan, {"roots": [[1, str(root)], [2, "broken"]], "failed": []}, chunks[0])
     direct.encode_chunk(plan, {"roots": [[3, str(root)], [4, str(root)]], "failed": []}, chunks[1])
+    schema = direct.builder_for(plan["datasets"]["full"], 1, tmp_path).info.features
+    with direct.record_reader(chunks[0] / "full.array_record") as reader:
+        encoded = ExampleParserNp(schema.get_serialized_info()).parse_example(reader.read([0])[0])
+    if full_version == "1.2.0":
+        np.testing.assert_array_equal(encoded["ycand"], candidate)
+    else:
+        assert "ycand" not in encoded
     result = direct.publish_sample(plan, chunks, tmp_path / "tfds")
     assert result["failed_seeds"] == [2]
     assert result["events"][-3:] == [(4, i) for i in range(3)]
@@ -59,7 +73,9 @@ def test_paired_publish_trims_and_preserves_legacy_split(tmp_path, monkeypatch):
         builder = tfds.builder_from_directory(path)
         source = builder.as_data_source(split="test")
         assert [source[index]["genmet"] for index in range(len(source))] == list(range(10))
-    for name in ("cld_edm_ttbar_pf/1:3.5.0", "cld_edm_ttbar_full/1:1.1.0"):
+        if builder.name.endswith("_full") and full_version == "1.2.0":
+            np.testing.assert_array_equal(source[0]["ycand"], candidate)
+    for name in ("cld_edm_ttbar_pf/1:3.5.0", f"cld_edm_ttbar_full/1:{full_version}"):
         assert tfds.builder(name, data_dir=tmp_path / "tfds").info.splits["train"].num_examples == 13
     assert not list(tmp_path.rglob("*.parquet"))
 
@@ -186,6 +202,28 @@ def direct_plan_args(detector, sample, **options):
     return SimpleNamespace(detector=detector, sample=sample, **{**defaults, **options})
 
 
+@pytest.mark.parametrize("detector", ["cld", "clic", "ild", "idea"])
+def test_saved_full_chunk_schema_is_reused_on_resume(tmp_path, monkeypatch, detector):
+    spec = workflow.load_spec(workflow.REPO / "particleflow_spec.yaml")
+    plan = workflow.make_plan(direct_plan_args(detector, "ttbar", clic_365=detector == "clic"), spec)
+    assert plan["datasets"]["full"]["version"] == "1.2.0"
+    saved = {
+        **plan,
+        "run_id": "original-campaign",
+        "datasets": {**plan["datasets"], "full": {**plan["datasets"]["full"], "version": "1.1.0"}},
+    }
+    if detector == "ild":
+        saved["datasets"]["pf"] = {**plan["datasets"]["pf"], "version": "0.3.0", "config_ids": [1]}
+    workflow.write_json(tmp_path / "plan.json", saved)
+    observed = []
+    monkeypatch.setattr(workflow, "run_wave", lambda args, plan, *other: observed.append(plan["datasets"]["full"]["version"]))
+    workflow.run_sample(SimpleNamespace(dry_run=True, wave_seeds=None), plan, tmp_path)
+    assert observed == ["1.1.0"]
+    if detector == "ild":
+        assert plan["datasets"]["pf"] == saved["datasets"]["pf"]
+    assert json.loads((tmp_path / "plan.json").read_text()) == saved
+
+
 def test_fresh_campaign_allocates_disjoint_seeds_per_detector_and_sample():
     spec = workflow.load_spec(workflow.REPO / "particleflow_spec.yaml")
     allocations = []
@@ -193,6 +231,10 @@ def test_fresh_campaign_allocates_disjoint_seeds_per_detector_and_sample():
     campaigns += [direct_plan_args("clic", s, clic_365=True) for s in workflow.CLIC_365_SAMPLES]
     for args in campaigns:
         plan = workflow.make_plan(args, spec)
+        if args.detector == "ild":
+            assert plan["datasets"]["full"]["version"] == "1.2.0"
+            assert plan["datasets"]["pf"]["version"] == "0.4.0"
+            assert plan["datasets"]["pf"]["config_ids"] == plan["datasets"]["full"]["config_ids"] == list(range(1, 11))
         start = workflow.seed_start(args.detector, args.sample, plan.get("cms_energy_gev"))
         assert plan["seed_range"] == [start, start]
         assert plan["legacy_post"] == {}
@@ -223,13 +265,17 @@ def test_clic_365_plan_uses_shared_365_cards_and_energy_qualified_builders(tmp_p
     assert plan["seed_range"] == [seed, seed]
     assert old["process"].endswith("_ecm380")
     assert plan["output_root"].endswith("events_1000000_ecm365/tfds")
-    for view, version in (("pf", "3.5.0"), ("full", "1.1.0")):
+    for view, version in (("pf", "3.5.0"), ("full", "1.2.0")):
         builder = direct.builder_for(plan["datasets"][view], 1, tmp_path)
         old_builder = direct.builder_for(old["datasets"][view], 1, tmp_path)
         assert builder.name.endswith(f"365_{view}") and builder.name != old_builder.name
         assert str(builder.version) == version and builder.info.metadata["cms_energy_gev"] == 365
         assert "365 GeV" in builder.info.description
-        assert builder.info.features.get_serialized_info() == old_builder.info.features.get_serialized_info()
+        features = dict(builder.info.features.get_serialized_info())
+        if view == "full":
+            assert builder.info.features["ycand"].shape == (None, 14)
+            features.pop("ycand")
+        assert features == old_builder.info.features.get_serialized_info()
 
 
 def test_old_campaign_requires_explicit_legacy_mode_to_resume(tmp_path, monkeypatch):
@@ -255,7 +301,7 @@ def test_old_campaign_requires_explicit_legacy_mode_to_resume(tmp_path, monkeypa
 
 
 @pytest.mark.parametrize("sample", workflow.SAMPLES)
-def test_idea_200k_plans_use_one_version_bump_and_fresh_seeds(tmp_path, sample):
+def test_idea_200k_plans_use_candidate_full_schema_and_fresh_seeds(tmp_path, sample):
     spec = workflow.load_spec(workflow.REPO / "particleflow_spec.yaml")
     plan = workflow.make_plan(direct_plan_args("idea", sample, events=200_000), spec)
     assert plan["events"] == 200_000
@@ -263,10 +309,69 @@ def test_idea_200k_plans_use_one_version_bump_and_fresh_seeds(tmp_path, sample):
     assert plan["chunk_memory"] == 36_000 and plan["slurm_partition"] == "main"
     assert plan["seed_range"] == [workflow.seed_start("idea", sample)] * 2 and not plan["legacy_post"]
     assert plan["output_root"].endswith("/idea/v1.4.0/events_200000/tfds")
-    for view, version in (("pf", "0.6.0"), ("full", "1.1.0")):
+    for view, version in (("pf", "0.6.0"), ("full", "1.2.0")):
         builder = direct.builder_for(plan["datasets"][view], 1, tmp_path)
         assert str(builder.version) == version
         assert version in builder.RELEASE_NOTES
+        assert "ycand" in builder.info.features
+        assert builder.info.metadata["candidate_source"] == "target_oracle"
+
+
+def test_idea_recovery_from_legacy_chunk(tmp_path, monkeypatch):
+    plan = workflow.make_plan(direct_plan_args("idea", "ttbar", configs=1), workflow.load_spec(workflow.REPO / "particleflow_spec.yaml"))
+    plan.update(events=2, run_id="legacy-idea", output_root=str(tmp_path / "tfds"))
+    full_builder = direct.builder_for(plan["datasets"]["full"], 1, tmp_path)
+    event = parquet_event()
+    event.update(
+        metadata_track_source=utils_idea.TRACK_SOURCE,
+        metadata_track_collection=utils_idea.TRACK_COLLECTION,
+        metadata_track_quality_policy=utils_idea.TRACK_QUALITY_POLICY,
+        metadata_track_truth_policy=utils_idea.TRACK_TRUTH_POLICY,
+        metadata_track_truth_min_purity=utils_idea.TRACK_TRUTH_MIN_PURITY,
+        targetjet=np.empty((0, 4), dtype=np.float32),
+    )
+    for kind in ("track", "cluster"):
+        event[f"ytarget_{kind}"] = np.zeros((len(event[f"X_{kind}"]), utils_idea.N_Y_FEATURES), dtype=np.float32)
+        event[f"ytarget_{kind}"][:, 0] = 211 if kind == "track" else 22
+    rows = [{key: value.tolist() if isinstance(value, np.ndarray) else value for key, value in event.items()}]
+    second_track = event["ytarget_track"].copy()
+    second_track[:, 0] = 13
+    rows.append({**rows[0], "genmet": 2.0, "ytarget_track": second_track.tolist()})
+    parquet = tmp_path / "idea.parquet"
+    ak.to_parquet(ak.Array(rows), parquet)
+    pf_events = utils_idea.prepare_data_idea(parquet)
+    full_events = [example for _, example in full_builder._generate_examples([parquet])]
+    expected = {}
+    for pf, full in zip(pf_events, full_events, strict=True):
+        np.testing.assert_array_equal(full.pop("ycand"), pf["ycand"])
+        expected[pf["genmet"]] = pf["ycand"]
+
+    def paired_examples(source, *args):
+        index = int(Path(source).stem)
+        yield 0, {key: value for key, value in pf_events[index].items() if key != "event_index"}, full_events[index]
+
+    monkeypatch.setattr(direct, "paired_examples", paired_examples)
+    plan["datasets"]["full"]["version"] = "1.1.0"
+    chunk = tmp_path / "chunks" / "40000000"
+    direct.encode_chunk(plan, {"roots": [[40000000, "0.root"], [40000001, "1.root"]], "failed": []}, chunk)
+    source = tmp_path / "plan.json"
+    manifest = tmp_path / "committed.json"
+    recipes = tmp_path / "recipes"
+    workflow.write_json(source, plan)
+    workflow.write_json(manifest, {"chunks": [str(chunk)]})
+    key4hep_recover_ycand.prepare(source, manifest, None, recipes)
+    key4hep_recover_ycand.build(recipes / "1.json")
+    result = tfds.builder_from_directory(tmp_path / "tfds" / full_builder.name / "1" / "1.2.0")
+    assert result.info.metadata["candidate_source"] == "target_oracle"
+    recovered_events = set()
+    for split in ("train", "test"):
+        source = result.as_data_source(split=split)
+        assert len(source) == 1
+        recovered = source[0]
+        genmet = float(recovered["genmet"])
+        np.testing.assert_array_equal(recovered["ycand"], expected[genmet])
+        recovered_events.add(genmet)
+    assert recovered_events == set(expected)
 
 
 def test_generation_retries_the_seed_and_uses_scratch(tmp_path, monkeypatch):

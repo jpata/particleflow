@@ -6,9 +6,25 @@ import os
 import numpy as np
 import tensorflow_datasets as tfds
 
-from mlpf.data.full_targets import ACCOUNTING_FEATURES, ELEMENT_KINDS, INSTANCE_FEATURES, LABEL_FEATURES, ORIGIN_NAMES
+from mlpf.data.full_targets import (
+    ACCOUNTING_FEATURES,
+    ELEMENT_KINDS,
+    INSTANCE_FEATURES,
+    LABEL_FEATURES,
+    ORIGIN_NAMES,
+)
+from mlpf.heptfds.edm4hep_utils.utils_idea import CANDIDATE_SOURCE as IDEA_CANDIDATE_SOURCE
+from mlpf.heptfds.edm4hep_utils.utils_pf import Y_FEATURES as CANDIDATE_FEATURES
 
-from .utils import CLASS_LABELS, OPTIONAL_EVENT_FIELDS, Y_FEATURES, generate_examples, split_files, x_features
+from . import CANDIDATE_FULL_VERSION
+from .utils import (
+    CLASS_LABELS,
+    OPTIONAL_EVENT_FIELDS,
+    Y_FEATURES,
+    generate_examples,
+    split_files,
+    x_features,
+)
 
 
 class FullBuilder(tfds.core.GeneratorBasedBuilder, skip_registration=True):
@@ -59,6 +75,15 @@ class FullBuilder(tfds.core.GeneratorBasedBuilder, skip_registration=True):
                 features[name] = tfds.features.Scalar(dtype=np.float32)
             else:
                 features[name.replace("genjet_", "genjets_")] = tfds.features.Tensor(shape=(None, 4), dtype=np.float32)
+        candidate_metadata = {}
+        if self.has_candidates:
+            features["ycand"] = tfds.features.Tensor(shape=(None, len(CANDIDATE_FEATURES)), dtype=np.float32)
+            candidate_metadata = {
+                "ycand_features": CANDIDATE_FEATURES,
+                "ycand_class_labels": CLASS_LABELS,
+                "ycand_element_order": ["track", "cluster"],
+                "candidate_source": IDEA_CANDIDATE_SOURCE if self.DETECTOR == "idea" else "pandora",
+            }
         energy = f" at {self.CMS_ENERGY_GEV} GeV" if self.CMS_ENERGY_GEV is not None else ""
         energy_metadata = {"cms_energy_gev": self.CMS_ENERGY_GEV} if energy else {}
         return tfds.core.DatasetInfo(
@@ -82,6 +107,7 @@ class FullBuilder(tfds.core.GeneratorBasedBuilder, skip_registration=True):
                 target_assignment="full_v1",
                 units={"momentum_energy": "GeV", "position_D0_Z0_radius": "mm", "omega": "1/mm", "time": "ns"},
                 **energy_metadata,
+                **candidate_metadata,
             ),
         )
 
@@ -89,4 +115,18 @@ class FullBuilder(tfds.core.GeneratorBasedBuilder, skip_registration=True):
         return {name: self._generate_examples(files) for name, files in split_files(dl_manager.manual_dir, self.builder_config.name).items()}
 
     def _generate_examples(self, files):
-        yield from generate_examples(files, self.DETECTOR)
+        yield from generate_examples(files, self.DETECTOR, include_candidates=self.has_candidates)
+
+    @property
+    def has_candidates(self):
+        return False
+
+
+class CandidateFullBuilder(FullBuilder, skip_registration=True):
+    VERSION = tfds.core.Version(os.environ.get("TFDS_VERSION", CANDIDATE_FULL_VERSION))
+    SUPPORTED_VERSIONS = [tfds.core.Version("1.1.0"), tfds.core.Version("1.0.0")]
+    RELEASE_NOTES = {**FullBuilder.RELEASE_NOTES, CANDIDATE_FULL_VERSION: "Include particle-flow candidate rows in track and cluster order."}
+
+    @property
+    def has_candidates(self):
+        return self.version >= CANDIDATE_FULL_VERSION

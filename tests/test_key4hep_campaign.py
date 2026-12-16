@@ -61,7 +61,7 @@ def test_campaign_datasets_resolve_to_builders_of_the_configured_version(tmp_pat
                     if isinstance(c, type) and c.__module__ == module.__name__ and issubclass(c, tfds.core.GeneratorBasedBuilder)
                 ]
                 assert len(classes) == 1
-                builder = classes[0](config="1", data_dir=tmp_path / "tfds")
+                builder = classes[0](config="1", version=settings["version"], data_dir=tmp_path / "tfds")
                 assert str(builder.version) == settings["version"]
 
 

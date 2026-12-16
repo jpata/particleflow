@@ -229,6 +229,9 @@ def test_tfds_roundtrip_and_loader(tmp_path, monkeypatch):
     for split in ("train", "test"):
         (manual / split).mkdir(parents=True)
         event = parquet_event()
+        event["ycand_track"] = np.zeros((len(event["X_track"]), len(Y)), dtype=np.float32)
+        event["ycand_cluster"] = np.zeros((len(event["X_cluster"]), len(Y)), dtype=np.float32)
+        event["ycand_track"][:, 0] = 211
         rows = [{k: (v.tolist() if isinstance(v, np.ndarray) else v) for k, v in event.items()}]
         if split == "test":
             rows.extend([{**rows[0], "genmet": 2.0}, {**rows[0], "genmet": 3.0}])
@@ -239,6 +242,8 @@ def test_tfds_roundtrip_and_loader(tmp_path, monkeypatch):
     loaded = tfds.builder_from_directory(builder.data_dir)
     assert loaded.info.metadata["input_type"] == "full"
     source = loaded.as_data_source(split="test")
+    assert str(loaded.version) == "1.2.0"
+    assert np.count_nonzero(source[0]["ycand"][:, 0] == 1) == len(event["X_track"])
     adapted = TFDSDataSource(source, sort=True, pad_to_multiple=16, build_target_set=True)[0]
     assert adapted["X"].shape == (16, 15) and adapted["ylabel"].shape == (16, len(LABEL_FEATURES))
     assert adapted["ytarget_set"].shape == (2, len(Y))
@@ -259,7 +264,7 @@ def test_tfds_roundtrip_and_loader(tmp_path, monkeypatch):
     config = full_model_config(["track", "cluster"])
     config.data_dir = str(tmp_path / "tfds")
     config.num_workers = 0
-    config.test_dataset = {sample: TestDatasetEntry(version="1.0.0", splits=["10"])}
+    config.test_dataset = {sample: TestDatasetEntry(version="1.2.0", splits=["10"])}
     batches = []
 
     def collect_batches(world_size, rank, model, loader, *args, **kwargs):

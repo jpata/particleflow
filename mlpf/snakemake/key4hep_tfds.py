@@ -17,6 +17,8 @@ from tempfile import TemporaryDirectory
 from time import monotonic
 from uuid import uuid4
 
+from mlpf.heptfds.full_utils import CANDIDATE_FULL_VERSION
+from mlpf.heptfds.ild_pf_edm4hep import PAIRED_VERSION as ILD_PF_VERSION
 from mlpf.utils import load_spec, resolve_path
 
 REPO = Path(__file__).resolve().parents[2]
@@ -36,7 +38,7 @@ CLIC_365_SAMPLES = ("ttbar", "ww_fullhad", "qq")
 VERSIONS = {
     "cld": "3.5.0",
     "clic": "3.5.0",
-    "ild": "0.3.0",
+    "ild": ILD_PF_VERSION,
     "idea": "0.6.0",
 }
 LUMI_ACCOUNT = "project_465001293"
@@ -80,13 +82,16 @@ def make_plan(args, spec):
         process = process.removesuffix("_ecm380") + "_ecm365"
         gen_script = "scripts/tallinn/key4hep_clic_365.sh"
         tag += "_ecm365"
+    with_candidates = clic_365 or args.detector in {"ild", "idea"} or (args.detector == "cld" and args.sample in CLIC_365_SAMPLES)
+    full_version = CANDIDATE_FULL_VERSION if with_candidates else "1.1.0"
     datasets = {}
     for view, key in (("pf", "tfds_mapping"), ("full", "tfds_full_mapping")):
         mapping = production[key][args.sample]
+        configs = production["tfds_full_mapping"][args.sample]["config_ids"] if args.detector == "ild" else mapping["config_ids"]
         datasets[view] = {
             **mapping,
-            "version": VERSIONS[args.detector] if view == "pf" else "1.1.0",
-            "config_ids": mapping["config_ids"][: args.configs] if args.configs else mapping["config_ids"],
+            "version": VERSIONS[args.detector] if view == "pf" else full_version,
+            "config_ids": configs[: args.configs] if args.configs else configs,
         }
         if clic_365:
             datasets[view]["builder_path"] += "_365"
@@ -561,6 +566,16 @@ def run_sample(args, plan, work):
             existing.setdefault("publish_runtime", plan["publish_runtime"])
         if "chunk_runtime" in plan:
             existing.setdefault("chunk_runtime", 2880)
+        if (
+            plan.get("datasets", {}).get("full", {}).get("version") == CANDIDATE_FULL_VERSION
+            and existing.get("datasets", {}).get("full", {}).get("version") == "1.1.0"
+        ):
+            # Committed chunks use the schema from the original generation plan.
+            plan["datasets"]["full"]["version"] = "1.1.0"
+        pf = plan.get("datasets", {}).get("pf", {})
+        saved_pf = existing.get("datasets", {}).get("pf", {})
+        if pf.get("version") == ILD_PF_VERSION and saved_pf.get("version") == "0.3.0" and saved_pf.get("config_ids") == [1]:
+            pf.update(version="0.3.0", config_ids=[1])
         plan["run_id"] = existing["run_id"]
         if existing != plan:
             raise ValueError(f"Production parameters differ from the saved plan in {plan_path}")

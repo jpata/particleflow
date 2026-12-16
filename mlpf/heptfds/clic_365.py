@@ -3,7 +3,7 @@
 import tensorflow_datasets as tfds
 
 from mlpf.heptfds.clic_pf_edm4hep.qq import ClicEdmQqPf
-from mlpf.heptfds.full_utils.builder import FullBuilder
+from mlpf.heptfds.full_utils.builder import CandidateFullBuilder
 
 
 class Clic365Pf(ClicEdmQqPf, skip_registration=True):
@@ -17,8 +17,10 @@ class Clic365Pf(ClicEdmQqPf, skip_registration=True):
         return info
 
 
-class Clic365Full(FullBuilder, skip_registration=True):
+class Clic365Full(CandidateFullBuilder, skip_registration=True):
     DETECTOR = "clic"
     CMS_ENERGY_GEV = 365
-    VERSION = tfds.core.Version("1.1.0")
-    RELEASE_NOTES = {"1.1.0": "365 GeV, Key4hep v1.4.0, detector-specific seeds, 1M-event campaign."}
+    RELEASE_NOTES = {
+        **CandidateFullBuilder.RELEASE_NOTES,
+        "1.1.0": "365 GeV, Key4hep v1.4.0, detector-specific seeds, 1M-event campaign.",
+    }

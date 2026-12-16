@@ -55,8 +55,12 @@ def record_writer(path):
 
 
 @contextmanager
-def record_reader(path):
-    reader = ArrayRecordReader(str(path))
+def record_reader(path, random_access=False):
+    reader = (
+        ArrayRecordReader(str(path), "readahead_buffer_size:0,max_parallelism:0", file_reader_buffer_size=8192)
+        if random_access
+        else ArrayRecordReader(str(path))
+    )
     try:
         yield reader
     finally:
@@ -104,6 +108,11 @@ def encode_chunk(plan, inputs, output):
             for seed, source in inputs["roots"]:
                 try:
                     for index, pf, full in paired_examples(source, plan["detector"], plan["events_per_seed"]):
+                        if "ycand" in features["full"]:
+                            candidate = pf["ycand"]
+                            if len(candidate) != len(full["X_track"]) + len(full["X_cluster"]):
+                                raise ValueError(f"{source} entry {index}: candidates are not aligned with track and cluster rows")
+                            full = {**full, "ycand": candidate}
                         for view, example in zip(VIEWS, (pf, full)):
                             encoded = features[view].encode_example(example)
                             writers[view].write(serializers[view].serialize_example(encoded))

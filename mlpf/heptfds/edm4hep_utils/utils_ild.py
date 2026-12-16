@@ -47,9 +47,10 @@ def ild_pf_examples(data, path, *, require_all=True):
         }
 
 
-def split_sample(path, builder_config):
-    if builder_config.name != "1":
-        raise ValueError("ILD qualification has one builder configuration")
+def split_sample(path, builder_config, num_configs=1):
+    group = int(builder_config.name) - 1
+    if not 0 <= group < num_configs:
+        raise ValueError(f"ILD version has {num_configs} builder configurations")
     files = sorted(Path(path).glob("*.parquet"))
     if len(files) < 2:
         raise ValueError("ILD needs at least two independent ROOT/Parquet jobs for disjoint train/test files")
@@ -57,7 +58,12 @@ def split_sample(path, builder_config):
     if len(set(digests)) != len(digests):
         raise ValueError("ILD input contains duplicate ROOT jobs; train/test splits must be independent")
     boundary = min(len(files) - 1, max(1, int(0.9 * len(files))))
-    return {
-        "train": generate_examples(files[:boundary]),
-        "test": generate_examples(files[boundary:]),
-    }
+    splits = {"train": files[:boundary], "test": files[boundary:]}
+    if any(len(split) < num_configs for split in splits.values()):
+        raise ValueError(f"ILD needs at least {num_configs} independent jobs per split for its configurations")
+    examples = {}
+    for name, split in splits.items():
+        start = group * len(split) // num_configs
+        stop = (group + 1) * len(split) // num_configs
+        examples[name] = generate_examples(split[start:stop])
+    return examples

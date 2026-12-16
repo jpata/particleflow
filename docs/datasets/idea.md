@@ -63,10 +63,9 @@ Reconstruction needs about 23 GiB of memory per 10-event job.
 ## Direct 200k production on Tallinn
 
 [`key4hep_idea_200k.sh`](../../scripts/tallinn/key4hep_idea_200k.sh) prepares
-200,000 fresh events per sample in both `_pf` and `_full`. It uses the same
-one-release bump as the other direct datasets, from `0.5.0` to `0.6.0` for
-IDEA `_pf` and from `1.0.0` to `1.1.0` for `_full`. It keeps the legacy
-versions untouched. The output root is
+200,000 fresh events per sample in both `_pf` and `_full`. Fresh runs use
+`0.6.0` for `_pf` and `1.2.0` for `_full`, with the same oracle `ycand`
+written to both views as each chunk is encoded. The output root is
 `<storage_root>/idea/v1.4.0/events_200000/tfds/`.
 
 | Sample key | Primary seeds, inclusive |
@@ -112,6 +111,15 @@ sample at a time to keep the peak shared disk usage down. The driver on
 expect to [resume after its workers finish](key4hep-50k.md#monitor-resume-and-verify)
 using the same sample and work directory. Do not start a second driver for
 the same sample while its workers are still active.
+
+Existing runs resume with the `_full` schema in their saved plan. For a `1.1.0`
+run, keep the paired chunks and receipts through the build. After every input
+chunk in `committed.json` is available locally, prepare recovery recipes with
+`python -m mlpf.heptfds.key4hep_recover_ycand prepare PLAN COMMITTED RECIPES`.
+Run `python -m mlpf.heptfds.key4hep_recover_ycand build RECIPES/<config>.json`
+once per configuration to produce `_full 1.2.0`. The recovery validates the
+ordered event keys and checks the track, cluster and generator data against
+the corresponding `_pf` row before copying its oracle candidates.
 
 ## Inputs and targets
 

@@ -120,6 +120,8 @@ def prepare_idea_events(data, event_indices=None, expected_track_source=TRACK_SO
         else:
             ctrack = make_oracle_candidates(ytrack)
             ccluster = make_oracle_candidates(ycluster)
+        if len(ctrack) != len(xtrack) or len(ccluster) != len(xcluster):
+            raise ValueError(f"IDEA event {event_index} has candidates outside its track/cluster row layout")
 
         x = np.concatenate((xtrack, xcluster), axis=0)
         ytarget = _map_pid_to_class_index(np.concatenate((ytrack, ycluster), axis=0))

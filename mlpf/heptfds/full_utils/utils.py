@@ -7,6 +7,7 @@ import numpy as np
 
 from mlpf.conf import EDM4HEP, X_FEATURES as DATASET_X_FEATURES, Dataset, ParticleFeatures
 from mlpf.data.full_targets import ACCOUNTING_FEATURES, ELEMENT_KINDS, INSTANCE_FEATURES, LABEL_FEATURES, ORIGIN_NAMES
+from mlpf.heptfds.edm4hep_utils.utils_idea import prepare_idea_events
 
 Y_FEATURES = ParticleFeatures.get_names()
 CLASS_LABELS = [0, 211, 130, 22, 11, 13]
@@ -146,18 +147,42 @@ def convert_event(event, detector=None):
     return example
 
 
-def generate_examples(files, detector=None):
+def generate_examples(files, detector=None, include_candidates=False):
     required = REQUIRED | set(OPTIONAL_EVENT_FIELDS.get(detector, ()))
+    oracle_candidates = include_candidates and detector == "idea"
+    candidate_fields = {"ycand_track", "ycand_cluster"}
+    if oracle_candidates:
+        required.update(("ytarget_track", "ytarget_cluster", "targetjet"))
+    elif include_candidates:
+        required.update(candidate_fields)
     for filename in files:
-        missing = required - set(ak.metadata_from_parquet(filename)["form"].fields)
+        available = set(ak.metadata_from_parquet(filename)["form"].fields)
+        missing = required - available
         if missing:
             raise ValueError(f"{filename}: missing {sorted(missing)}; regenerate Parquet with the current postprocessor")
-        data = ak.from_parquet(filename, columns=sorted(required))
+        columns = required
+        if oracle_candidates:
+            columns = required | (candidate_fields & available) | {field for field in available if field.startswith("metadata_")}
+        data = ak.from_parquet(filename, columns=sorted(columns))
+        idea_candidates = {event["event_index"]: event["ycand"] for event in prepare_idea_events(data)} if oracle_candidates else {}
+        empty_candidates = np.empty((0, len(Y_FEATURES)), dtype=np.float32)
         n_events = len(data["X_track"])
         for index in range(n_events):
             event = {name: data[name][index] for name in required}
             try:
                 example = convert_event(event, detector)
+                if oracle_candidates:
+                    example["ycand"] = idea_candidates.get(index, empty_candidates)
+                elif include_candidates:
+                    candidates = []
+                    for kind in ("track", "cluster"):
+                        field = f"ycand_{kind}"
+                        candidate = matrix(event[field], len(Y_FEATURES), field)
+                        if len(candidate) != len(example[f"X_{kind}"]):
+                            raise ValueError(f"{field} is not aligned with X_{kind}")
+                        candidate[:, 0] = [CLASS_LABELS.index(pdg) for pdg in candidate[:, 0]]
+                        candidates.append(candidate)
+                    example["ycand"] = np.concatenate(candidates)
             except ValueError as error:
                 raise ValueError(f"{filename}, event {index}: {error}") from error
             yield f"{Path(filename).name}:{index}", example

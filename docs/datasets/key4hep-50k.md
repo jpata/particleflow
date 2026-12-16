@@ -182,7 +182,8 @@ Keep the checkout and images available and unchanged while the jobs run.
 The example below produces **CLD inclusive qq at 365 GeV**
 (`p8_ee_qq_ecm365`). Use the detector and sample keys in
 `particleflow_spec.yaml` for another run. All 1M CLD samples, including qq and
-ttbar, use **3.5.0 for `_pf` and 1.1.0 for `_full`**. Increment each view
+ttbar, use **3.5.0 for `_pf` and 1.2.0 for `_full`**. The direct encoder writes
+`ycand` into each `_full` chunk alongside its paired `_pf` record. Increment each view
 once per release, not once per sample. The runner sets the versions in
 [`key4hep_tfds.py`](../../mlpf/snakemake/key4hep_tfds.py), independently of
 the legacy 50k versions. Keep the 100k and 1M outputs in separate TFDS roots
@@ -310,7 +311,7 @@ wave so queued workers keep the same task assignments even after a restart.
 For 1M CLD, the final root is
 `<storage_root>/cld/v1.4.0/events_1000000/tfds/`. Expect ten configurations
 each under `cld_edm_qq_pf/<config>/3.5.0/` and
-`cld_edm_qq_full/<config>/1.1.0/`. A successful driver exit and
+`cld_edm_qq_full/<config>/1.2.0/`. A successful driver exit and
 `published.json` mean the publisher checked the count and read a record from
 each train and test split. Verify that both views total the requested event
 count with the command above. Run `du -sh` on the two dataset directories to
@@ -344,7 +345,7 @@ Run samples sequentially under one work root, or give each its own root if
 they run in parallel. The 1M outputs go under
 `<storage_root>/clic/v1.4.0/events_1000000_ecm365/tfds/` in energy-qualified
 datasets such as `clic_edm_qq365_pf/<config>/3.5.0/` and
-`clic_edm_qq365_full/<config>/1.1.0/`.
+`clic_edm_qq365_full/<config>/1.2.0/`.
 
 For IDEA at 200k per sample, use the [IDEA Tallinn preset](idea.md#direct-200k-production-on-tallinn).
 
