@@ -1741,6 +1741,20 @@ def _commit_training_segment(
         old.unlink()
 
 
+def training_deadline_reached(deadline, rank, world_size):
+    """Whether the training time budget is used up. With several ranks, rank 0's clock decides and the decision is
+    broadcast, so that every rank stops after the same step (and runs the final validation and checkpoint together)."""
+    if deadline is None:
+        return False
+    reached = time.monotonic() >= deadline
+    if world_size > 1 and dist.is_available() and dist.is_initialized():
+        device = rank_device(rank) if isinstance(rank, int) and dist.get_backend() == "nccl" else "cpu"
+        flag = torch.tensor([int(reached)], device=device)
+        dist.broadcast(flag, src=0)
+        reached = bool(flag.item())
+    return reached
+
+
 @record_benchmark("training_loop")
 def train_all_steps(
     rank,
@@ -1768,8 +1782,6 @@ def train_all_steps(
 ):
     """Main training loop that handles all steps and validation"""
     max_training_seconds = config.max_training_seconds
-    if max_training_seconds is not None and world_size != 1:
-        raise ValueError("max_training_seconds requires single-rank training")
     durable = getattr(config, "durable_training_dir", None)
     checkpoint_keep = getattr(config, "checkpoint_keep", None)
     checkpoint_steps = set(config.checkpoint_steps)
@@ -1933,7 +1945,7 @@ def train_all_steps(
         if benchmark is not None:
             benchmark.end_step(benchmark_step, data_load_time, step_diagnostics, losses_train)
 
-        deadline_reached = deadline is not None and time.monotonic() >= deadline
+        deadline_reached = training_deadline_reached(deadline, rank, world_size)
         final_step = step == num_steps or deadline_reached
         # The scenario runner uses a checkpoint at num_steps to identify completed runs.
         # With explicit retention, keep the previous recovery point until final validation returns.
