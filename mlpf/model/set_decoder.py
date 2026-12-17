@@ -403,23 +403,15 @@ class ParticleSetDecoder(nn.Module):
 
     @staticmethod
     def _angular_grid_summary(input_features, valid, grid_size):
-        """Return per-element cell summaries and one representative per occupied cell.
-
-        The implementation uses sorting and scatter reductions rather than
-        materializing pairwise hit distances. Tracker and calorimeter hits use
-        disjoint cell keys. Inputs are one event, ``[elements, features]``.
-        """
+        """Single-event ``[elements, features]`` version of ``_batched_angular_grid_summary``."""
         summaries, cell_rank, representative = ParticleSetDecoder._batched_angular_grid_summary(input_features[None], valid[None], grid_size)
         return summaries[0], cell_rank[0], representative[0]
 
     @staticmethod
     def _batched_angular_grid_summary(input_features, valid, grid_size):
-        """Per-event angular grid summaries for a padded batch, ``[events, elements, ...]``.
+        """Per-element (eta, phi) cell summaries, cell ranks and one representative per occupied cell.
 
-        Cells of different events never mix. When the dense cell table is small
-        it is indexed directly, avoiding data-dependent shapes; otherwise the
-        occupied cells are compacted with ``torch.unique``. Per-cell reductions
-        see each event's elements in element order, as for a single event.
+        Inputs are padded ``[events, elements, ...]``; tracker and calorimeter hits use disjoint cells.
         """
         device = input_features.device
         batch_size, num_elements = valid.shape
@@ -500,12 +492,11 @@ class ParticleSetDecoder(nn.Module):
         representative = valid & (representative_position[inverse] == position).view(batch_size, num_elements)
         return summaries, cell_rank, representative
 
-    def _take_topk_per_event(self, scores, candidates, counts, chosen):
-        """Per-event ``_take_topk`` with the per-event ``count`` limits; marks winners in ``chosen``.
+    @staticmethod
+    def _take_topk_per_event(scores, candidates, counts, chosen):
+        """``_take_topk`` per event; returns the indices and ``chosen`` with them marked.
 
-        ``torch.topk`` orders tied scores in an implementation-defined way that
-        depends on ``k``, so each event keeps its own call with its own ``k``.
-        Everything around those calls is batched, with one host sync per stage.
+        One ``topk`` call per event, since tie order depends on ``k``.
         """
         ranked = scores.masked_fill(~candidates, -torch.inf)
         available = candidates.sum(dim=1).tolist()
@@ -548,24 +539,24 @@ class ParticleSetDecoder(nn.Module):
                 input_features, valid, self.proposal_grid_size
             )
 
-        # Same selection stages as a single event: tracker seeds, calorimeter
-        # seeds, remaining cell representatives, then any remaining element.
+        # Tracker seeds, calorimeter seeds, remaining cell representatives, then any remaining element.
+        selection_stages = [
+            (proposal_scores, tracker & proposal_candidates, num_tracker_slots),
+            (proposal_scores, calorimeter & proposal_candidates, None),
+        ]
+        if self.proposal_mode == "grid-diverse":
+            selection_stages.append((proposal_scores, proposal_candidates, None))
+        selection_stages.append((proposal_score, valid, None))
         chosen = torch.zeros_like(valid)
-        stages = []
         remaining = [self.num_slots] * batch_size
-        tracker_indices, chosen = self._take_topk_per_event(proposal_scores, tracker & proposal_candidates, [num_tracker_slots] * batch_size, chosen)
-        stages.append(tracker_indices)
-        remaining = [count - len(indices) for count, indices in zip(remaining, tracker_indices)]
-        calo_indices, chosen = self._take_topk_per_event(proposal_scores, calorimeter & proposal_candidates & ~chosen, remaining, chosen)
-        stages.append(calo_indices)
-        remaining = [count - len(indices) for count, indices in zip(remaining, calo_indices)]
-        if any(remaining) and self.proposal_mode == "grid-diverse":
-            extra_indices, chosen = self._take_topk_per_event(proposal_scores, proposal_candidates & ~chosen, remaining, chosen)
-            stages.append(extra_indices)
-            remaining = [count - len(indices) for count, indices in zip(remaining, extra_indices)]
-        if any(remaining):
-            fallback_indices, chosen = self._take_topk_per_event(proposal_score, valid & ~chosen, remaining, chosen)
-            stages.append(fallback_indices)
+        stages = []
+        for scores, candidates, limit in selection_stages:
+            counts = remaining if limit is None else [limit] * batch_size
+            if not any(counts):
+                continue
+            indices, chosen = self._take_topk_per_event(scores, candidates & ~chosen, counts, chosen)
+            stages.append(indices)
+            remaining = [count - len(event_indices) for count, event_indices in zip(remaining, indices)]
 
         selected = [torch.cat(event_stages) for event_stages in zip(*stages)]
         references = memory.new_zeros((batch_size, self.num_slots, 2), dtype=torch.float32)
@@ -573,8 +564,7 @@ class ParticleSetDecoder(nn.Module):
         scale_anchor_mask = torch.zeros((batch_size, self.num_slots), dtype=torch.bool, device=memory.device)
         if not any(len(event_selected) for event_selected in selected):
             return slots, references, scale_anchor_mask.clone(), scale_anchors, scale_anchor_mask
-        # Slot i of an event is seeded by its i-th selected element; unseeded
-        # slots point at a padding index and are masked below.
+        # Slot i is seeded by the event's i-th selected element.
         selected = torch.nn.utils.rnn.pad_sequence(selected, batch_first=True, padding_value=num_elements)
         selected = F.pad(selected, (0, self.num_slots - selected.shape[1]), value=num_elements)
         reference_mask = selected < num_elements
@@ -697,10 +687,8 @@ class ParticleSetDecoder(nn.Module):
         counts = memory.new_zeros(discard + 1, dtype=torch.float32)
         energy = memory.new_zeros(discard + 1, dtype=torch.float32)
         destinations = []
-        # Hits are chunked along the padded element axis for every event at
-        # once. Only the winning indices are retained: no hit-by-slot affinity
-        # matrix survives a chunk, even during backward through the pooled
-        # features. Background winners and padding go to a discarded row.
+        # Chunk hits for all events at once; only winner indices outlive a chunk.
+        # Background winners and padding go to a discarded row.
         slot_keys_t = slot_keys.transpose(1, 2)
         for start in range(0, num_elements, self.hit_grouping_chunk_size):
             chunk = slice(start, start + self.hit_grouping_chunk_size)

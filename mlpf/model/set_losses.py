@@ -427,11 +427,9 @@ def _origin_excluded(batch, event_idx, hit_mask, origins):
 
 
 def _batched_grouping_targets(batch, matches, num_slots):
-    """``_grouping_targets`` for every event at once: ``[events, elements]`` labels and ``[events, slots]`` charge.
+    """Batched ``_grouping_targets``: ``[events, elements]`` labels, ``[events, slots]`` charge and hit ownership.
 
-    Padded elements are labelled background. Each element takes the slot matched
-    to the target with its particle number; particle numbers are assumed unique
-    among an event's matched targets.
+    Padding is background; particle numbers are assumed unique among an event's matched targets.
     """
     device = batch.ytarget.device
     pn_index = Y_FEATURES.index("particle_number")
@@ -481,9 +479,6 @@ def hit_grouping_loss(
 
     With ``origins`` (full datasets), a particle's elements whose truth origin is not
     listed are either ignored or supervised as background (``excluded_as``).
-
-    All events are processed together, chunked along the padded element axis;
-    padded elements carry zero weight.
     """
     hit_keys, slot_keys, background = grouping
     num_slots = slot_keys.shape[1]
@@ -499,11 +494,11 @@ def hit_grouping_loss(
         allowed = torch.as_tensor(list(origins), device=origin.device, dtype=origin.dtype)
         excluded = label_owned & ~torch.isin(origin, allowed)
         if excluded_as == "background":
-            labels = torch.where(excluded, torch.full_like(labels, num_slots), labels)
+            labels = labels.masked_fill(excluded, num_slots)
     hit_weights = torch.where(labels == num_slots, background_weight, 1.0)
     if excluded is not None and excluded_as == "ignore":
-        hit_weights = torch.where(excluded, torch.zeros_like(hit_weights), hit_weights)
-    hit_weights = torch.where(hit_mask, hit_weights, torch.zeros_like(hit_weights))
+        hit_weights = hit_weights.masked_fill(excluded, 0.0)
+    hit_weights = hit_weights.masked_fill(~hit_mask, 0.0)
     weight_sum = hit_weights.sum()
     detector = batch.X[..., 0]
     if tracker_particle_balanced:
@@ -520,13 +515,13 @@ def hit_grouping_loss(
         # Denominators over the batch, including background with its usual
         # weight; average only detector types present here.
         weights = torch.where(owned, 1.0, background_weight)
-        detector_denominators = torch.stack([torch.where(hit_mask & (detector == kind), weights, 0.0).sum() for kind in (1, 2)]).to(hit_keys.dtype)
+        detector_denominators = torch.stack([weights.masked_fill(~hit_mask | (detector != kind), 0.0).sum() for kind in (1, 2)])
         inverse = detector_denominators.clamp_min(1e-8).reciprocal()
         normalization = torch.where(detector == 1, inverse[0], torch.where(detector == 2, inverse[1], 0.0))
         hit_weights = hit_weights * normalization / (detector_denominators > 0).sum().clamp_min(1)
     # Padded elements may hold arbitrary embeddings; keep their zero-weight terms finite.
-    hit_keys = torch.where(hit_mask[..., None], hit_keys, torch.zeros_like(hit_keys))
-    background = torch.where(hit_mask[..., None], background, torch.zeros_like(background))
+    hit_keys = hit_keys.masked_fill(~hit_mask[..., None], 0.0)
+    background = background.masked_fill(~hit_mask[..., None], 0.0)
 
     def chunk_loss(keys, slots, bg, targets, weights):
         scores = torch.cat([10.0 * torch.matmul(keys, slots.transpose(1, 2)), bg], dim=-1)
@@ -536,7 +531,7 @@ def hit_grouping_loss(
     for start in range(0, hit_keys.shape[1], chunk_size):
         chunk = slice(start, start + chunk_size)
         args = (hit_keys[:, chunk], slot_keys, background[:, chunk], labels[:, chunk], hit_weights[:, chunk])
-        if activation_checkpointing and torch.is_grad_enabled() and (args[0].requires_grad or slot_keys.requires_grad or args[2].requires_grad):
+        if activation_checkpointing and torch.is_grad_enabled() and any(tensor.requires_grad for tensor in args[:3]):
             # Reentrant checkpointing discards the chunk's CE activations;
             # non-reentrant checkpointing retains them and grows as hits * slots.
             part = checkpoint(chunk_loss, *args, use_reentrant=True)

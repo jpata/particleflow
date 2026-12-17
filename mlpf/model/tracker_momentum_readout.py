@@ -37,7 +37,7 @@ def association_weights(hit_keys, slot_keys, background, topk, temperature, spar
 
 
 def _tracker_geometry(features):
-    """Tracker mask, radial-moment features and radial bin of each element (positions in millimetres)."""
+    """Tracker mask, radial-moment features and radial bin per element (positions in mm)."""
     xyz = features[..., 6:9].float() * 0.001
     tracker = (features[..., 0] == 1) & torch.isfinite(xyz).all(-1)
     xyz = torch.nan_to_num(xyz, nan=0.0, posinf=0.0, neginf=0.0)
@@ -52,13 +52,7 @@ def _tracker_geometry(features):
 
 
 def _pool_hard_associations(memory, memory_mask, features, grouping, num_slots, chunk_size, tracker_summary):
-    """Batched hard-winner pooling, identical to the per-event loop with ``sparse=False``.
-
-    Every event is processed at once; hits are chunked along the padded element
-    axis, so temporary scores are bounded by batch x chunk x slots. Padded
-    elements are routed to one discarded accumulator row instead of being
-    gathered, which keeps the step free of data-dependent shapes.
-    """
+    """Batched ``pool_hit_associations`` for ``sparse=False``; padding goes to a discarded row."""
     hit_keys, slot_keys, background = grouping
     batch_size, num_elements, width = memory.shape
     device = memory.device
@@ -68,12 +62,13 @@ def _pool_hard_associations(memory, memory_mask, features, grouping, num_slots, 
         zero = (memory.float().sum((1, 2)) + hit_keys.sum((1, 2)) + slot_keys.sum((1, 2)) + background.sum((1, 2))) * 0
         valid = memory_mask.bool()
         event = torch.arange(batch_size, device=device)[:, None]
-        pooled = torch.zeros(batch_size * num_slots * 2 + 1, width, device=device)
-        counts = torch.zeros(batch_size * num_slots * 2 + 1, device=device)
+        discard, geom_discard = batch_size * num_slots * 2, batch_size * num_slots * RADIAL_BINS
+        pooled = torch.zeros(discard + 1, width, device=device)
+        counts = torch.zeros(discard + 1, device=device)
         energy = torch.zeros_like(counts)
         if tracker_summary:
-            geom = torch.zeros(batch_size * num_slots * RADIAL_BINS + 1, GEOMETRY_DIM, device=device)
-            geom_counts = torch.zeros(batch_size * num_slots * RADIAL_BINS + 1, device=device)
+            geom = torch.zeros(geom_discard + 1, GEOMETRY_DIM, device=device)
+            geom_counts = torch.zeros(geom_discard + 1, device=device)
         slot_keys_t = slot_keys.transpose(1, 2)
         for start in range(0, num_elements, chunk_size):
             chunk = slice(start, start + chunk_size)
@@ -81,11 +76,11 @@ def _pool_hard_associations(memory, memory_mask, features, grouping, num_slots, 
             with torch.no_grad():
                 scores = 10.0 * torch.matmul(hit_keys[:, chunk], slot_keys_t)
                 winner = torch.cat((scores, background[:, chunk]), dim=-1).argmax(-1)
-            dest = winner.clamp_max(num_slots - 1)
+            slot = event * num_slots + winner.clamp_max(num_slots - 1)
             weight = (winner < num_slots).float()
             chunk_features = features[:, chunk]
             detector = (chunk_features[..., 0] == 2).long()
-            flat = torch.where(chunk_valid, (event * num_slots + dest) * 2 + detector, batch_size * num_slots * 2).reshape(-1)
+            flat = torch.where(chunk_valid, slot * 2 + detector, discard).reshape(-1)
             emb = memory[:, chunk].float()
             deposit = chunk_features[..., 5].float().clamp_min(0)
             pooled.index_add_(0, flat, (emb * weight[..., None]).reshape(-1, width))
@@ -93,10 +88,10 @@ def _pool_hard_associations(memory, memory_mask, features, grouping, num_slots, 
             energy.index_add_(0, flat, (deposit * weight).reshape(-1))
             if tracker_summary:
                 tracker, geometry, radial_bin = _tracker_geometry(chunk_features)
-                gflat = torch.where(chunk_valid, (event * num_slots + dest) * RADIAL_BINS + radial_bin, batch_size * num_slots * RADIAL_BINS)
+                gflat = torch.where(chunk_valid, slot * RADIAL_BINS + radial_bin, geom_discard).reshape(-1)
                 gw = weight * tracker.float()
-                geom.index_add_(0, gflat.reshape(-1), (geometry * gw[..., None]).reshape(-1, GEOMETRY_DIM))
-                geom_counts.index_add_(0, gflat.reshape(-1), gw.reshape(-1))
+                geom.index_add_(0, gflat, (geometry * gw[..., None]).reshape(-1, GEOMETRY_DIM))
+                geom_counts.index_add_(0, gflat, gw.reshape(-1))
         pooled = pooled[:-1].view(batch_size, num_slots * 2, width) + zero[:, None, None]
         counts = (counts[:-1].view(batch_size, num_slots * 2) + zero[:, None]).view(batch_size, num_slots, 2)
         energy = energy[:-1].view(batch_size, num_slots * 2) + zero[:, None]
