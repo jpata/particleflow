@@ -394,16 +394,11 @@ class ParticleSetDecoder(nn.Module):
             self.tracker_momentum_head = TrackerMomentumReadout(embedding_dim, config.tracker_momentum_max_log_correction)
 
     @staticmethod
-    def _take_topk(scores, candidates, count):
-        count = min(count, int(candidates.sum().item()))
-        if count == 0:
-            return torch.empty(0, dtype=torch.long, device=scores.device)
-        ranked = scores.masked_fill(~candidates, -torch.inf)
-        return torch.topk(ranked, count, sorted=True).indices
-
-    @staticmethod
-    def _angular_grid_summary(input_features, valid, grid_size):
+    def _angular_grid_summary(input_features, valid, grid_size, event_index=None):
         """Return per-element cell summaries and one representative per occupied cell.
+
+        Elements of several events can be passed together: cells of different
+        ``event_index`` are disjoint.
 
         The implementation uses sorting and scatter reductions rather than
         materializing pairwise hit distances. Tracker and calorimeter hits use
@@ -432,6 +427,8 @@ class ParticleSetDecoder(nn.Module):
         eta_bin = torch.floor((eta + 10.0) / grid_size).to(torch.int64).clamp_(0, num_eta_bins - 1)
         phi_bin = torch.floor((phi + math.pi) / grid_size).to(torch.int64).clamp_(0, num_phi_bins - 1)
         type_index = (element_type == 2).to(torch.int64)
+        if event_index is not None:
+            type_index = type_index + 2 * event_index[valid_indices]
         keys = (type_index * num_eta_bins + eta_bin) * num_phi_bins + phi_bin
         occupied_keys, inverse = torch.unique(keys, sorted=True, return_inverse=True)
         num_cells = occupied_keys.shape[0]
@@ -486,6 +483,35 @@ class ParticleSetDecoder(nn.Module):
         representative[valid_indices[representative_position]] = True
         return summaries, cell_rank, representative
 
+    def _batched_grid_summary(self, input_features, valid, grid_size):
+        """``_angular_grid_summary`` of every event of a padded batch, in one pass."""
+        batch_size, num_elements = valid.shape
+        event_index = torch.arange(batch_size, device=valid.device).repeat_interleave(num_elements)
+        outputs = self._angular_grid_summary(input_features.flatten(0, 1), valid.flatten(), grid_size, event_index)
+        return tuple(output.unflatten(0, (batch_size, num_elements)) for output in outputs)
+
+    def _select_proposals(self, element_type, valid, candidates, candidate_scores, proposal_score):
+        """Choose the element that seeds each slot: ``(indices, filled)``, both ``[batch, num_slots]``.
+
+        Every event fills its slots in this order, each group by decreasing score:
+        tracker candidates (at most ``tracker_query_fraction`` of the slots),
+        calorimeter candidates, candidates left over, and all other valid elements.
+        Equal scores keep the input order.
+        """
+        num_tracker_slots = round(self.num_slots * self.tracker_query_fraction)
+        tracker = candidates & (element_type == 1)
+        group = torch.full_like(element_type, 4, dtype=torch.long)
+        group = group.masked_fill(valid, 3).masked_fill(candidates, 2).masked_fill(candidates & (element_type == 2), 1).masked_fill(tracker, 0)
+
+        order = torch.where(candidates, candidate_scores, proposal_score).argsort(dim=1, descending=True, stable=True)
+        group, tracker = group.gather(1, order), tracker.gather(1, order)
+        group = group.masked_fill(tracker & (tracker.cumsum(dim=1) > num_tracker_slots), 2)
+        order = order.gather(1, group.argsort(dim=1, stable=True))[:, : self.num_slots]
+
+        indices = F.pad(order, (0, self.num_slots - order.shape[1]))
+        filled = torch.arange(self.num_slots, device=valid.device) < valid.sum(dim=1, keepdim=True)
+        return indices.masked_fill(~filled, 0), filled
+
     def _input_conditioned_queries(self, memory, memory_mask, input_features):
         if input_features is None or input_features.shape[-1] < 6:
             raise ValueError("Input-conditioned set queries require raw input features through energy")
@@ -495,88 +521,49 @@ class ParticleSetDecoder(nn.Module):
         batch_size = memory.shape[0]
         slots = self.queries.expand(batch_size, -1, -1).clone()
         references = memory.new_zeros((batch_size, self.num_slots, 2), dtype=torch.float32)
-        reference_mask = torch.zeros((batch_size, self.num_slots), dtype=torch.bool, device=memory.device)
         scale_anchors = memory.new_zeros((batch_size, self.num_slots, 2), dtype=torch.float32)
         scale_anchor_mask = torch.zeros((batch_size, self.num_slots), dtype=torch.bool, device=memory.device)
-        num_tracker_slots = round(self.num_slots * self.tracker_query_fraction)
+        if memory.shape[1] == 0:
+            return slots, references, scale_anchor_mask.clone(), scale_anchors, scale_anchor_mask
 
+        valid = memory_mask.bool()
         element_type = input_features[..., 0]
         proposal_score = torch.log1p(input_features[..., 1].float().abs()) + torch.log1p(input_features[..., 5].float().abs())
         proposal_score = torch.nan_to_num(proposal_score, nan=-torch.inf, posinf=1.0e6, neginf=-torch.inf)
         input_eta = torch.nan_to_num(input_features[..., 2].float(), nan=0.0, posinf=10.0, neginf=-10.0).clamp(-10.0, 10.0)
         input_phi = torch.atan2(input_features[..., 3].float(), input_features[..., 4].float())
 
-        for event_idx in range(batch_size):
-            valid = memory_mask[event_idx].bool()
-            chosen_mask = torch.zeros_like(valid)
-            tracker = valid & (element_type[event_idx] == 1)
-            calorimeter = valid & (element_type[event_idx] == 2)
+        summary, candidate_scores, candidates = None, proposal_score, valid
+        if self.proposal_mode == "grid-diverse":
+            summary, candidate_scores, candidates = self._batched_grid_summary(input_features, valid, self.proposal_grid_size)
+        selected, reference_mask = self._select_proposals(element_type, valid, candidates, candidate_scores, proposal_score)
+        event = torch.arange(batch_size, device=memory.device).unsqueeze(-1)
+        filled = reference_mask.unsqueeze(-1)
 
-            proposal_candidates = valid
-            proposal_scores = proposal_score[event_idx]
-            proposal_summary = None
-            if self.proposal_mode == "grid-diverse":
-                proposal_summary, proposal_scores, proposal_candidates = self._angular_grid_summary(
-                    input_features[event_idx], valid, self.proposal_grid_size
-                )
+        selected_eta = input_eta[event, selected]
+        selected_phi = input_phi[event, selected]
+        selected_summary = None
+        if self.use_aggregate_anchors:
+            if summary is None or self.aggregate_grid_size != self.proposal_grid_size:
+                summary, _, _ = self._batched_grid_summary(input_features, valid, self.aggregate_grid_size)
+            selected_summary = summary[event, selected]
+            selected_is_calo = element_type[event, selected] == 2
+            centroid_eta = selected_summary[..., 3]
+            centroid_phi = torch.atan2(selected_summary[..., 4], selected_summary[..., 5])
+            selected_eta = torch.where(selected_is_calo, centroid_eta, selected_eta)
+            selected_phi = torch.where(selected_is_calo, centroid_phi, selected_phi)
+            log_energy = selected_summary[..., 2]
+            log_pt = torch.log(torch.expm1(log_energy).clamp_min(1.0e-8) / torch.cosh(selected_eta).clamp_min(1.0))
+            scale_anchors = torch.where(filled, torch.stack([log_pt, log_energy], dim=-1), scale_anchors)
+            scale_anchor_mask = reference_mask & selected_is_calo
 
-            tracker_indices = self._take_topk(proposal_scores, tracker & proposal_candidates, num_tracker_slots)
-            chosen_mask[tracker_indices] = True
-            calo_slots = self.num_slots - len(tracker_indices)
-            calo_indices = self._take_topk(proposal_scores, calorimeter & proposal_candidates & ~chosen_mask, calo_slots)
-            chosen_mask[calo_indices] = True
-            selected = torch.cat([tracker_indices, calo_indices])
-
-            remaining = self.num_slots - len(selected)
-            if remaining and self.proposal_mode == "grid-diverse":
-                extra_representatives = self._take_topk(proposal_scores, proposal_candidates & ~chosen_mask, remaining)
-                chosen_mask[extra_representatives] = True
-                selected = torch.cat([selected, extra_representatives])
-                remaining = self.num_slots - len(selected)
-            if remaining:
-                fallback = self._take_topk(proposal_score[event_idx], valid & ~chosen_mask, remaining)
-                selected = torch.cat([selected, fallback])
-
-            num_selected = len(selected)
-            if num_selected == 0:
-                continue
-            selected_eta = input_eta[event_idx, selected]
-            selected_phi = input_phi[event_idx, selected]
-            selected_summary = None
-            if self.use_aggregate_anchors:
-                if proposal_summary is not None and self.aggregate_grid_size == self.proposal_grid_size:
-                    summary = proposal_summary
-                else:
-                    summary, _, _ = self._angular_grid_summary(input_features[event_idx], valid, self.aggregate_grid_size)
-                selected_summary = summary[selected]
-                selected_is_calo = element_type[event_idx, selected] == 2
-                centroid_eta = selected_summary[:, 3]
-                centroid_phi = torch.atan2(selected_summary[:, 4], selected_summary[:, 5])
-                selected_eta = torch.where(selected_is_calo, centroid_eta, selected_eta)
-                selected_phi = torch.where(selected_is_calo, centroid_phi, selected_phi)
-                log_energy = selected_summary[:, 2]
-                log_pt = torch.log(torch.expm1(log_energy).clamp_min(1.0e-8) / torch.cosh(selected_eta).clamp_min(1.0))
-                scale_anchors[event_idx, :num_selected] = torch.stack([log_pt, log_energy], dim=-1)
-                scale_anchor_mask[event_idx, :num_selected] = selected_is_calo
-
-            reference = torch.stack([selected_eta, selected_phi], dim=-1)
-            position_features = torch.stack(
-                [
-                    reference[:, 0],
-                    torch.sin(reference[:, 1]),
-                    torch.cos(reference[:, 1]),
-                ],
-                dim=-1,
-            )
-            slots[event_idx, :num_selected] = (
-                slots[event_idx, :num_selected]
-                + self.seed_projection(memory[event_idx, selected])
-                + self.reference_embedding(position_features).to(memory.dtype)
-            )
-            if self.aggregate_projection is not None:
-                slots[event_idx, :num_selected] = slots[event_idx, :num_selected] + self.aggregate_projection(selected_summary.to(memory.dtype))
-            references[event_idx, :num_selected] = reference
-            reference_mask[event_idx, :num_selected] = True
+        reference = torch.stack([selected_eta, selected_phi], dim=-1)
+        position_features = torch.stack([selected_eta, torch.sin(selected_phi), torch.cos(selected_phi)], dim=-1)
+        seeded = slots + self.seed_projection(memory[event, selected]) + self.reference_embedding(position_features).to(memory.dtype)
+        if self.aggregate_projection is not None:
+            seeded = seeded.to(slots.dtype) + self.aggregate_projection(selected_summary.to(memory.dtype))
+        slots = torch.where(filled, seeded.to(slots.dtype), slots)
+        references = torch.where(filled, reference, references)
         return slots, references, reference_mask, scale_anchors, scale_anchor_mask
 
     def _predict(self, slots, references=None, scale_anchors=None, scale_anchor_mask=None, tracker_fit=None, tracker_summary=None):
@@ -655,46 +642,32 @@ class ParticleSetDecoder(nn.Module):
         pooled = memory.new_zeros((batch_size, self.num_slots, 2, width))
         counts = memory.new_zeros((batch_size, self.num_slots, 2), dtype=torch.float32)
         energy = memory.new_zeros((batch_size, self.num_slots, 2), dtype=torch.float32)
-        selected_by_event = []
-        destination_by_event = []
         # Only the winning indices are retained. No hit-by-slot affinity matrix
         # survives a chunk, even during backward through the pooled features.
         with torch.no_grad():
-            for event_idx in range(batch_size):
-                valid_indices = torch.nonzero(memory_mask[event_idx], as_tuple=False).squeeze(-1)
-                event_selected = []
-                event_destinations = []
-                for indices in valid_indices.split(self.hit_grouping_chunk_size):
-                    score = 10.0 * (hit_keys[event_idx, indices] @ slot_keys[event_idx].T)
-                    score = torch.cat([score, background[event_idx, indices]], dim=-1)
-                    winner = score.argmax(dim=-1)
-                    chosen = winner < self.num_slots
-                    selected = indices[chosen]
-                    destination = winner[chosen]
-                    detector = (input_features[event_idx, selected, 0] == 2).long()
-                    flat = destination * 2 + detector
-                    event_selected.append(selected)
-                    event_destinations.append(flat)
-                selected_by_event.append(torch.cat(event_selected) if event_selected else valid_indices[:0])
-                destination_by_event.append(torch.cat(event_destinations) if event_destinations else valid_indices[:0])
+            winners = []
+            for keys, rejection in zip(hit_keys.split(self.hit_grouping_chunk_size, dim=1), background.split(self.hit_grouping_chunk_size, dim=1)):
+                score = 10.0 * (keys @ slot_keys.transpose(1, 2))
+                winners.append(torch.cat([score, rejection], dim=-1).argmax(dim=-1))
+            winner = torch.cat(winners, dim=1)
+            event, selected = torch.nonzero(memory_mask.bool() & (winner < self.num_slots), as_tuple=True)
+            detector = (input_features[event, selected, 0] == 2).long()
+            flat = winner[event, selected] * 2 + detector
+            batch_flat = event * (2 * self.num_slots) + flat
         # Only O(number of hits) selected indices are retained. The reduction
         # remains differentiable with respect to hit embeddings, while the hard
         # membership is trained separately by the supervised grouping loss.
-        for event_idx, (selected, flat) in enumerate(zip(selected_by_event, destination_by_event)):
-            if selected.numel() == 0:
-                continue
-            pooled[event_idx].view(-1, width).index_add_(0, flat, memory[event_idx, selected])
-            counts[event_idx].view(-1).index_add_(0, flat, torch.ones_like(flat, dtype=torch.float32))
-            deposit = input_features[event_idx, selected, 5].float().clamp_min(0)
-            energy[event_idx].view(-1).index_add_(0, flat, deposit)
+        pooled.view(-1, width).index_add_(0, batch_flat, memory[event, selected])
+        counts.view(-1).index_add_(0, batch_flat, torch.ones_like(batch_flat, dtype=torch.float32))
+        energy.view(-1).index_add_(0, batch_flat, input_features[event, selected, 5].float().clamp_min(0))
         mean = pooled.float() / counts.clamp_min(1).unsqueeze(-1)
         summary = torch.cat([mean[:, :, 0], mean[:, :, 1], torch.log1p(counts), torch.log1p(energy[:, :, 1:2])], dim=-1)
         slots = slots + self.hit_grouping_projection(summary.to(slots.dtype))
         tracker_geometry = None
         if self.tracker_group_readout:
             geometry = []
-            for event_idx, (selected, flat) in enumerate(zip(selected_by_event, destination_by_event)):
-                tracker = flat.remainder(2) == 0
+            for event_idx in range(batch_size):
+                tracker = (event == event_idx) & (detector == 0)
                 geometry.append(
                     tracker_group_geometry(
                         input_features[event_idx, selected[tracker]],
