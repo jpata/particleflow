@@ -426,6 +426,45 @@ def _origin_excluded(batch, event_idx, hit_mask, origins):
     return owned & ~torch.isin(origin, allowed)
 
 
+def _batched_grouping_targets(batch, matches, num_slots):
+    """``_grouping_targets`` for every event at once: ``[events, elements]`` labels and ``[events, slots]`` charge.
+
+    Padded elements are labelled background. Each element takes the slot matched
+    to the target with its particle number; particle numbers are assumed unique
+    among an event's matched targets.
+    """
+    device = batch.ytarget.device
+    pn_index = Y_FEATURES.index("particle_number")
+    batch_size, num_elements = batch.mask.shape
+    hit_mask = batch.mask.bool()
+    target_mask = batch.target_mask.bool()
+    num_targets = target_mask.shape[1]
+    hit_pn = batch.ytarget[..., pn_index].long()
+    labels = torch.full((batch_size, num_elements), num_slots, dtype=torch.long, device=device)
+    owned = torch.zeros_like(hit_mask)
+    charged = torch.zeros((batch_size, num_slots), dtype=torch.bool, device=device)
+    event_index, slot_index, target_index = _flat_matches(matches, device)
+    if num_targets == 0 or event_index.numel() == 0:
+        return labels, charged, owned
+    # Matches index the valid targets of each event; map them to padded rows.
+    padded_rows = torch.argsort((~target_mask).to(torch.int8), dim=1, stable=True)
+    target_row = padded_rows[event_index, target_index]
+    sentinel = torch.iinfo(torch.long).max
+    matched_pn = torch.full((batch_size, num_targets), sentinel, dtype=torch.long, device=device)
+    matched_slot = torch.full((batch_size, num_targets), num_slots, dtype=torch.long, device=device)
+    target_pn = batch.ytarget_set[..., pn_index].long()
+    matched_pn[event_index, target_row] = target_pn[event_index, target_row]
+    matched_slot[event_index, target_row] = slot_index
+    sorted_pn, order = matched_pn.sort(dim=1, stable=True)
+    sorted_slots = matched_slot.gather(1, order)
+    position = torch.searchsorted(sorted_pn, hit_pn.contiguous()).clamp_max(num_targets - 1)
+    owned = hit_mask & (hit_pn > 0) & (sorted_pn.gather(1, position) == hit_pn)
+    labels = torch.where(owned, sorted_slots.gather(1, position), labels)
+    cls = batch.ytarget_set[event_index, target_row, 0].long()
+    charged[event_index, slot_index] = (cls == 1) | (cls == 4) | (cls == 5)
+    return labels, charged, owned
+
+
 def hit_grouping_loss(
     grouping,
     batch,
@@ -442,91 +481,68 @@ def hit_grouping_loss(
 
     With ``origins`` (full datasets), a particle's elements whose truth origin is not
     listed are either ignored or supervised as background (``excluded_as``).
+
+    All events are processed together, chunked along the padded element axis;
+    padded elements carry zero weight.
     """
     hit_keys, slot_keys, background = grouping
     num_slots = slot_keys.shape[1]
-    pn_index = Y_FEATURES.index("particle_number")
     total = hit_keys.sum() * 0.0 + slot_keys.sum() * 0.0 + background.sum() * 0.0
-    weight_sum = hit_keys.new_zeros(())
-    tracker_counts = []
-    tracker_total = hit_keys.new_zeros((), dtype=torch.float32)
-    track_total = hit_keys.new_zeros((), dtype=torch.float32)
-    if tracker_particle_balanced:
-        for event_idx, match in enumerate(matches):
-            labels, charged = _grouping_targets(batch, event_idx, match, num_slots)
-            detector = batch.X[event_idx, batch.mask[event_idx].bool(), 0]
-            selected = (detector == 1) & (labels < num_slots) & charged[labels.clamp_max(num_slots - 1)]
-            counts = torch.bincount(labels[selected], minlength=num_slots)
-            tracker_counts.append((counts, selected))
-            tracker_total += selected.sum()
-            track_total += (counts > 0).sum()
-    detector_denominators = None
-    if detector_balanced:
-        # Compute denominators over the batch before chunking. Include background
-        # with its usual weight, and average only detector types present here.
-        detector_denominators = hit_keys.new_zeros(2)
-        for event_idx, (_, target_indices) in enumerate(matches):
-            mask = batch.mask[event_idx].bool()
-            pn = batch.ytarget[event_idx, mask, pn_index].long()
-            target_pn = batch.ytarget_set[event_idx, batch.target_mask[event_idx], pn_index].long()[target_indices]
-            owned = (pn > 0) & torch.isin(pn, target_pn)
-            weights = torch.where(owned, 1.0, background_weight)
-            detector = batch.X[event_idx, mask, 0]
-            for index, kind in enumerate((1, 2)):
-                detector_denominators[index] += weights[detector == kind].sum()
-    for event_idx, (slot_indices, target_indices) in enumerate(matches):
-        hit_mask = batch.mask[event_idx].bool()
-        labels, _ = _grouping_targets(batch, event_idx, (slot_indices, target_indices), num_slots)
-        excluded = _origin_excluded(batch, event_idx, hit_mask, origins)
-        if excluded is not None and excluded_as == "background":
+    hit_mask = batch.mask.bool()
+    labels, charged, owned = _batched_grouping_targets(batch, matches, num_slots)
+    excluded = None
+    if origins is not None:
+        if getattr(batch, "ylabel", None) is None:
+            raise ValueError("hit_grouping_origins requires a full dataset with per-element ylabel truth labels")
+        label_owned = batch.ylabel[..., LABEL_FEATURES.index("particle_number")] > 0
+        origin = batch.ylabel[..., LABEL_FEATURES.index("origin")].long()
+        allowed = torch.as_tensor(list(origins), device=origin.device, dtype=origin.dtype)
+        excluded = label_owned & ~torch.isin(origin, allowed)
+        if excluded_as == "background":
             labels = torch.where(excluded, torch.full_like(labels, num_slots), labels)
-        hit_weights = torch.where(labels == num_slots, background_weight, 1.0)
-        if excluded is not None and excluded_as == "ignore":
-            hit_weights = torch.where(excluded, torch.zeros_like(hit_weights), hit_weights)
-        weight_sum = weight_sum + hit_weights.sum()
-        event_hit_keys = hit_keys[event_idx, hit_mask]
-        event_background = background[event_idx, hit_mask]
-        event_slot_keys = slot_keys[event_idx]
-        if tracker_particle_balanced:
-            counts, selected = tracker_counts[event_idx]
-            # Redistribute the original charged-tracker foreground weight, keeping
-            # its total unchanged. Calorimeter/background weights stay unchanged.
-            per_track = tracker_total / track_total.clamp_min(1)
-            hit_weights[selected] = per_track / counts[labels[selected]].clamp_min(1)
-        if detector_denominators is not None:
-            detector = batch.X[event_idx, hit_mask, 0]
-            normalization = torch.zeros_like(hit_weights)
-            for index, kind in enumerate((1, 2)):
-                normalization[detector == kind] = detector_denominators[index].clamp_min(1e-8).reciprocal()
-            hit_weights = hit_weights * normalization / (detector_denominators > 0).sum().clamp_min(1)
-        for keys_chunk, background_chunk, labels_chunk, weights_chunk in zip(
-            event_hit_keys.split(chunk_size), event_background.split(chunk_size), labels.split(chunk_size), hit_weights.split(chunk_size)
-        ):
+    hit_weights = torch.where(labels == num_slots, background_weight, 1.0)
+    if excluded is not None and excluded_as == "ignore":
+        hit_weights = torch.where(excluded, torch.zeros_like(hit_weights), hit_weights)
+    hit_weights = torch.where(hit_mask, hit_weights, torch.zeros_like(hit_weights))
+    weight_sum = hit_weights.sum()
+    detector = batch.X[..., 0]
+    if tracker_particle_balanced:
+        clamped = labels.clamp_max(num_slots - 1)
+        selected = hit_mask & (detector == 1) & (labels < num_slots) & charged.gather(1, clamped)
+        counts = torch.zeros_like(charged, dtype=torch.long).scatter_add_(1, clamped, selected.long())
+        tracker_total = selected.sum().float()
+        track_total = (counts > 0).sum().float()
+        # Redistribute the original charged-tracker foreground weight, keeping
+        # its total unchanged. Calorimeter/background weights stay unchanged.
+        per_track = tracker_total / track_total.clamp_min(1)
+        hit_weights = torch.where(selected, per_track / counts.gather(1, clamped).clamp_min(1), hit_weights)
+    if detector_balanced:
+        # Denominators over the batch, including background with its usual
+        # weight; average only detector types present here.
+        weights = torch.where(owned, 1.0, background_weight)
+        detector_denominators = torch.stack([torch.where(hit_mask & (detector == kind), weights, 0.0).sum() for kind in (1, 2)]).to(hit_keys.dtype)
+        inverse = detector_denominators.clamp_min(1e-8).reciprocal()
+        normalization = torch.where(detector == 1, inverse[0], torch.where(detector == 2, inverse[1], 0.0))
+        hit_weights = hit_weights * normalization / (detector_denominators > 0).sum().clamp_min(1)
+    # Padded elements may hold arbitrary embeddings; keep their zero-weight terms finite.
+    hit_keys = torch.where(hit_mask[..., None], hit_keys, torch.zeros_like(hit_keys))
+    background = torch.where(hit_mask[..., None], background, torch.zeros_like(background))
 
-            def chunk_loss(keys, slots, bg, targets, weights):
-                scores = torch.cat([10.0 * (keys @ slots.T), bg], dim=-1)
-                per_hit = F.cross_entropy(scores, targets, reduction="none")
-                return (per_hit * weights).sum()
+    def chunk_loss(keys, slots, bg, targets, weights):
+        scores = torch.cat([10.0 * torch.matmul(keys, slots.transpose(1, 2)), bg], dim=-1)
+        per_hit = F.cross_entropy(scores.flatten(0, 1), targets.flatten(), reduction="none")
+        return (per_hit * weights.flatten()).sum()
 
-            if (
-                activation_checkpointing
-                and torch.is_grad_enabled()
-                and (keys_chunk.requires_grad or event_slot_keys.requires_grad or background_chunk.requires_grad)
-            ):
-                # Reentrant checkpointing discards the chunk's CE activations;
-                # non-reentrant checkpointing retains them and grows as hits * slots.
-                part = checkpoint(
-                    chunk_loss,
-                    keys_chunk,
-                    event_slot_keys,
-                    background_chunk,
-                    labels_chunk,
-                    weights_chunk,
-                    use_reentrant=True,
-                )
-            else:
-                part = chunk_loss(keys_chunk, event_slot_keys, background_chunk, labels_chunk, weights_chunk)
-            total = total + part
+    for start in range(0, hit_keys.shape[1], chunk_size):
+        chunk = slice(start, start + chunk_size)
+        args = (hit_keys[:, chunk], slot_keys, background[:, chunk], labels[:, chunk], hit_weights[:, chunk])
+        if activation_checkpointing and torch.is_grad_enabled() and (args[0].requires_grad or slot_keys.requires_grad or args[2].requires_grad):
+            # Reentrant checkpointing discards the chunk's CE activations;
+            # non-reentrant checkpointing retains them and grows as hits * slots.
+            part = checkpoint(chunk_loss, *args, use_reentrant=True)
+        else:
+            part = chunk_loss(*args)
+        total = total + part
     return total if detector_balanced else total / weight_sum.clamp_min(1.0)
 
 
