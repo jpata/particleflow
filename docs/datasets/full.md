@@ -62,8 +62,14 @@ PYTHONPATH=. uv run python3 scripts/plot_full_datasets.py \
 The ColliderML full builders use **1.1.0** for corrected truth azimuth and
 truth jets. Keep the archived **1.0.0** data for reproducing the original
 ColliderML runs and select **1.1.0** for retraining after the rebuild.
-The other full builders default to **1.0.0**. All write ArrayRecord files,
-which are read with `as_data_source()`. Each configuration holds a tenth
+The archived Key4hep samples in the table use **1.0.0**. New CLD, CLIC, ILD
+and IDEA runs of the [direct production workflow](key4hep-50k.md) use
+**1.2.0** and write `ycand` during chunk encoding. The candidate array has
+one row per track or cluster, with all tracks before clusters. CLD, CLIC
+and ILD use Pandora candidates, and IDEA uses truth-oracle candidates.
+
+All builders write ArrayRecord files, which are read with
+`as_data_source()`. In the releases above, each configuration holds a tenth
 of the events, split 90/10 into `train` and `test`. One
 `colliderml_ttbar_full` configuration is about
 100 GB. The key4hep samples are the same events as the
