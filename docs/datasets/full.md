@@ -57,11 +57,15 @@ PYTHONPATH=. uv run python3 scripts/plot_full_datasets.py \
 | IDEA | `idea_edm_{ttbar,ww_fullhad,qq,z_qq,z_tautau}_full` | 10,000 | 1–10 |
 | ColliderML | `colliderml_ttbar_full` (no pileup) | 1,000,000 | 1–10 |
 | ColliderML | `colliderml_ttbar_pu200_full` | Builder only | 1–10 |
-| MAIA | `maia_edm_ttbar_full` | Builder only | 1–10 |
+| MAIA | `maia_edm_{ttbar,vbf_hbb,qq}_full` | Builder only | 1–10 |
 
-All builders are at version **1.0.0** and write ArrayRecord files, which are read
-with `as_data_source()`. Each configuration holds a tenth of the events, split
-90/10 into `train` and `test`. One `colliderml_ttbar_full` configuration is about
+The ColliderML full builders use **1.1.0** for corrected truth azimuth and
+truth jets. Keep the archived **1.0.0** data for reproducing the original
+ColliderML runs and select **1.1.0** for retraining after the rebuild.
+The other full builders default to **1.0.0**. All write ArrayRecord files,
+which are read with `as_data_source()`. Each configuration holds a tenth
+of the events, split 90/10 into `train` and `test`. One
+`colliderml_ttbar_full` configuration is about
 100 GB. The key4hep samples are the same events as the
 [Key4hep v1.4.0 production](key4hep-50k.md) of the track/cluster datasets: ttbar,
 fully hadronic WW and inclusive qq at 365 GeV (CLICdet: 380 GeV), and Z→qq and
@@ -187,6 +191,19 @@ widest kind's feature count (`input_dim` and `elemtypes_nonzero` follow the
 selection), and the batch's `input_type_id` is `full`. In mixed selections the
 hit feature engineering runs only on hit rows; tracks and clusters keep their raw
 features. Batches expose the labels as `batch.ylabel`.
+
+### Tracks and clusters
+
+`full_elements: [track, cluster]` gives the column layout of the detector's
+track/cluster (`*_pf`) datasets: tracks are type 1 and clusters type 2. Engineered
+hit features exist only on hit rows, so selections without hits must set
+`--model.hit_feature_engineering.enabled false` (the configuration is rejected
+otherwise). A hit recipe with `--full_elements [track,cluster]` then has the
+input encoder and backbone of a `*_pf` model with the same model settings.
+Input normalization and the feature bag apply, with the statistics of the
+general dataset (`<detector>_full_<version>.yaml`). Checkpoints of these
+selections that still have the all-zero hit-feature input columns load
+unchanged: the columns are dropped on load.
 
 ### Categorical hit types
 

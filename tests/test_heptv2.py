@@ -81,6 +81,49 @@ def test_heptv2_layer_forward():
     assert torch.allclose(out[1, 12:], torch.zeros_like(out[1, 12:]))
 
 
+@pytest.mark.parametrize("implementation", ["packed", "dense", "float_hash", "standalone"])
+def test_heptv2_event_outputs_and_gradients_do_not_depend_on_peer_length(implementation):
+    from mlpf.model.heptv2 import heptv2_padding_layout
+    from mlpf.standalone.train import HEPTv2Layer as StandaloneLayer
+
+    torch.manual_seed(12345)
+    block_size, dim, length, width, long_width = 8, 32, 13, 16, 32
+    layer_class = StandaloneLayer if implementation == "standalone" else HEPTv2Layer
+    layer = layer_class(
+        embedding_dim=dim,
+        num_heads=2,
+        width=dim,
+        dropout=0.0,
+        n_hashes=3,
+        block_size=block_size,
+        **({} if implementation == "standalone" else {"deterministic_hashing": implementation != "float_hash"}),
+    )
+    event_x = torch.randn(width, dim)
+    event_features = torch.randn(width, 6)
+    weights = torch.randn(length, dim)
+    params = tuple(p for p in layer.parameters() if p.requires_grad)
+
+    def run(input_width, pair=False):
+        x = torch.zeros(2 if pair else 1, input_width, dim)
+        features = torch.randn(*x.shape[:2], 6)
+        mask = torch.zeros(x.shape[:2], dtype=torch.bool)
+        x[0, :width], features[0, :width], mask[0, :length] = event_x, event_features, True
+        # Extra masked lanes must not enlarge the event's hash span.
+        features[0, width:, 2] = 100.0
+        if pair:
+            x[1] = torch.randn_like(x[1])
+            mask[1, :-3] = True
+        kwargs = {"padding_layout": heptv2_padding_layout(mask, block_size)} if implementation == "packed" else {}
+        prediction = layer(x, mask, features, **kwargs)[0, :length]
+        return prediction, torch.autograd.grad((prediction * weights).sum(), params)
+
+    expected, expected_grads = run(width)
+    for prediction, grads in (run(long_width), run(long_width, pair=True)):
+        torch.testing.assert_close(prediction, expected, rtol=2e-5, atol=2e-6)
+        for actual, target in zip(grads, expected_grads, strict=True):
+            torch.testing.assert_close(actual, target, rtol=2e-4, atol=2e-5)
+
+
 @pytest.mark.skipif(not torch.cuda.is_available(), reason="GPU required for fused HEPTv2")
 @pytest.mark.parametrize("dtype", [torch.float32, torch.bfloat16])
 def test_fused_bucket_attention_outputs_and_hash_weight_gradients(dtype):

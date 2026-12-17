@@ -270,7 +270,7 @@ def make_plots(outpath, sample, dataset, dir_name="", num_test_events=None, base
     return ret_dict
 
 
-def load_pf_baseline(data_dir, sample, dataset, version="3.2.0", splits=("1",), num_events=None):
+def load_pf_baseline(data_dir, sample, dataset, version="3.2.0", splits=("1",), num_events=None, valid_test_split=False):
     """Load conventional PF candidates and compute their jet-level plotting values."""
     from mlpf.jet_utils import get_jet_config
     from mlpf.model.PFDataset import PFDataset
@@ -284,6 +284,7 @@ def load_pf_baseline(data_dir, sample, dataset, version="3.2.0", splits=("1",), 
             "test",
             num_samples=samples_per_split,
             pad_to_multiple=None,
+            valid_test_split=valid_test_split,
         ).ds
         for split in splits
     ]

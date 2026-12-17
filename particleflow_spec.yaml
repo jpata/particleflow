@@ -606,21 +606,21 @@ productions:
     tfds_mapping:
       ttbar_pu0:
         builder_path: "mlpf/heptfds/colliderml_pf/ttbar"
-        version: "1.5.0"
+        version: "1.6.0"
         config_ids: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10]
       ttbar_pu200:
         builder_path: "mlpf/heptfds/colliderml_pf/ttbar_pu200"
-        version: "1.5.0"
+        version: "1.6.0"
         config_ids: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10]
 
     tfds_full_mapping:
       ttbar_pu0:
         builder_path: "mlpf/heptfds/colliderml_full/ttbar"
-        version: "1.0.0"
+        version: "1.1.0"
         config_ids: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10]
       ttbar_pu200:
         builder_path: "mlpf/heptfds/colliderml_full/ttbar_pu200"
-        version: "1.0.0"
+        version: "1.1.0"
         config_ids: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10]
 
   # Training-only: each detector's samples are read from the tfds directory of its own production.
@@ -2061,6 +2061,10 @@ models:
     dataset: colliderml_hits
     architecture:
       <<: *pyg_cld_hits_heptv2_set_architecture
+      hit_feature_engineering:
+        # Preserve the input width of the base recipe. The input-comparison scenario enables this.
+        enabled: false
+        tracker_neighborhood: true
       set_decoder:
         <<: *pyg_cld_hits_heptv2_set_decoder
         num_slots: 512

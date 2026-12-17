@@ -13,7 +13,7 @@
 # Usage: sbatch --array=0-999%100 scripts/tallinn/colliderml_full_convert.sh SAMPLE POST_DIR
 #   SAMPLE    release sample, e.g. ttbar_pu0
 #   POST_DIR  directory for the converted Parquet files
-# The array task ID is the shard index. A shard whose output exists is skipped.
+# The array task ID is the shard index. Current readable output shards are skipped.
 
 set -euo pipefail
 
@@ -33,8 +33,11 @@ export KERAS_BACKEND=torch
 export OMP_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1 MKL_NUM_THREADS=1 NUMEXPR_NUM_THREADS=1
 
 NAME=$(printf 'train-%05d-of-%05d.parquet' "${SHARD}" "${TOTAL}")
-if [ -s "${POST_DIR}/${NAME}" ]; then
-  echo "${POST_DIR}/${NAME} exists, nothing to do"
+# Keep the clustered columns compatible with existing shards in this full-view production.
+if [ -s "${POST_DIR}/${NAME}" ] && "${PYTHON}" -c \
+  'import sys; from mlpf.data.colliderml.postprocessing import _parquet_usable; sys.exit(not _parquet_usable(sys.argv[1], assignment="majority_energy", merge_policy="any"))' \
+  "${POST_DIR}/${NAME}"; then
+  echo "${POST_DIR}/${NAME} is current, nothing to do"
   exit 0
 fi
 
@@ -76,6 +79,8 @@ echo "$(date): converting"
   --outpath "${POST_DIR}" \
   --shards 0:1 \
   --algorithm clue \
-  --clue-preset "${SAMPLE##*_}"
+  --clue-preset "${SAMPLE##*_}" \
+  --assignment majority_energy \
+  --merge-policy any
 ls -l "${POST_DIR}/${NAME}"
 echo "$(date): done"

@@ -3,6 +3,7 @@ import awkward as ak
 import numpy as np
 import pyarrow.compute as pc
 import pyarrow.parquet as pq
+import pytest
 
 from mlpf.data.colliderml.make_test_fixture import make_fixture
 from mlpf.data.colliderml.postprocessing import _event_record_one, particle_feature_order, pileup_sample, process_one_file
@@ -212,12 +213,12 @@ def test_resume_reconverts_greedy_targets_with_same_event_count(tmp_path):
     ofn = tmp_path / "out" / "shard.parquet"
     process_one_file(*paths, ofn)
     table = pq.read_table(ofn)
-    assert table.schema.metadata[b"mlpf.target_assignment"] == b"majority_energy-v1"
+    assert table.schema.metadata[b"mlpf.target_assignment"] == b"majority_deposit+same_origin-v1"
     pq.write_table(table.replace_schema_metadata(None), ofn)
     process_one_file(*paths, ofn)
-    assert pq.read_metadata(ofn).metadata[b"mlpf.target_assignment"] == b"majority_energy-v1"
+    assert pq.read_metadata(ofn).metadata[b"mlpf.target_assignment"] == b"majority_deposit+same_origin-v1"
     # a complete output of another rule is reconverted, not skipped
-    process_one_file(*paths, ofn, assignment="greedy")
+    process_one_file(*paths, ofn, assignment="greedy", merge_policy="any")
     assert pq.read_metadata(ofn).metadata[b"mlpf.target_assignment"] == b"greedy-v1"
 
 
@@ -245,24 +246,25 @@ def test_resume_reconverts_outputs_without_pileup_truth(tmp_path):
 
     restored = pq.read_table(ofn)
     assert restored.schema.metadata[b"mlpf.pileup_truth"] == b"energy-fraction-v1"
-    assert restored.schema.metadata[b"mlpf.target_assignment"] == b"majority_energy-v1"
+    assert restored.schema.metadata[b"mlpf.target_assignment"] == b"majority_deposit+same_origin-v1"
     assert set(old_fields).issubset(restored.column_names)
 
 
-def test_resume_reconverts_outputs_without_forward_truth(tmp_path):
+@pytest.mark.parametrize(("key", "value"), [(b"mlpf.forward_truth", b"drop-eta3.5-v1"), (b"mlpf.full_truth_azimuth", b"sin-cos-v1")])
+def test_resume_reconverts_outputs_without_truth_metadata(tmp_path, key, value):
     make_fixture(tmp_path / "src", n_events=6)
     paths = [shard_paths(tmp_path / "src", "ttbar_pu0", obj)[0] for obj in ("particles", "tracks", "calo_hits", "tracker_hits")]
     ofn = tmp_path / "out" / "shard.parquet"
     process_one_file(*paths, ofn)
     table = pq.read_table(ofn)
-    assert table.schema.metadata[b"mlpf.forward_truth"] == b"drop-eta3.5-v1"
+    assert table.schema.metadata[key] == value
     metadata = dict(table.schema.metadata)
-    del metadata[b"mlpf.forward_truth"]
+    del metadata[key]
     pq.write_table(table.replace_schema_metadata(metadata), ofn)
 
     process_one_file(*paths, ofn)
 
-    assert pq.read_metadata(ofn).metadata[b"mlpf.forward_truth"] == b"drop-eta3.5-v1"
+    assert pq.read_metadata(ofn).metadata[key] == value
 
 
 def test_pileup_fields_roundtrip_to_tfds(tmp_path):
@@ -278,7 +280,12 @@ def test_pileup_fields_roundtrip_to_tfds(tmp_path):
     ofn = tmp_path / "events.parquet"
     pq.write_table(pa.Table.from_arrays([a for _, a in cols], names=[k for k, _ in cols]), ofn)
 
-    ((_, example),) = generate_examples([ofn])
+    ((legacy_key, example),) = generate_examples([ofn])
+    ((stable_key, _),) = generate_examples([ofn], stable_event_keys=True)
+    relocated = ofn.rename(tmp_path / "relocated.parquet")
+    ((relocated_key, _),) = generate_examples([relocated], stable_event_keys=True)
+    assert legacy_key == f"{ofn}_0"
+    assert stable_key == relocated_key == "123"
 
     assert example["event_id"] == 123
     assert example["pufrac"].shape == (len(example["X"]),)
@@ -295,6 +302,8 @@ def test_full_view_targets_and_accounting():
     targets = rec["target_particles"]
     assert targets[:, PN].tolist() == [1, 2, 3]
     assert targets[:, 0].tolist() == [22, 22, 211]
+    np.testing.assert_allclose(targets[:, 4:6], [[0, 1], [1, 0], [0, 1]], atol=1e-7)
+    np.testing.assert_allclose(rec["targetjet_full"][:, 2], [0, np.pi / 2], atol=1e-7)
     accounting = rec["target_energy_accounting"]
     assert np.isclose(accounting[0], accounting[1:].sum()) and np.isclose(accounting[3], targets[:, 6].sum())
 
@@ -316,3 +325,9 @@ def test_full_view_parquet_roundtrip_and_tfds_contract(tmp_path):
         assert example["X_track"].shape[1] == 17 and example["X_cluster"].shape[1] == 17
         assert len(example["ylabel_hit_calo"]) == len(example["X_hit_calo"])
         assert "genmet_withpu" in example and "genjets_withpu" in example
+    legacy = {name: result[name][0] for name in fields}
+    targets = np.asarray(legacy["target_particles"]).copy()
+    targets[:, 4:6] = 0
+    legacy["target_particles"] = targets
+    with pytest.raises(ValueError, match="Invalid ColliderML target azimuth"):
+        convert_event(legacy, "colliderml")

@@ -28,6 +28,8 @@ set -euo pipefail
 #
 #   # custom output dir (4th positional arg; --export=NONE means env vars don't propagate):
 #   sbatch --array=0-19 scripts/flatiron/colliderml_convert_array.sh 0 100 pu0 /path/to/outdir
+#   # optional fifth and sixth arguments select the assignment and merge policy
+#   sbatch --array=0-19 scripts/flatiron/colliderml_convert_array.sh 0 100 pu0 /path/to/legacy majority_energy any
 #
 # TFDS building is a separate step: scripts/flatiron/colliderml_tfds.sh
 #
@@ -36,7 +38,7 @@ set -euo pipefail
 # Default: shards 0 to 100, sample ttbar_pu0.
 #
 # Output:
-#   /mnt/ceph/users/ewulff/data/colliderml/mlpf_parquet/clue/<sample>/train-NN-of-01000.parquet
+#   /mnt/ceph/users/ewulff/data/colliderml/mlpf_parquet/clue_majority_deposit_same_origin/<sample>/train-NN-of-01000.parquet
 #   (or the 4th positional arg's directory)
 S0="${1:-0}"
 S1="${2:-100}"
@@ -49,6 +51,12 @@ PU="${SAMPLE##*_}"
 # Optional 4th positional arg: output dir override. Jobs run with --export=NONE, so pass it
 # positionally; COLLIDERML_OUT_DIR below only helps direct/local runs.
 OUTDIR_ARG="${4:-}"
+ASSIGNMENT="${5:-majority_deposit}"
+MERGE_POLICY="${6:-same_origin}"
+PARQUET_PRODUCTION="clue_${ASSIGNMENT}_${MERGE_POLICY}"
+if [ "${ASSIGNMENT}:${MERGE_POLICY}" = majority_energy:any ]; then
+    PARQUET_PRODUCTION=clue
+fi
 
 # In array mode the range [S0, S1) is split evenly across the tasks: N tasks each take
 # ceil(shards/N) shards. SLURM_ARRAY_TASK_{ID,MIN,MAX} come from the scheduler.
@@ -75,9 +83,9 @@ export PYTHONPATH="/mnt/home/ewulff/repositories/particleflow"
 export KERAS_BACKEND=torch
 
 SOURCE_DIR="/mnt/ceph/users/ewulff/data/colliderml/CERN__ColliderML-Release-1"
-# COLLIDERML_OUT_DIR overrides the output root (default: the production CLUE dir);
+# COLLIDERML_OUT_DIR overrides the output root (default: the policy-specific CLUE dir);
 # the optional 4th positional arg wins over it.
-OUT_DIR="${OUTDIR_ARG:-${COLLIDERML_OUT_DIR:-/mnt/ceph/users/ewulff/data/colliderml/mlpf_parquet/clue/${SAMPLE}}}"
+OUT_DIR="${OUTDIR_ARG:-${COLLIDERML_OUT_DIR:-/mnt/ceph/users/ewulff/data/colliderml/mlpf_parquet/${PARQUET_PRODUCTION}/${SAMPLE}}}"
 mkdir -p "${OUT_DIR}"
 
 # Clustering: CLUE (mlpf/data/colliderml/clue.py) with the per-pileup preset of
@@ -98,5 +106,7 @@ ${PYTHON} -m mlpf.data.colliderml.postprocessing \
     --outpath "${OUT_DIR}" \
     --shards "${S0}:${S1}" \
     --algorithm clue \
-    --clue-preset "${CLUE_PRESET}"
+    --clue-preset "${CLUE_PRESET}" \
+    --assignment "${ASSIGNMENT}" \
+    --merge-policy "${MERGE_POLICY}"
 echo "done"

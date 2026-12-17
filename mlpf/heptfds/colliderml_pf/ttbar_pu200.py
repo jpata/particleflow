@@ -1,4 +1,4 @@
-from mlpf.heptfds.colliderml_pf.ttbar import CollidermlTtbarNopuPf
+from mlpf.heptfds.colliderml_pf.ttbar import RELEASE_NOTE_1_6_0, CollidermlTtbarNopuPf
 
 _DESCRIPTION = """
 ColliderML Release 1 (ttbar with ~200 pileup interactions) converted for MLPF training.
@@ -26,4 +26,5 @@ class CollidermlTtbarPu200Pf(CollidermlTtbarNopuPf):
         "hard-scatter and pileup particles); genmet/genjets restricted to the hard scatter, the previous ones kept as "
         "genmet_withpu/genjets_withpu; new features event_id and pufrac (pileup fraction of each element).",
         "1.5.0": "Out-of-acceptance truth: particles beyond |eta| > 3.5 are no longer targets.",
+        "1.6.0": RELEASE_NOTE_1_6_0,
     }

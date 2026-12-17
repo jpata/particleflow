@@ -1,0 +1,125 @@
+# HEPTv2 and FlashAttention set models on ColliderML ttbar PU0, using the three Key4HEP input selections.
+name: colliderml_full_inputs_100k
+spec_file: particleflow_spec.yaml
+production_name: colliderml
+seeds: [12345]
+
+variants:
+  # One pass per update. Effective events = GPUs × events per GPU on either platform.
+  colliderml_hits: &colliderml_hits
+    model_name: pyg-colliderml-hits-heptv2-set-v1
+    # Long raw-hit sequences.
+    layouts:
+      flatiron_h100: {gpus: 4, batch_size_per_gpu: 1, min_vram_gib_per_gpu: 75}
+      lumi_mi250x: {gpus: 4, batch_size_per_gpu: 1, min_vram_gib_per_gpu: 60}
+    overrides: &hits
+      full_elements: [hit_tracker, hit_calo]
+  colliderml_track_calohit: &colliderml_track_calohit
+    model_name: pyg-colliderml-hits-heptv2-set-v1
+    layouts:
+      flatiron_h100: {gpus: 4, batch_size_per_gpu: 2, min_vram_gib_per_gpu: 75}
+      lumi_mi250x: {gpus: 4, batch_size_per_gpu: 2, min_vram_gib_per_gpu: 60}
+    overrides: &track_calohit
+      full_elements: [track, hit_calo]
+      model.heptv2.track_hash_at_calo: true
+  colliderml_track_cluster: &colliderml_track_cluster
+    model_name: pyg-colliderml-hits-heptv2-set-v1
+    layouts:
+      flatiron_h100: {gpus: 1, batch_size_per_gpu: 32, min_vram_gib_per_gpu: 32}
+      lumi_mi250x: {gpus: 1, batch_size_per_gpu: 32, min_vram_gib_per_gpu: 32}
+    overrides: &track_cluster
+      full_elements: [track, cluster]
+      model.hit_feature_engineering.enabled: false
+      model.heptv2.track_hash_at_calo: true
+      num_workers: 4
+  # Reuse each HEPTv2 variant's data, decoder and hardware layouts.
+  colliderml_hits_attention:
+    <<: *colliderml_hits
+    overrides:
+      <<:
+        - *hits
+        - &attention  # Backbone keys only, so input selection is independent of merge precedence.
+          model.type: attention
+          model.attention.num_heads: 16
+          model.attention.head_dim: 32
+          model.attention.width: 256  # same input encoder width as HEPTv2
+          model.attention.ffn_dim: 3240  # match the six-layer HEPTv2 backbone parameter count
+  colliderml_track_calohit_attention:
+    <<: *colliderml_track_calohit
+    overrides:
+      <<: [*track_calohit, *attention]
+  colliderml_track_cluster_attention:
+    <<: *colliderml_track_cluster
+    overrides:
+      <<: [*track_cluster, *attention]
+
+training:
+  parameters:
+    optimizer: lamb
+    lr: 0.001
+    lr_schedule: onecycle
+    lr_schedule_config.onecycle.pct_start: 0.3
+    num_steps: 100000
+    patience: 100000
+    val_freq: 1000
+    test_freq: 5000
+    checkpoint_freq: 1000
+    nvalid: 512
+    ntest: 512
+    sampler_mode: interleaved-shards
+    validation_diagnostics_batches: 4
+    validation_linear_probe: true
+    validation_linear_probe_max_events: 16
+    pad_to_multiple_elements: 128
+    make_plots: true
+    load: null
+    benchmark.enabled: true
+    benchmark.sample_interval_seconds: 1.0
+    benchmark.warmup_steps: 100
+    benchmark.gpu_timing_interval: 0
+
+common_overrides:
+  # Train on all ten TFDS train splits. Use the test splits of configurations 1–9
+  # for validation and configuration 10 for test inference.
+  valid_dataset.colliderml_hits.physical.samples.colliderml_ttbar_full.splits: ["1", "2", "3", "4", "5", "6", "7", "8", "9"]
+  test_dataset.colliderml_ttbar_full.splits: ["10"]
+
+  # Match the Key4HEP comparison backbone, decoder settings, and hit features.
+  # The full PU0 dataset has at most 763 truth targets per event.
+  # HEPTv2 derives 32 channels per head from the 512-dimensional embedding and 16 heads.
+  model.heptv2.embedding_dim: 512
+  model.heptv2.num_heads: 16
+  model.heptv2.n_hashes: 3
+  model.heptv2.deterministic_hashing: true
+  model.heptv2.pack_padding: true
+  model.heptv2.share_position_embedding: true
+  model.heptv2.activation_checkpointing: false
+  model.set_decoder.num_slots: 768
+  model.set_decoder.hit_grouping_background_weight: 0.1
+  model.set_decoder.hit_grouping_checkpointing: false
+  model.set_decoder.hit_grouping_sparse: false
+  model.set_decoder.hit_grouping_tracker_particle_balanced: false
+  model.set_decoder.tracker_momentum_readout: true
+  model.set_decoder.tracker_overlap_loss_weight: 0.0
+  model.set_decoder.tracker_geometry_loss_weight: 0.0
+  model.set_decoder.tracker_curvature_loss_weight: 0.0
+  model.hit_feature_engineering.enabled: true
+  model.hit_feature_engineering.geometry: true
+  model.hit_feature_engineering.calorimeter_neighborhood: true
+  model.hit_feature_engineering.tracker_neighborhood: true
+  model.hit_feature_engineering.tracker_momentum: false
+  model.hit_feature_engineering.tracker_doublets: false
+
+allowed_variant_differences:
+  - conv_type
+  - model.type
+  - model.attention.num_heads
+  - model.attention.head_dim
+  - model.attention.width
+  - model.attention.ffn_dim
+  - full_elements
+  - input_dim
+  - model.hit_type_encoding  # The track-and-cluster view has no hit categories.
+  - model.hit_feature_engineering.enabled  # ... and no hit features.
+  - model.heptv2.track_hash_at_calo
+  - num_workers

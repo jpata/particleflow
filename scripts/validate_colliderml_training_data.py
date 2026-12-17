@@ -16,9 +16,10 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--run-dir", type=Path, required=True)
     parser.add_argument("--num-events", type=int, default=1000)
+    parser.add_argument("--tfds-version", default="1.5.0")
     args = parser.parse_args()
     manual = args.run_dir / "manual"
-    tfds_path = args.run_dir / "tensorflow_datasets/colliderml_ttbar_nopu_pf/10/1.2.0"
+    tfds_path = args.run_dir / "tensorflow_datasets/colliderml_ttbar_nopu_pf/10" / args.tfds_version
     shards = [ak.from_parquet(path, columns=["event_id"]) for path in sorted(manual.glob("*.parquet"))]
     ids = [set(ak.to_list(shard.event_id)) for shard in shards]
     assert len(ids) == 2 and not ids[0].intersection(ids[1]), "Event overlap between train and held-out splits"

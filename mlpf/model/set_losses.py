@@ -1,6 +1,8 @@
 import math
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 
+import numpy as np
 import torch
 from scipy.optimize import linear_sum_assignment
 from torch.nn import functional as F
@@ -9,7 +11,7 @@ from torch.utils.checkpoint import checkpoint
 from mlpf.conf import Y_FEATURES
 from mlpf.data.full_targets import LABEL_FEATURES
 from mlpf.logger import _logger
-from mlpf.model.losses import LOSS_TASKS, REGRESSION_FEATURES
+from mlpf.model.losses import LOSS_TASKS, REGRESSION_FEATURES, scale_loss_terms
 
 
 @dataclass(frozen=True)
@@ -25,21 +27,23 @@ class SetMatcherWeights:
 
 
 def _pairwise_matching_cost(target, prediction, weights):
-    """Return the [num_slots, num_targets] detached matching cost."""
+    """Return the detached matching cost, [num_slots, num_targets] or batched [events, num_slots, num_targets]."""
 
     target_cls = target["cls_id"].long()
-    presence_cost = -F.log_softmax(prediction["cls_binary"].float(), dim=-1)[:, 1:2]
-    pid_cost = -F.log_softmax(prediction["cls_id_onehot"].float(), dim=-1)[:, target_cls]
+    presence_cost = -F.log_softmax(prediction["cls_binary"].float(), dim=-1)[..., 1:2]
+    pid_log_prob = -F.log_softmax(prediction["cls_id_onehot"].float(), dim=-1)
+    # [..., slots, classes] gathered at each target's class -> [..., slots, targets]
+    pid_cost = pid_log_prob.gather(-1, target_cls.unsqueeze(-2).expand(*pid_log_prob.shape[:-1], target_cls.shape[-1]))
 
     pred_phi = torch.atan2(prediction["sin_phi"].float(), prediction["cos_phi"].float())
     target_phi = torch.atan2(target["sin_phi"].float(), target["cos_phi"].float())
-    delta_phi = pred_phi[:, None] - target_phi[None, :]
+    delta_phi = pred_phi[..., :, None] - target_phi[..., None, :]
     delta_phi = torch.atan2(torch.sin(delta_phi), torch.cos(delta_phi))
-    delta_eta = prediction["eta"].float()[:, None] - target["eta"].float()[None, :]
+    delta_eta = prediction["eta"].float()[..., :, None] - target["eta"].float()[..., None, :]
     delta_r = torch.sqrt(delta_eta.square() + delta_phi.square() + 1e-12)
 
-    log_pt_cost = torch.abs(prediction["pt"].float()[:, None] - target["pt"].float()[None, :])
-    log_energy_cost = torch.abs(prediction["energy"].float()[:, None] - target["energy"].float()[None, :])
+    log_pt_cost = torch.abs(prediction["pt"].float()[..., :, None] - target["pt"].float()[..., None, :])
+    log_energy_cost = torch.abs(prediction["energy"].float()[..., :, None] - target["energy"].float()[..., None, :])
 
     return (
         weights.presence * presence_cost
@@ -61,30 +65,57 @@ def _nonfinite_field_summary(values, keys):
     return "; ".join(failures) if failures else "none"
 
 
+def _flat_matches(matches, device):
+    """Flat (batch_index, slot_index, target_index) of a per-event match list."""
+    batch_index = [torch.full_like(slots, event_idx) for event_idx, (slots, _) in enumerate(matches)]
+    if not batch_index:
+        empty = torch.empty(0, dtype=torch.long, device=device)
+        return empty, empty, empty
+    batch_index = torch.cat(batch_index).to(device)
+    slot_index = torch.cat([slots for slots, _ in matches]).to(device)
+    target_index = torch.cat([targets for _, targets in matches]).to(device)
+    return batch_index, slot_index, target_index
+
+
+# Cap on the threads matching one batch: each rank shares its CPUs with the dataloader workers.
+MAX_MATCH_THREADS = 8
+
+
 def hungarian_match(targets, predictions, target_mask, weights=None):
     """Match particle slots to targets independently for each event."""
 
     weights = weights or SetMatcherWeights()
-    matches = []
-    num_slots = predictions["cls_binary"].shape[1]
-    for event_idx in range(predictions["cls_binary"].shape[0]):
-        valid = target_mask[event_idx].bool()
-        num_targets = int(valid.sum().item())
-        if num_targets > num_slots:
-            raise ValueError(f"Event {event_idx} has {num_targets} targets but the decoder has only {num_slots} slots")
-        if num_targets == 0:
-            empty = torch.empty(0, dtype=torch.long, device=predictions["cls_binary"].device)
-            matches.append((empty, empty))
-            continue
+    num_events, num_slots = predictions["cls_binary"].shape[:2]
+    device = predictions["cls_binary"].device
+    mask = target_mask.bool().cpu()
+    counts = mask.sum(dim=1)
+    # Batching relies on the padding: each event's valid targets are its first rows.
+    not_prefix = (mask != (torch.arange(mask.shape[1]) < counts[:, None])).any(dim=1)
+    if not_prefix.any():
+        raise ValueError(f"Event {not_prefix.nonzero()[0].item()} has padded target rows before valid ones")
+    num_targets = counts.tolist()
+    for event_idx, count in enumerate(num_targets):
+        if count > num_slots:
+            raise ValueError(f"Event {event_idx} has {count} targets but the decoder has only {num_slots} slots")
+    max_targets = max(num_targets, default=0)
+    empty = torch.empty(0, dtype=torch.long, device=device)
+    if max_targets == 0:
+        return [(empty, empty)] * num_events
 
-        event_targets = {key: value[event_idx][valid] for key, value in targets.items()}
-        event_predictions = {key: value[event_idx] for key, value in predictions.items()}
-        cost = _pairwise_matching_cost(event_targets, event_predictions, weights)
-        cost_cpu = cost.float().cpu()
-        bad_cost = ~torch.isfinite(cost_cpu)
-        if bad_cost.any():
+    first_targets = {key: value[:, :max_targets] for key, value in targets.items()}
+    cost = _pairwise_matching_cost(first_targets, predictions, weights).float().cpu().numpy()
+
+    event_costs = []
+    for event_idx, count in enumerate(num_targets):
+        if count == 0:
+            continue
+        event_cost = cost[event_idx, :, :count]
+        # numpy, not torch: torch's multi-threaded CPU kernels contend with the dataloader workers for the rank's CPUs.
+        if not np.isfinite(event_cost).all():
+            bad_cost = ~torch.isfinite(torch.from_numpy(event_cost))
             slot_idx, target_idx = bad_cost.nonzero()[0].tolist()
-            target_row = valid.nonzero()[target_idx].item()
+            event_targets = {key: value[event_idx, :count] for key, value in targets.items()}
+            event_predictions = {key: value[event_idx] for key, value in predictions.items()}
             prediction_fields = _nonfinite_field_summary(
                 event_predictions, ("cls_binary", "cls_id_onehot", "eta", "sin_phi", "cos_phi", "pt", "energy")
             )
@@ -92,17 +123,30 @@ def hungarian_match(targets, predictions, target_mask, weights=None):
             raise ValueError(
                 f"Non-finite Hungarian matching cost in event {event_idx}: "
                 f"{int(bad_cost.sum())} invalid entries; first at slot {slot_idx}, "
-                f"target {target_idx} (padded row {target_row}), value={cost_cpu[slot_idx, target_idx].item()}; "
+                f"target {target_idx}, value={event_cost[slot_idx, target_idx]}; "
                 f"prediction fields: {prediction_fields}; target fields: {target_fields}"
             )
-        slot_indices, target_indices = linear_sum_assignment(cost_cpu.numpy())
-        matches.append(
-            (
-                torch.as_tensor(slot_indices, dtype=torch.long, device=cost.device),
-                torch.as_tensor(target_indices, dtype=torch.long, device=cost.device),
-            )
-        )
-    return matches
+        event_costs.append(event_cost)
+
+    # scipy releases the GIL in linear_sum_assignment, so the events are solved in parallel threads.
+    num_threads = min(len(event_costs), MAX_MATCH_THREADS)
+    if num_threads > 1:
+        with ThreadPoolExecutor(num_threads) as pool:
+            assignments = list(pool.map(linear_sum_assignment, event_costs))
+    else:
+        assignments = [linear_sum_assignment(event_cost) for event_cost in event_costs]
+    slot_parts = [torch.as_tensor(slots, dtype=torch.long) for slots, _ in assignments]
+    target_parts = [torch.as_tensor(targets, dtype=torch.long) for _, targets in assignments]
+
+    # One host-to-device copy for all events; the per-event pairs are views into it.
+    lengths = [len(part) for part in slot_parts]
+    flat = torch.stack([torch.cat(slot_parts), torch.cat(target_parts)]).to(device)
+    slot_views = iter(flat[0].split(lengths))
+    target_views = iter(flat[1].split(lengths))
+    pairs = []
+    for count in num_targets:
+        pairs.append((next(slot_views), next(target_views)) if count else (empty, empty))
+    return pairs
 
 
 def set_event_loss(
@@ -121,25 +165,19 @@ def set_event_loss(
 
     if matches is None:
         matches = hungarian_match(targets, predictions, target_mask, matcher_weights)
+    batch_index, slot_index, target_index = _flat_matches(matches, predictions["cls_binary"].device)
+    num_matched = sum(len(slots) for slots, _ in matches)
     device = predictions["cls_binary"].device
     presence_targets = torch.zeros(predictions["cls_binary"].shape[:2], dtype=torch.long, device=device)
+    presence_targets[batch_index, slot_index] = 1
 
-    matched_predictions = {key: [] for key in ("cls_id_onehot", *REGRESSION_FEATURES)}
-    matched_targets = {key: [] for key in ("cls_id", *REGRESSION_FEATURES)}
-    for event_idx, (slot_indices, target_indices) in enumerate(matches):
-        if len(slot_indices) == 0:
-            continue
-        presence_targets[event_idx, slot_indices] = 1
-        valid_targets = target_mask[event_idx].bool()
-        for key in matched_predictions:
-            matched_predictions[key].append(predictions[key][event_idx, slot_indices])
-        for key in matched_targets:
-            matched_targets[key].append(targets[key][event_idx, valid_targets][target_indices])
-
-    presence_class_weights = predictions["cls_binary"].new_tensor([no_object_weight, 1.0])
+    # Form non-unit class weights in FP32 rather than rounding them to the
+    # prediction dtype before cross-entropy/autocast.
+    presence_logits = predictions["cls_binary"].float()
+    presence_class_weights = presence_logits.new_tensor([no_object_weight, 1.0])
     losses = {
         "Classification_binary": F.cross_entropy(
-            predictions["cls_binary"].reshape(-1, 2),
+            presence_logits.reshape(-1, 2),
             presence_targets.reshape(-1),
             weight=presence_class_weights,
         )
@@ -149,7 +187,6 @@ def set_event_loss(
         target_count = target_mask.sum(dim=1).to(dtype=predicted_count.dtype)
         losses["Cardinality"] = cardinality_loss_weight * F.smooth_l1_loss(predicted_count, target_count)
 
-    num_matched = int(presence_targets.sum().item())
     if num_matched == 0:
         # Keep every set-output head in the autograd graph even for a batch with
         # no target particles. This produces zero gradients for PID and momentum
@@ -161,8 +198,8 @@ def set_event_loss(
             losses[f"Regression_{feature}"] = zero
         return losses, matches
 
-    matched_predictions = {key: torch.cat(value, dim=0) for key, value in matched_predictions.items()}
-    matched_targets = {key: torch.cat(value, dim=0) for key, value in matched_targets.items()}
+    matched_predictions = {key: predictions[key][batch_index, slot_index] for key in ("cls_id_onehot", *REGRESSION_FEATURES)}
+    matched_targets = {key: targets[key][batch_index, target_index] for key in ("cls_id", *REGRESSION_FEATURES)}
     losses["Classification"] = F.cross_entropy(matched_predictions["cls_id_onehot"], matched_targets["cls_id"])
 
     sqrt_target_pt = torch.sqrt(torch.exp(matched_targets["pt"].float()).clamp_min(1e-6))
@@ -246,6 +283,8 @@ def set_mlpf_loss(
     tracker_loss_max_hits=64,
     tracker_group_magnetic_field=2.0,
     event_consistency_loss_weight=0.0,
+    hit_grouping_checkpointing=True,
+    loss_scales=None,
 ):
     """Compute the set-prediction objective with the standard task names."""
 
@@ -266,6 +305,8 @@ def set_mlpf_loss(
         momentum_loss=momentum_loss,
         momentum_huber_delta=momentum_huber_delta,
     )
+    losses = scale_loss_terms(losses, loss_scales)
+    auxiliary_losses = scale_loss_terms(auxiliary_losses, loss_scales)
     if task_loss_weighter is None:
         loss_opt = sum(losses[task] for task in LOSS_TASKS)
         diagnostics = None
@@ -287,8 +328,11 @@ def set_mlpf_loss(
             tracker_particle_balanced=hit_grouping_tracker_particle_balanced,
             origins=hit_grouping_origins,
             excluded_as=hit_grouping_excluded_as,
+            activation_checkpointing=hit_grouping_checkpointing,
         )
         losses["HitGrouping"] = hit_grouping_loss_weight * grouping_loss
+        if loss_scales is not None:
+            losses["HitGrouping"] = losses["HitGrouping"] * loss_scales["HitGrouping"]
         loss_opt = loss_opt + losses["HitGrouping"]
 
     if tracker_overlap_loss_weight > 0:
@@ -322,6 +366,8 @@ def set_mlpf_loss(
 
     if event_consistency_loss_weight > 0:
         losses["EventConsistency"] = event_consistency_loss_weight * event_consistency_loss(targets, predictions, batch.target_mask)
+        if loss_scales is not None:
+            losses["EventConsistency"] = losses["EventConsistency"] * loss_scales["EventConsistency"]
         loss_opt = loss_opt + losses["EventConsistency"]
 
     if auxiliary_losses:
@@ -380,6 +426,43 @@ def _origin_excluded(batch, event_idx, hit_mask, origins):
     return owned & ~torch.isin(origin, allowed)
 
 
+def _batched_grouping_targets(batch, matches, num_slots):
+    """Batched ``_grouping_targets``: ``[events, elements]`` labels, ``[events, slots]`` charge and hit ownership.
+
+    Padding is background; particle numbers are assumed unique among an event's matched targets.
+    """
+    device = batch.ytarget.device
+    pn_index = Y_FEATURES.index("particle_number")
+    batch_size, num_elements = batch.mask.shape
+    hit_mask = batch.mask.bool()
+    target_mask = batch.target_mask.bool()
+    num_targets = target_mask.shape[1]
+    hit_pn = batch.ytarget[..., pn_index].long()
+    labels = torch.full((batch_size, num_elements), num_slots, dtype=torch.long, device=device)
+    owned = torch.zeros_like(hit_mask)
+    charged = torch.zeros((batch_size, num_slots), dtype=torch.bool, device=device)
+    event_index, slot_index, target_index = _flat_matches(matches, device)
+    if num_targets == 0 or event_index.numel() == 0:
+        return labels, charged, owned
+    # Matches index the valid targets of each event; map them to padded rows.
+    padded_rows = torch.argsort((~target_mask).to(torch.int8), dim=1, stable=True)
+    target_row = padded_rows[event_index, target_index]
+    sentinel = torch.iinfo(torch.long).max
+    matched_pn = torch.full((batch_size, num_targets), sentinel, dtype=torch.long, device=device)
+    matched_slot = torch.full((batch_size, num_targets), num_slots, dtype=torch.long, device=device)
+    target_pn = batch.ytarget_set[..., pn_index].long()
+    matched_pn[event_index, target_row] = target_pn[event_index, target_row]
+    matched_slot[event_index, target_row] = slot_index
+    sorted_pn, order = matched_pn.sort(dim=1, stable=True)
+    sorted_slots = matched_slot.gather(1, order)
+    position = torch.searchsorted(sorted_pn, hit_pn.contiguous()).clamp_max(num_targets - 1)
+    owned = hit_mask & (hit_pn > 0) & (sorted_pn.gather(1, position) == hit_pn)
+    labels = torch.where(owned, sorted_slots.gather(1, position), labels)
+    cls = batch.ytarget_set[event_index, target_row, 0].long()
+    charged[event_index, slot_index] = (cls == 1) | (cls == 4) | (cls == 5)
+    return labels, charged, owned
+
+
 def hit_grouping_loss(
     grouping,
     batch,
@@ -390,6 +473,7 @@ def hit_grouping_loss(
     tracker_particle_balanced=False,
     origins=None,
     excluded_as="ignore",
+    activation_checkpointing=True,
 ):
     """Supervise event-local hit ownership without a dense hit-pair matrix.
 
@@ -398,84 +482,62 @@ def hit_grouping_loss(
     """
     hit_keys, slot_keys, background = grouping
     num_slots = slot_keys.shape[1]
-    pn_index = Y_FEATURES.index("particle_number")
     total = hit_keys.sum() * 0.0 + slot_keys.sum() * 0.0 + background.sum() * 0.0
-    weight_sum = hit_keys.new_zeros(())
-    tracker_counts = []
-    tracker_total = hit_keys.new_zeros((), dtype=torch.float32)
-    track_total = hit_keys.new_zeros((), dtype=torch.float32)
+    hit_mask = batch.mask.bool()
+    labels, charged, owned = _batched_grouping_targets(batch, matches, num_slots)
+    excluded = None
+    if origins is not None:
+        if getattr(batch, "ylabel", None) is None:
+            raise ValueError("hit_grouping_origins requires a full dataset with per-element ylabel truth labels")
+        label_owned = batch.ylabel[..., LABEL_FEATURES.index("particle_number")] > 0
+        origin = batch.ylabel[..., LABEL_FEATURES.index("origin")].long()
+        allowed = torch.as_tensor(list(origins), device=origin.device, dtype=origin.dtype)
+        excluded = label_owned & ~torch.isin(origin, allowed)
+        if excluded_as == "background":
+            labels = labels.masked_fill(excluded, num_slots)
+    hit_weights = torch.where(labels == num_slots, background_weight, 1.0)
+    if excluded is not None and excluded_as == "ignore":
+        hit_weights = hit_weights.masked_fill(excluded, 0.0)
+    hit_weights = hit_weights.masked_fill(~hit_mask, 0.0)
+    weight_sum = hit_weights.sum()
+    detector = batch.X[..., 0]
     if tracker_particle_balanced:
-        for event_idx, match in enumerate(matches):
-            labels, charged = _grouping_targets(batch, event_idx, match, num_slots)
-            detector = batch.X[event_idx, batch.mask[event_idx].bool(), 0]
-            selected = (detector == 1) & (labels < num_slots) & charged[labels.clamp_max(num_slots - 1)]
-            counts = torch.bincount(labels[selected], minlength=num_slots)
-            tracker_counts.append((counts, selected))
-            tracker_total += selected.sum()
-            track_total += (counts > 0).sum()
-    detector_denominators = None
+        clamped = labels.clamp_max(num_slots - 1)
+        selected = hit_mask & (detector == 1) & (labels < num_slots) & charged.gather(1, clamped)
+        counts = torch.zeros_like(charged, dtype=torch.long).scatter_add_(1, clamped, selected.long())
+        tracker_total = selected.sum().float()
+        track_total = (counts > 0).sum().float()
+        # Redistribute the original charged-tracker foreground weight, keeping
+        # its total unchanged. Calorimeter/background weights stay unchanged.
+        per_track = tracker_total / track_total.clamp_min(1)
+        hit_weights = torch.where(selected, per_track / counts.gather(1, clamped).clamp_min(1), hit_weights)
     if detector_balanced:
-        # Compute denominators over the batch before chunking. Include background
-        # with its usual weight, and average only detector types present here.
-        detector_denominators = hit_keys.new_zeros(2)
-        for event_idx, (_, target_indices) in enumerate(matches):
-            mask = batch.mask[event_idx].bool()
-            pn = batch.ytarget[event_idx, mask, pn_index].long()
-            target_pn = batch.ytarget_set[event_idx, batch.target_mask[event_idx], pn_index].long()[target_indices]
-            owned = (pn > 0) & torch.isin(pn, target_pn)
-            weights = torch.where(owned, 1.0, background_weight)
-            detector = batch.X[event_idx, mask, 0]
-            for index, kind in enumerate((1, 2)):
-                detector_denominators[index] += weights[detector == kind].sum()
-    for event_idx, (slot_indices, target_indices) in enumerate(matches):
-        hit_mask = batch.mask[event_idx].bool()
-        labels, _ = _grouping_targets(batch, event_idx, (slot_indices, target_indices), num_slots)
-        excluded = _origin_excluded(batch, event_idx, hit_mask, origins)
-        if excluded is not None and excluded_as == "background":
-            labels = torch.where(excluded, torch.full_like(labels, num_slots), labels)
-        hit_weights = torch.where(labels == num_slots, background_weight, 1.0)
-        if excluded is not None and excluded_as == "ignore":
-            hit_weights = torch.where(excluded, torch.zeros_like(hit_weights), hit_weights)
-        weight_sum = weight_sum + hit_weights.sum()
-        event_hit_keys = hit_keys[event_idx, hit_mask]
-        event_background = background[event_idx, hit_mask]
-        event_slot_keys = slot_keys[event_idx]
-        if tracker_particle_balanced:
-            counts, selected = tracker_counts[event_idx]
-            # Redistribute the original charged-tracker foreground weight, keeping
-            # its total unchanged. Calorimeter/background weights stay unchanged.
-            per_track = tracker_total / track_total.clamp_min(1)
-            hit_weights[selected] = per_track / counts[labels[selected]].clamp_min(1)
-        if detector_denominators is not None:
-            detector = batch.X[event_idx, hit_mask, 0]
-            normalization = torch.zeros_like(hit_weights)
-            for index, kind in enumerate((1, 2)):
-                normalization[detector == kind] = detector_denominators[index].clamp_min(1e-8).reciprocal()
-            hit_weights = hit_weights * normalization / (detector_denominators > 0).sum().clamp_min(1)
-        for keys_chunk, background_chunk, labels_chunk, weights_chunk in zip(
-            event_hit_keys.split(chunk_size), event_background.split(chunk_size), labels.split(chunk_size), hit_weights.split(chunk_size)
-        ):
+        # Denominators over the batch, including background with its usual
+        # weight; average only detector types present here.
+        weights = torch.where(owned, 1.0, background_weight)
+        detector_denominators = torch.stack([weights.masked_fill(~hit_mask | (detector != kind), 0.0).sum() for kind in (1, 2)])
+        inverse = detector_denominators.clamp_min(1e-8).reciprocal()
+        normalization = torch.where(detector == 1, inverse[0], torch.where(detector == 2, inverse[1], 0.0))
+        hit_weights = hit_weights * normalization / (detector_denominators > 0).sum().clamp_min(1)
+    # Padded elements may hold arbitrary embeddings; keep their zero-weight terms finite.
+    hit_keys = hit_keys.masked_fill(~hit_mask[..., None], 0.0)
+    background = background.masked_fill(~hit_mask[..., None], 0.0)
 
-            def chunk_loss(keys, slots, bg, targets, weights):
-                scores = torch.cat([10.0 * (keys @ slots.T), bg], dim=-1)
-                per_hit = F.cross_entropy(scores, targets, reduction="none")
-                return (per_hit * weights).sum()
+    def chunk_loss(keys, slots, bg, targets, weights):
+        scores = torch.cat([10.0 * torch.matmul(keys, slots.transpose(1, 2)), bg], dim=-1)
+        per_hit = F.cross_entropy(scores.flatten(0, 1), targets.flatten(), reduction="none")
+        return (per_hit * weights.flatten()).sum()
 
-            if torch.is_grad_enabled() and (keys_chunk.requires_grad or event_slot_keys.requires_grad or background_chunk.requires_grad):
-                # Reentrant checkpointing discards the chunk's CE activations;
-                # non-reentrant checkpointing retains them and grows as hits * slots.
-                part = checkpoint(
-                    chunk_loss,
-                    keys_chunk,
-                    event_slot_keys,
-                    background_chunk,
-                    labels_chunk,
-                    weights_chunk,
-                    use_reentrant=True,
-                )
-            else:
-                part = chunk_loss(keys_chunk, event_slot_keys, background_chunk, labels_chunk, weights_chunk)
-            total = total + part
+    for start in range(0, hit_keys.shape[1], chunk_size):
+        chunk = slice(start, start + chunk_size)
+        args = (hit_keys[:, chunk], slot_keys, background[:, chunk], labels[:, chunk], hit_weights[:, chunk])
+        if activation_checkpointing and torch.is_grad_enabled() and any(tensor.requires_grad for tensor in args[:3]):
+            # Reentrant checkpointing discards the chunk's CE activations;
+            # non-reentrant checkpointing retains them and grows as hits * slots.
+            part = checkpoint(chunk_loss, *args, use_reentrant=True)
+        else:
+            part = chunk_loss(*args)
+        total = total + part
     return total if detector_balanced else total / weight_sum.clamp_min(1.0)
 
 

@@ -183,6 +183,8 @@ EVALUATION_DATASET_NAMES = {
     "colliderml_zee_pu200_pf": r"ColliderML ODD, $pp \rightarrow \mathrm{Z} \rightarrow ee$, pileup 200",
     "colliderml_zmumu_pu200_pf": r"ColliderML ODD, $pp \rightarrow \mathrm{Z} \rightarrow \mu\mu$, pileup 200",
     "maia_edm_ttbar_pf": r"MAIA, $\mu^+\mu^- \rightarrow \mathrm{t}\bar{\mathrm{t}}$",
+    "maia_edm_vbf_hbb_pf": r"MAIA, $\mu^+\mu^- \rightarrow \mathrm{H}\nu\bar{\nu}$, $\mathrm{H} \rightarrow \mathrm{b}\bar{\mathrm{b}}$",
+    "maia_edm_qq_pf": r"MAIA, $\mu^+\mu^- \rightarrow \mathrm{q}\bar{\mathrm{q}}$, $m_{\mathrm{q}\bar{\mathrm{q}}} > 1$ TeV",
 }
 # General datasets (tracks, clusters and hits) share the physics-sample labels of their PF view.
 EVALUATION_DATASET_NAMES.update(

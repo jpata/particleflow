@@ -37,6 +37,8 @@ set -euo pipefail
 #   # general (full) view: tracks, clusters and hits with truth labels (third positional arg):
 #   sbatch --array=1-10 scripts/flatiron/colliderml_tfds.sh pu0 /path/to/mlpf_parquet full
 #   sbatch --array=1-10 scripts/flatiron/colliderml_tfds.sh pu200 /path/to/mlpf_parquet full
+#   # rebuild legacy PF 1.5.0 (fourth positional arg supplies the version to Slurm):
+#   sbatch --array=1-10 scripts/flatiron/colliderml_tfds.sh pu200 "" pf 1.5.0
 #
 # Safe to parallelize: both the PF and full builders give each config a
 # disjoint slice of the manual_dir parquet shards, and each config prepares
@@ -52,9 +54,8 @@ case "${SAMPLE}" in
 esac
 PROCESS="${SAMPLE%_*}"
 PU="${SAMPLE##*_}"
-MANUAL_DIR="${2:-/mnt/ceph/users/ewulff/data/colliderml/mlpf_parquet/clue/${SAMPLE}}"
 VIEW="${3:-pf}"
-TFDS_DATA_DIR="/mnt/ceph/users/ewulff/tensorflow_datasets/colliderml"
+TFDS_DATA_DIR="/mnt/ceph/users/ewulff/shared/mlpf/colliderml/tfds"
 
 case "${VIEW}:${PU}" in
     pf:pu0) BUILDER="mlpf/heptfds/colliderml_pf/${PROCESS}" ;;
@@ -63,6 +64,19 @@ case "${VIEW}:${PU}" in
     full:pu200) BUILDER="mlpf/heptfds/colliderml_full/${PROCESS}_pu200" ;;
     *) echo "ERROR: unknown view '${VIEW}' or pileup label '${PU}' in sample ${SAMPLE} (views: pf, full; pileup: pu0, pu200)" >&2; exit 2 ;;
 esac
+
+PARQUET_PRODUCTION=clue_majority_deposit_same_origin
+if [ "${VIEW}" = pf ]; then
+    export TFDS_VERSION="${4:-${TFDS_VERSION:-1.6.0}}"
+    if [ "${TFDS_VERSION}" = 1.5.0 ]; then
+        PARQUET_PRODUCTION=clue
+    fi
+elif [ -n "${4:-}" ] && [ "${4}" != 1.1.0 ]; then
+    echo "ERROR: the ColliderML full builder produces 1.1.0" >&2
+    exit 2
+fi
+MANUAL_DIR="${2:-/mnt/ceph/users/ewulff/data/colliderml/mlpf_parquet/${PARQUET_PRODUCTION}/${SAMPLE}}"
+
 if [ ! -f "${BUILDER}.py" ]; then
     echo "ERROR: no TFDS builder ${BUILDER}.py for sample ${SAMPLE}" >&2
     exit 2

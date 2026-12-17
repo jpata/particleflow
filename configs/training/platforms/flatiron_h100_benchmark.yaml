@@ -18,6 +18,6 @@ slurm:
   time: "04:00:00"
   nodes: 1
   tasks_per_node: 1
-  cpus_per_gpu: 24
+  cpus_per_gpu: 8
   gpu_request: gpus-per-task
-  memory: 128G
+  memory_per_gpu: 64G

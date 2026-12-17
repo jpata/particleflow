@@ -1,5 +1,8 @@
+from unittest.mock import Mock
+
 import pytest
 import torch
+from scipy.optimize import linear_sum_assignment
 
 from mlpf.conf import DatasetSample, MLPFConfig, PhysicalDataset
 from mlpf.model.losses import LOSS_TASKS, FAMOTaskLossWeights
@@ -8,6 +11,8 @@ from mlpf.model.PFDataset import PFBatch
 from mlpf.model.set_decoder import _flash_multihead_attention, _phi_sector
 from mlpf.model.set_losses import (
     SetMatcherWeights,
+    _flat_matches,
+    _pairwise_matching_cost,
     hit_grouping_loss,
     hungarian_match,
     set_event_loss,
@@ -89,6 +94,60 @@ def make_target_tensor(batch_size=1, num_targets=2):
     return target
 
 
+@pytest.mark.parametrize("backbone", ["heptv2", "attention"])
+def test_real_set_loss_and_gradients_across_microbatch_sizes(backbone):
+    import copy
+
+    from mlpf.model.PFDataset import Collater
+    from mlpf.model.training import train_accumulated_step
+
+    torch.manual_seed(12345)
+    config = make_config() if backbone == "heptv2" else make_attention_config()
+    if backbone == "heptv2":
+        config.model.heptv2.dropout_ff = 0.0
+        config.model.heptv2.pack_padding = True
+    config.model.backbone.num_convs = 1
+    decoder = config.model.set_decoder
+    decoder.num_layers = 2
+    decoder.query_init = "input-conditioned"
+    decoder.hit_grouping = True
+    decoder.hit_grouping_checkpointing = False
+    decoder.hit_grouping_loss_weight = 0.1
+    decoder.cardinality_loss_weight = 0.05
+    decoder.auxiliary_loss_weight = 0.25
+    template = MLPF(config)
+
+    generator = torch.Generator().manual_seed(321)
+    events = []
+    for length, targets in [(13, 1), (29, 3), (19, 2), (41, 4)]:
+        width = ((length + 7) // 8) * 8
+        features = torch.zeros(width, config.input_dim)
+        features[:length] = torch.randn(length, config.input_dim, generator=generator)
+        features[:length, 0] = 1 + torch.arange(length) % 2
+        features[:length, 1] = features[:length, 1].abs() + 0.1
+        features[:length, 5] = features[:length, 5].abs() + 0.1
+        target_set = make_target_tensor(num_targets=targets)[0]
+        hit_targets = torch.zeros(width, target_set.shape[-1])
+        hit_targets[: length - 1] = target_set[torch.arange(length - 1) % targets]
+        events.append({"X": features, "ytarget": hit_targets, "ytarget_set": target_set})
+    collate = Collater(["X", "ytarget", "ytarget_set"], [])
+
+    def update(microbatch_size):
+        model = copy.deepcopy(template)
+        optimizer = torch.optim.SGD(model.parameters(), lr=0.01)
+        batches = [collate(events[i : i + microbatch_size]) for i in range(0, len(events), microbatch_size)]
+        losses, _, _ = train_accumulated_step("cpu", 1, model, optimizer, batches, None, "cpu", torch.float32, torch.amp.GradScaler(enabled=False))
+        return losses, {name: param.grad for name, param in model.named_parameters() if param.grad is not None}
+
+    expected_loss, expected_grads = update(1)
+    for size in (2, 4):
+        actual_loss, actual_grads = update(size)
+        assert actual_loss == pytest.approx(expected_loss, rel=3e-5, abs=3e-6)
+        assert actual_grads.keys() == expected_grads.keys()
+        for name, expected in expected_grads.items():
+            torch.testing.assert_close(actual_grads[name], expected, rtol=5e-4, atol=5e-5, msg=name)
+
+
 @pytest.mark.parametrize("decoder", [None, {"num_slots": 7, "no_object_weight": 0.3, "matcher": {"dr_scale": 0.25}}])
 def test_set_config_populates_decoder_and_honors_explicit_settings(decoder):
     model = {"type": "heptv2", "output_mode": "set", "heptv2": {}}
@@ -160,14 +219,18 @@ def test_hit_grouping_uses_predicted_membership_and_event_local_truth():
     assert model.set_decoder.hit_grouping_background.weight.grad is not None
 
 
-@pytest.mark.parametrize("fit_weight", [0.0, 0.1])
-def test_hit_grouping_is_included_in_set_training_loss(fit_weight):
+@pytest.mark.parametrize("fit_weight,checkpointing", [(0.0, True), (0.1, True), (0.0, False)])
+def test_hit_grouping_is_included_in_set_training_loss(fit_weight, checkpointing, monkeypatch):
+    from mlpf.model import set_losses
     from mlpf.model.training import model_step
 
+    checkpoint = Mock(wraps=set_losses.checkpoint)
+    monkeypatch.setattr(set_losses, "checkpoint", checkpoint)
     config = make_config(
         num_slots=4,
         query_init="input-conditioned",
         hit_grouping=True,
+        hit_grouping_checkpointing=checkpointing,
         tracker_geometry_loss_weight=fit_weight,
         tracker_curvature_loss_weight=fit_weight,
     )
@@ -186,6 +249,7 @@ def test_hit_grouping_is_included_in_set_training_loss(fit_weight):
     assert ("TrackerGeometry" in losses) == (fit_weight > 0)
     assert ("TrackerCurvature" in losses) == (fit_weight > 0)
     loss.backward()
+    assert checkpoint.called == checkpointing
     assert model.set_decoder.hit_grouping_projection.weight.grad is not None
 
 
@@ -537,6 +601,15 @@ def test_model_step_applies_configured_cardinality_and_auxiliary_losses():
     assert model.set_decoder.reference_delta_heads[0].weight.grad is not None
 
 
+def test_attention_set_model_loads_older_configs_without_widths():
+    config = make_attention_config()
+    state = MLPF(config).state_dict()
+    # Pydantic pickles from before these options omit the fields, even with default values defined now.
+    del config.model.attention.width
+    del config.model.attention.ffn_dim
+    MLPF(config).load_state_dict(state, strict=True)
+
+
 def test_attention_set_model_has_no_unused_elementwise_parameters():
     config = make_attention_config()
     model = MLPF(config)
@@ -570,6 +643,32 @@ def test_hungarian_match_finds_permuted_particles():
     slot_indices, target_indices = matches[0]
     assert slot_indices.tolist() == [0, 1]
     assert target_indices.tolist() == [1, 0]
+
+
+@pytest.mark.parametrize("num_events", [1, 2, 13])
+def test_threaded_hungarian_match_equals_serial_per_event_assignment(num_events):
+    torch.manual_seed(7)
+    num_slots, max_targets = 12, 9
+    target_tensor = make_target_tensor(batch_size=num_events, num_targets=max_targets)
+    counts = torch.randint(0, max_targets + 1, (num_events,))
+    counts[0], counts[-1] = 0, max_targets  # an empty and a full event
+    target_tensor[torch.arange(max_targets) >= counts[:, None]] = 0.0
+    target_mask = target_tensor[..., 0] != 0
+    targets = unpack_target(target_tensor, None)
+    predictions = {
+        "cls_binary": torch.randn(num_events, num_slots, 2),
+        "cls_id_onehot": torch.randn(num_events, num_slots, 6),
+        **{key: torch.randn(num_events, num_slots) for key in ("pt", "eta", "sin_phi", "cos_phi", "energy")},
+    }
+
+    matches = hungarian_match(targets, predictions, target_mask)
+
+    cost = _pairwise_matching_cost(targets, predictions, SetMatcherWeights())
+    assert len(matches) == num_events
+    for event_idx, (slots, target_indices) in enumerate(matches):
+        expected_slots, expected_targets = linear_sum_assignment(cost[event_idx, :, : counts[event_idx]].numpy())
+        assert slots.tolist() == expected_slots.tolist()
+        assert target_indices.tolist() == expected_targets.tolist()
 
 
 def test_hungarian_match_reports_nonfinite_prediction():
@@ -1248,3 +1347,81 @@ def test_full_shared_validation_metrics_ignore_view_filtering_and_charge_remappi
             assert metrics[f"{prefix}/matching/f1"] == pytest.approx(0.8)
             assert metrics[f"{prefix}/matched/pid_accuracy"] == pytest.approx(1.0)
             assert metrics[f"{prefix}/event/scalar_pt_response_mean"] == pytest.approx(11.5 / 31.5)
+
+
+def random_set_batch(seed, num_events=6, num_slots=12, num_targets=9, layers=3):
+    """Random targets with a varying number of valid rows, an empty event and several decoder layers."""
+    generator = torch.Generator().manual_seed(seed)
+    counts = torch.randint(0, num_targets + 1, (num_events,), generator=generator)
+    counts[0] = 0
+    mask = torch.arange(num_targets) < counts[:, None]
+    targets = {"cls_id": torch.randint(0, 6, (num_events, num_targets), generator=generator) * mask}
+    for key in ("pt", "eta", "sin_phi", "cos_phi", "energy"):
+        targets[key] = torch.randn(num_events, num_targets, generator=generator)
+
+    def layer():
+        values = {"cls_binary": torch.randn(num_events, num_slots, 2, generator=generator)}
+        values["cls_id_onehot"] = torch.randn(num_events, num_slots, 6, generator=generator)
+        for key in ("pt", "eta", "sin_phi", "cos_phi", "energy"):
+            values[key] = torch.randn(num_events, num_slots, generator=generator)
+        return {key: value.requires_grad_(True) for key, value in values.items()}
+
+    return targets, [layer() for _ in range(layers)], mask
+
+
+@pytest.mark.parametrize("seed", range(5))
+def test_batched_hungarian_match_equals_per_event_assignment(seed):
+    from scipy.optimize import linear_sum_assignment
+
+    targets, (predictions, *_), mask = random_set_batch(seed)
+    weights = SetMatcherWeights(geometry=2.0)
+    matches = hungarian_match(targets, predictions, mask, weights)
+    batch_index, slot_index, target_index = _flat_matches(matches, mask.device)
+
+    assert len(matches) == mask.shape[0]
+    for event_idx, (slots, target_indices) in enumerate(matches):
+        valid = mask[event_idx]
+        event_targets = {key: value[event_idx][valid] for key, value in targets.items()}
+        event_predictions = {key: value[event_idx] for key, value in predictions.items()}
+        cost = _pairwise_matching_cost(event_targets, event_predictions, weights)
+        expected_slots, expected_targets = linear_sum_assignment(cost.numpy()) if valid.any() else ([], [])
+        assert slots.tolist() == list(expected_slots)
+        assert target_indices.tolist() == list(expected_targets)
+        # The flat indices address the same pairs in the padded tensors.
+        selected = batch_index == event_idx
+        assert slot_index[selected].tolist() == list(expected_slots)
+        assert target_index[selected].tolist() == list(expected_targets)
+
+
+@pytest.mark.parametrize("seed", range(5))
+def test_set_loss_equals_per_event_gather(seed):
+    targets, layers, mask = random_set_batch(seed)
+    matches = hungarian_match(targets, layers[0], mask)
+    for predictions in layers:
+        losses, _ = set_event_loss(targets, predictions, mask, REGRESSION_WEIGHTS, matches=matches, cardinality_loss_weight=0.05)
+
+        # Reference: gather each event's matched slots and its valid targets one event at a time.
+        slots = torch.cat([event_slots for event_slots, _ in matches])
+        events = torch.cat([torch.full_like(event_slots, event_idx) for event_idx, (event_slots, _) in enumerate(matches)])
+        matched_pt = torch.cat([targets["pt"][event_idx][mask[event_idx]][indices] for event_idx, (_, indices) in enumerate(matches)])
+        expected_pt = ((predictions["pt"][events, slots] - matched_pt).square() * matched_pt.exp().sqrt()).sum() / len(slots)
+        torch.testing.assert_close(losses["Regression_pt"], expected_pt, rtol=0, atol=0)
+
+
+def test_hungarian_match_rejects_padding_before_valid_targets():
+    targets, (predictions, *_), _ = random_set_batch(0)
+    mask = torch.zeros(6, 9, dtype=torch.bool)
+    mask[2, [0, 2]] = True
+
+    with pytest.raises(ValueError, match="Event 2 has padded target rows before valid ones"):
+        hungarian_match(targets, predictions, mask)
+
+
+def test_hungarian_match_rejects_nonfinite_cost():
+    targets, (predictions, *_), mask = random_set_batch(0)
+    event_idx = int(mask.sum(dim=1).argmax())
+    predictions = {key: value.clone() for key, value in predictions.items()}
+    predictions["eta"][event_idx, 3] = float("nan")
+
+    with pytest.raises(ValueError, match=f"Non-finite Hungarian matching cost in event {event_idx}: .* first at slot 3"):
+        hungarian_match(targets, predictions, mask)

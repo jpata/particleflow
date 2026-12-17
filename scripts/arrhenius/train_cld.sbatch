@@ -11,19 +11,29 @@ cd "${SLURM_SUBMIT_DIR:-$PWD}"
 : "${ARRHENIUS_WORK_DIR:?Set ARRHENIUS_WORK_DIR to an absolute path on project storage}"
 export ARRHENIUS_WORK_DIR
 export MLPF_CLD_DATA_DIR="${MLPF_CLD_DATA_DIR:-$ARRHENIUS_WORK_DIR/tfds}"
+export MLPF_COLLIDERML_DATA_DIR="${MLPF_COLLIDERML_DATA_DIR:-$ARRHENIUS_WORK_DIR/tfds-colliderml}"
 image=${ARRHENIUS_IMAGE:-$ARRHENIUS_WORK_DIR/images/particleflow-gh200-cu128.sif}
 if [[ $(uname -m) != aarch64 || ! -r "$image" ]]; then
   echo "Run on an Arrhenius GPU node with a readable ARM64 SIF: $image" >&2
   exit 1
 fi
 scenario=${ARRHENIUS_SCENARIO:-configs/training/scenarios/cld_gh200_tracker_calo_10k.yaml}
+default_platform=configs/training/platforms/arrhenius_gh200.yaml
+platform=${ARRHENIUS_PLATFORM:-$default_platform}
 
 # A configuration-only dry run does not require the dataset.
 dry_run=false
+explicit_selection=false
 for arg in "$@"; do
-  if [[ $arg == --dry-run ]]; then dry_run=true; fi
+  case $arg in
+    --dry-run) dry_run=true ;;
+    --variant|--variant=*|--task-index|--task-index=*) explicit_selection=true ;;
+  esac
 done
-if ! "$dry_run" && [[ ! -r "$MLPF_CLD_DATA_DIR/cld_edm_ttbar_full/1/1.0.0/dataset_info.json" ]]; then
+if ! "$explicit_selection" && [[ -n ${SLURM_ARRAY_TASK_ID:-} ]]; then
+  set -- "$@" --task-index "$SLURM_ARRAY_TASK_ID"
+fi
+if ! "$dry_run" && [[ $platform == "$default_platform" && ! -r "$MLPF_CLD_DATA_DIR/cld_edm_ttbar_full/1/1.0.0/dataset_info.json" ]]; then
   echo "Missing CLD ttbar TFDS configuration 1 under $MLPF_CLD_DATA_DIR" >&2
   exit 1
 fi
@@ -67,10 +77,28 @@ done
 export APPTAINERENV_PYTHONPATH="$PWD"
 export APPTAINERENV_ARRHENIUS_WORK_DIR="$ARRHENIUS_WORK_DIR"
 export APPTAINERENV_MLPF_CLD_DATA_DIR="$MLPF_CLD_DATA_DIR"
+export APPTAINERENV_MLPF_COLLIDERML_DATA_DIR="$MLPF_COLLIDERML_DATA_DIR"
+
+# Bind optional Grid credentials and CA bundles for WebDAV streaming without
+# baking them into the image or exposing the host environment to the container.
+bindings=()
+proxy=${X509_USER_PROXY:-$HOME/x509-cms-2048}
+if [[ -n ${X509_USER_PROXY:-} || -r $proxy ]]; then
+  export APPTAINERENV_X509_USER_PROXY="$proxy"
+  if [[ -r $proxy ]]; then
+    bindings+=(--bind "$proxy:$proxy:ro")
+  fi
+fi
+if [[ -n ${REQUESTS_CA_BUNDLE:-} ]]; then
+  export APPTAINERENV_REQUESTS_CA_BUNDLE="$REQUESTS_CA_BUNDLE"
+  if [[ -r $REQUESTS_CA_BUNDLE ]]; then
+    bindings+=(--bind "$REQUESTS_CA_BUNDLE:$REQUESTS_CA_BUNDLE:ro")
+  fi
+fi
 echo "ParticleFlow image: $image"
-apptainer exec --nv --cleanenv --bind /nobackup/proj/disk:/nobackup/proj/disk \
+apptainer exec --nv --cleanenv "${bindings[@]}" --bind /nobackup/proj/disk:/nobackup/proj/disk \
   --bind "$scratch:/runtime" --pwd "$PWD" \
   --env "XDG_CACHE_HOME=/runtime/cache,TORCHINDUCTOR_CACHE_DIR=/runtime/inductor,TRITON_CACHE_DIR=/runtime/triton,MPLCONFIGDIR=/runtime/matplotlib" \
   --env "OMP_NUM_THREADS=${OMP_NUM_THREADS:-4},MKL_NUM_THREADS=${MKL_NUM_THREADS:-4},COMET_MODE=${COMET_MODE:-DISABLED}" \
   "$image" python3 scripts/training/run_scenario.py \
-  --scenario "$scenario" --platform configs/training/platforms/arrhenius_gh200.yaml "$@"
+  --scenario "$scenario" --platform "$platform" "$@"

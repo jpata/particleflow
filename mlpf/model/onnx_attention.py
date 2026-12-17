@@ -234,7 +234,7 @@ def export_mlpf(model, features, mask, path, *, source_id=None, attention_format
         if source_id is None or source_id.dtype != torch.int64 or source_id.shape != features.shape[:1]:
             raise ValueError("Normalized export requires source_id: int64[B], one dataset source per event")
         versions = model.input_normalization.versions
-        allowed = source_id.new_tensor([SOURCE_IDS[name] for name in versions])
+        allowed = source_id.new_tensor([SOURCE_IDS[name.removesuffix("_full")] for name in versions])
         if not torch.isin(source_id, allowed).all():
             raise ValueError("Export source_id must select a dataset with configured normalization statistics")
         source_id = source_id.to(features.device)
@@ -287,7 +287,8 @@ def export_mlpf(model, features, mask, path, *, source_id=None, attention_format
 
             metadata.update(
                 input_normalization=json.dumps(
-                    {SOURCE_IDS[name]: {"dataset": name, "version": version} for name, version in versions.items()}, sort_keys=True
+                    {SOURCE_IDS[name.removesuffix("_full")]: {"dataset": name, "version": version} for name, version in versions.items()},
+                    sort_keys=True,
                 ),
                 source_id_contract="int64[B]; one source per event, from the input_normalization metadata; no external feature normalization",
             )

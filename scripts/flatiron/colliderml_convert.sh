@@ -21,9 +21,11 @@
 #   sbatch scripts/flatiron/colliderml_convert.sh 0 64 pu0 /path/outdir  # custom output dir
 #
 #   sbatch scripts/flatiron/colliderml_convert.sh 0 1000 zee_pu200   # any Release-1 sample
+#   sbatch scripts/flatiron/colliderml_convert.sh 0 1000 pu200 /path/outdir majority_energy any
+#                                                                # target assignment + merge policy
 #
 # Third arg is the sample, <process>_<pileup> (a bare pu0/pu200 means ttbar_<pileup>; default
-# pu0); output goes to mlpf_parquet/clue/<sample>/ unless a 4th arg overrides it.
+# pu0); output goes to the policy-specific Parquet directory unless a 4th arg overrides it.
 # Shards are paired across the four tables by file name; a shard missing from any table is
 # skipped (dihiggs_pu200 had only 295 tracker_hits shards before HF revision f8ae2aea).
 # The per-rank shard arithmetic uses SLURM_NTASKS, so override --ntasks to taste.
@@ -46,6 +48,25 @@ PU="${SAMPLE##*_}"
 # Optional 4th positional arg: output dir override. Note the job runs with --export=NONE, so
 # COLLIDERML_OUT_DIR below never survives sbatch — it only helps direct/local runs.
 OUTDIR_ARG="${4:-}"
+# Optional 5th/6th positional args: the converter's --assignment and --merge-policy (defaults
+# majority_deposit / same_origin, the targets of colliderml_*_pf >= 1.6.0; majority_energy / any
+# gives the targets up to 1.5.0). Outputs record them in their metadata and resume reconverts a
+# file written with other settings in place, so give another setting its own output dir, and move
+# older outputs aside first if they should be kept.
+ASSIGNMENT="${5:-majority_deposit}"
+MERGE_POLICY="${6:-same_origin}"
+case "${ASSIGNMENT}" in
+    majority_energy|majority_deposit|greedy) ;;
+    *) echo "ERROR: unknown target assignment: ${ASSIGNMENT}" >&2; exit 2 ;;
+esac
+case "${MERGE_POLICY}" in
+    any|same_origin) ;;
+    *) echo "ERROR: unknown merge policy: ${MERGE_POLICY}" >&2; exit 2 ;;
+esac
+PARQUET_PRODUCTION="clue_${ASSIGNMENT}_${MERGE_POLICY}"
+if [ "${ASSIGNMENT}:${MERGE_POLICY}" = majority_energy:any ]; then
+    PARQUET_PRODUCTION=clue
+fi
 
 if [ -z "${SLURM_NTASKS:-}" ]; then
   echo "expected to run under sbatch --ntasks" >&2
@@ -59,7 +80,7 @@ if [ "$PER_RANK" -eq 0 ]; then
   echo "shard range [${S0}, ${S1}) has ${RANGE} shards, fewer than n_tasks=${N}; lower --ntasks" >&2
   exit 2
 fi
-echo "host $(hostname) sample=${SAMPLE} shards [${S0}, ${S1}); ranks=${N}; ${EXTRA} rank(s) get ${PER_RANK}+1 shards, the rest ${PER_RANK}"
+echo "host $(hostname) sample=${SAMPLE} shards [${S0}, ${S1}); assignment=${ASSIGNMENT} merge_policy=${MERGE_POLICY}; ranks=${N}; ${EXTRA} rank(s) get ${PER_RANK}+1 shards, the rest ${PER_RANK}"
 
 # allocation summary, printed before srun so it lands in the job log
 for ((r=0; r<N; r++)); do
@@ -73,9 +94,9 @@ export PYTHONPATH="/mnt/home/ewulff/repositories/particleflow"
 export KERAS_BACKEND=torch
 
 SOURCE_DIR="/mnt/ceph/users/ewulff/data/colliderml/CERN__ColliderML-Release-1"
-# COLLIDERML_OUT_DIR overrides the output root (default: the production CLUE dir);
+# COLLIDERML_OUT_DIR overrides the output root (default: the policy-specific CLUE dir);
 # the optional 4th positional arg wins over it.
-OUT_DIR="${OUTDIR_ARG:-${COLLIDERML_OUT_DIR:-/mnt/ceph/users/ewulff/data/colliderml/mlpf_parquet/clue/${SAMPLE}}}"
+OUT_DIR="${OUTDIR_ARG:-${COLLIDERML_OUT_DIR:-/mnt/ceph/users/ewulff/data/colliderml/mlpf_parquet/${PARQUET_PRODUCTION}/${SAMPLE}}}"
 mkdir -p "${OUT_DIR}"
 LOGDIR="/mnt/home/ewulff/repositories/particleflow/logs_slurm"
 mkdir -p "$LOGDIR"
@@ -102,6 +123,8 @@ srun --kill-on-bad-exit=1 /bin/bash -c "
     --shards \"\$START:\$END\" \
     --algorithm clue \
     --clue-preset $CLUE_PRESET \
+    --assignment $ASSIGNMENT \
+    --merge-policy $MERGE_POLICY \
     > \"${LOGDIR}/colliderml_convert.${SLURM_JOB_ID}.rank\${RANK}.out\"
 "
 echo "done"
