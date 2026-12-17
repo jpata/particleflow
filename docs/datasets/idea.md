@@ -112,14 +112,10 @@ expect to [resume after its workers finish](key4hep-50k.md#monitor-resume-and-ve
 using the same sample and work directory. Do not start a second driver for
 the same sample while its workers are still active.
 
-Existing runs resume with the `_full` schema in their saved plan. For a `1.1.0`
-run, keep the paired chunks and receipts through the build. After every input
-chunk in `committed.json` is available locally, prepare recovery recipes with
-`python -m mlpf.heptfds.key4hep_recover_ycand prepare PLAN COMMITTED RECIPES`.
-Run `python -m mlpf.heptfds.key4hep_recover_ycand build RECIPES/<config>.json`
-once per configuration to produce `_full 1.2.0`. The recovery validates the
-ordered event keys and checks the track, cluster and generator data against
-the corresponding `_pf` row before copying its oracle candidates.
+New runs write the truth-oracle `ycand` directly into `_full` version `1.2.0`,
+with one row per track and cluster in track-first order. Existing runs resume
+with the `_full` schema in their saved plan. Start a new work directory to
+produce candidate-bearing chunks from an older campaign.
 
 ## Inputs and targets
 

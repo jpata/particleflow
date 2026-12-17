@@ -55,12 +55,8 @@ def record_writer(path):
 
 
 @contextmanager
-def record_reader(path, random_access=False):
-    reader = (
-        ArrayRecordReader(str(path), "readahead_buffer_size:0,max_parallelism:0", file_reader_buffer_size=8192)
-        if random_access
-        else ArrayRecordReader(str(path))
-    )
+def record_reader(path):
+    reader = ArrayRecordReader(str(path))
     try:
         yield reader
     finally:

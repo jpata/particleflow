@@ -82,15 +82,13 @@ def make_plan(args, spec):
         process = process.removesuffix("_ecm380") + "_ecm365"
         gen_script = "scripts/tallinn/key4hep_clic_365.sh"
         tag += "_ecm365"
-    with_candidates = clic_365 or args.detector in {"ild", "idea"} or (args.detector == "cld" and args.sample in CLIC_365_SAMPLES)
-    full_version = CANDIDATE_FULL_VERSION if with_candidates else "1.1.0"
     datasets = {}
     for view, key in (("pf", "tfds_mapping"), ("full", "tfds_full_mapping")):
         mapping = production[key][args.sample]
         configs = production["tfds_full_mapping"][args.sample]["config_ids"] if args.detector == "ild" else mapping["config_ids"]
         datasets[view] = {
             **mapping,
-            "version": VERSIONS[args.detector] if view == "pf" else full_version,
+            "version": VERSIONS[args.detector] if view == "pf" else CANDIDATE_FULL_VERSION,
             "config_ids": configs[: args.configs] if args.configs else configs,
         }
         if clic_365:

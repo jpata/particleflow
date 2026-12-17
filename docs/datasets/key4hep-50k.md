@@ -182,9 +182,9 @@ Keep the checkout and images available and unchanged while the jobs run.
 The example below produces **CLD inclusive qq at 365 GeV**
 (`p8_ee_qq_ecm365`). Use the detector and sample keys in
 `particleflow_spec.yaml` for another run. All 1M CLD samples, including qq and
-ttbar, use **3.5.0 for `_pf` and 1.2.0 for `_full`**. The direct encoder writes
-`ycand` into each `_full` chunk alongside its paired `_pf` record. Increment each view
-once per release, not once per sample. The runner sets the versions in
+ttbar, use **3.5.0 for `_pf` and 1.2.0 for `_full`**. New CLD, CLIC, ILD and
+IDEA runs encode `ycand` in `_full` version `1.2.0` directly from the same
+reconstruction event used to produce the paired `_pf` record. The runner sets the versions in
 [`key4hep_tfds.py`](../../mlpf/snakemake/key4hep_tfds.py), independently of
 the legacy 50k versions. Keep the 100k and 1M outputs in separate TFDS roots
 even though they share version numbers. If running a fresh campaign for a
@@ -289,8 +289,8 @@ Keep `plan.json`, `committed.json`, `published.json` and
 The publisher archives the chunk receipts before cleanup removes the temporary
 ArrayRecords. For CLD, CLIC and ILD, `published.json` records each view's
 `seed_routing` from seed to (configuration, split). Filtering its ordered
-`events` list by that routing gives the record order within each split, so
-Pandora candidates can be joined from `_pf` to `_full` by (seed, ROOT entry).
+`events` list by that routing gives the (seed, ROOT entry) provenance of every
+record in each split.
 
 If the driver fails or reaches its time limit, check its log and wait for any
 remaining workers from that attempt to exit. Resubmit the same production
