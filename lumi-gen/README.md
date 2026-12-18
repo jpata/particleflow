@@ -197,3 +197,207 @@ plus queueing, transfer and finalization. The estimated 1.0 TB total network
 traffic includes the intermediate upload and readback and the completed TFDS
 upload. A completed local TFDS tree of 340 GB consumes about 8 TB-hours each
 day it remains on LUMI.
+
+## CLIC 1M paired chunks at 380 GeV
+
+Use the default CLIC `ttbar`, `ww_fullhad` and `qq` processes at 380 GeV.
+The `clic_380_chunks.py` planner fixes the centre-of-mass energy, validates
+the process names, and uses the independent default CLIC seed blocks. The
+365 GeV variant has its own seeds and output names.
+
+| Sample | Primary seeds (exclusive end) | Reserve seeds (exclusive end) |
+| --- | --- | --- |
+| `ttbar` | [20000000, 20010000) | [21000000, 21100000) |
+| `ww_fullhad` | [20100000, 20110000) | [21100000, 21200000) |
+| `qq` | [20200000, 20210000) | [21200000, 21300000) |
+
+The planner creates 10,000 chunks of one seed per sample. Each seed
+generates 100 events by default, so the primary range contains 1M generated
+events. The larger seed batches amortize generation, simulation and
+reconstruction setup. Use `--events-per-seed` when planning a fresh run
+to select a smaller value between 10 and 100. The planner groups seeds
+into chunks of up to 100 generated events.
+A full allocation requests 16 cores and runs 16 independent chunk
+workers. Each chunk holds up to 100 paired events. A full allocation
+processes 64 chunks in four rounds, and the final allocation processes
+16 chunks. All three samples can run concurrently.
+
+With the direct driver environment from the CLD section, prepare a new run.
+
+```bash
+module load cray-python/3.11.7
+driver="$PWD/lumi-gen/.runs/direct-driver-venv/bin/python"
+image="$PWD/lumi-gen/key4hep-v1.4.0-offline.sif"
+run="$PWD/lumi-gen/.runs/clic-380-1m"
+export PYTHONPATH="$PWD"
+"$driver" lumi-gen/clic_380_chunks.py plan "$run" --image "$image" --events-per-seed 100
+```
+
+The planner verifies the SIF SHA-256, snapshots the working source, and
+records the three independent plans and a unique WebDAV run ID for each.
+Keep the run directory and image in place during the campaign.
+
+Use the pinned controller for the remaining commands. Preview the pilot
+commands, then submit one pilot per sample.
+
+```bash
+controller="$run/source/lumi-gen/clic_380_chunks.py"
+export PYTHONPATH="$run/source"
+"$driver" "$controller" submit "$run" --driver "$driver" --pilot
+"$driver" "$controller" submit "$run" --driver "$driver" --pilot --execute
+```
+
+Each pilot runs the same 16-worker, four-round pack of 100-event seeds
+as production, with 128 GiB of initial shared RAM and an eight-hour wall
+limit. Its accepted
+events count toward the target. It records the job-wide cgroup
+`memory.peak`, elapsed time, paired-event count and staged bytes in
+`pilot-metrics.json`. Production requests for each sample are the measured
+peak multiplied by 1.5 and rounded up to whole GiB. If a pilot fails, fix
+the cause and retry with an appropriate `--memory-gib` value. The next
+pilot selects an untouched full pack, preserving any already receipted
+chunks for production.
+
+Preview and submit the next production wave once the pilots succeed.
+
+```bash
+"$driver" "$controller" submit "$run" --driver "$driver"
+"$driver" "$controller" submit "$run" --driver "$driver" --execute
+"$driver" "$controller" status "$run"
+```
+
+Each sample defaults to at most 48 array tasks per submission and 16
+concurrently running allocations, giving up to 256 physics workers per
+sample. The dispatcher checks the live project/user queue and limits its
+total submitted tasks to 200. It skips samples with active jobs. Repeat
+`submit` after a wave drains to admit the next wave. It reuses verified
+receipts and selects only packs with unfinished chunks. Use
+`--sample ttbar`, for example, to operate on an individual sample.
+The `--concurrent-packs`, `--wave-packs`, `--time` and `--memory-gib`
+options adjust the resource and admission settings.
+
+CLIC production writes closed PF and full ArrayRecords with a local
+receipt into `webdav-pending/<seed>/` on Lustre. Generation jobs complete
+once their chunks are either locally buffered or verified on WebDAV.
+Each sample has a separate two-core, 2 GiB stage-out job, which drains
+the buffer through the existing two upload slots. The stage-out job
+retries errors with a delay of 15 seconds to five minutes. Generation
+can continue during an endpoint outage, and restarting either job type
+reuses complete chunks. Reserve chunks also use the buffer.
+
+The production dispatcher submits the stage-out jobs automatically for
+buffered plans. To start or restart just the stage-out jobs, use
+
+```bash
+"$driver" "$controller" submit "$run" --driver "$driver" --stageout --execute
+```
+
+Monitor the local backlog with `status` and transfer errors in
+`stageout-error.json` in the relevant sample directory. The stage-out
+jobs finish after every planned primary chunk has a verified receipt.
+
+On the exclusive `largemem` partition, `scripts/lumi/clic_group.sh`
+executes eight existing production packs in separate 16-core Slurm
+steps. Each allocation requests 128 physical cores and 776 GiB of shared
+memory, including the overlapping two-worker stage-out step. The
+per-step memory request is 96 GiB and the job cgroup enforces the shared
+allocation limit. The group assignments are read from
+`<sample>/largemem-groups.json`. Grouped production releases its node
+after generation and a short transfer grace period. A combined
+`stageout-all` allocation can drain any remaining local chunks after the
+production arrays exit.
+
+Each chunk stages both PF and full ArrayRecords, verifies each upload
+using the remote size and MD5, and records the local SHA-256 for readback
+before releasing the local ArrayRecords. The default destination is
+`key4hep-chunks/clic-380-1m/<sample>/<run-id>/<seed-bucket>/`
+on the Tallinn WebDAV instance. Two concurrent upload slots per sample
+limit each PUT to 16 MiB/s. The physics logs are compressed in
+`<sample>/logs/physics-<job-id>.log.gz`; the small Slurm logs identify
+the corresponding compressed file. Monitor memory peaks across the first
+production wave and adjust the pending memory requests if workload
+variation warrants it.
+
+After every primary chunk has a verified receipt, the dispatcher submits
+a 16-worker final inventory job. That job uses disjoint reserve seeds
+to make up any accepted-event shortfall, then uploads a checksum-verified
+`completed.json` with the saved plan and paired event IDs and checksums.
+A final reserve chunk can yield up to 99 surplus records; the publisher
+selects exactly 1M in seed and entry order.
+
+### Continue the stopped CLIC campaign at another site
+
+The [handover manifest](clic_380_1m_handoff.json) records the verified
+WebDAV receipts and exact remaining primary seeds for the December 19
+stop point. Follow the [handover instructions](CLIC_HANDOFF_README.md)
+to restore the checksum-pinned partial inventories, submit the remaining
+generation and stage-out jobs, and finalize each sample on the remote site.
+
+### Build the 380 GeV TFDS datasets on Tallinn
+
+The portable `scripts/tallinn/clic_380_1m_campaign.json` manifest records
+the WebDAV run URLs for the three prepared CLIC samples. The Tallinn
+finalizer reads their checksum-verified `completed.json` inventories and
+validates the 380 GeV process, independent primary and reserve seeds,
+paired receipts, event IDs and builder configuration before repacking.
+It uses the shared `mlpf.heptfds.key4hep_direct.publish_sample` publisher,
+with a local scratch cache for one SHA-256-verified remote ArrayRecord
+at a time.
+
+On Tallinn, use the generation campaign's matching analysis source
+revision and the prepared build scripts. Preview the paths without
+accessing WebDAV.
+
+```bash
+for sample in ttbar ww_fullhad qq; do
+    PYTHONPATH="$PWD" .pixi/envs/default/bin/python         scripts/tallinn/clic_380_tfds.py "$sample" --dry-run
+done
+```
+
+Once the LUMI `completed.json` files are published, use `--check` in
+place of `--dry-run` to download and validate each completed inventory.
+Submit the three final builds concurrently.
+
+```bash
+mkdir -p logs_slurm
+sbatch scripts/tallinn/key4hep_clic_380_tfds.sh
+```
+
+The array tasks 0, 1 and 2 build `ttbar`, `ww_fullhad` and `qq`,
+respectively. Each job requests one CPU and 16 GiB on `main` for up to
+48 hours. Use `--array=0`, `--array=1` or `--array=2` on sbatch to
+build a single ready sample. The job script uses the Tallinn Pixi Python
+environment, or the interpreter specified by `KEY4HEP_TFDS_PYTHON`.
+Set a valid Grid proxy before the job begins.
+
+The default output root is
+`/local/joosep/mlpf/clic/v1.4.0/events_1000000/tfds`. It receives both
+`clic_edm_<sample>_pf/1–10/3.5.0` and
+`clic_edm_<sample>_full/1–10/1.2.0`, with exactly one million events in
+each view summed across the configurations and splits. The finalizer
+checks that the split counts agree for both views and keeps the inventory
+checksum, event IDs and seed routing in its local `published.json`.
+Set `--output-root`, `--work-root` and `--scratch-root` after the job
+script path to override the Tallinn paths. For a different CLIC 380 GeV
+chunk campaign, use `--campaign /path/to/campaign.json`.
+
+For rough budgeting, the November LUMI CLIC pilot at 380 GeV took
+4:27–4:56 per ten-event high-energy ROOT shard and reported about
+1.58–1.60 GiB peak RSS with one worker. This corresponds to about
+24,000 worker-hours for all three 1M samples with ten events per seed,
+before paired encoding and upload. At 256 workers per sample, that
+historical rate implies roughly 30–33 hours of generation. The 100-event
+seeds reduce the number of generator, simulator and reconstruction launches
+by a factor of ten. Use the new pilot rates and memory peaks to estimate
+the improved wall time and size the packed allocations.
+
+The existing 365 GeV TFDS outputs are a rough comparison for disk
+and network use. Configuration 1 gives about 351 GB (ttbar), 343 GB
+(WW) and 229 GB (qq) for both views per million events. Plan for about
+1.1–1.2 TB of available Tallinn space for the staged chunks and additional
+space if keeping the final TFDS there as well. The small 380 GeV pilot
+ROOT shards were 33–38 MB per ten events. A 100-event ROOT file may be
+roughly ten times larger. Allow around 1 TB of LUMI scratch initially,
+monitor memory, Lustre quota and staging backlog, and retain
+the transferred receipts until final publication is verified. Renew the
+Grid proxy as needed throughout the campaign.

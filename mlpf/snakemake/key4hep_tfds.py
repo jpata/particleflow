@@ -11,6 +11,7 @@ import sys
 import tarfile
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
+from functools import partial
 from hashlib import sha256
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -209,7 +210,7 @@ def lumi_container(action, cwd, binds, *extra_env):
         "TF_NUM_INTEROP_THREADS=1",
     ]
     return [
-        "singularity",
+        os.environ.get("KEY4HEP_CONTAINER_RUNTIME", "singularity"),
         action,
         "--cleanenv",
         "--containall",
@@ -312,10 +313,12 @@ def check_chunk_seeds(plan, start, stop):
         raise ValueError(f"Chunk [{start}, {stop}) is outside the seed allocation for {plan['detector']}/{plan['sample']}")
 
 
-def run_chunk(plan_path, start, stop, output):
+def run_chunk(plan_path, start, stop, output, *, mode="inline"):
     plan = json.loads(plan_path.read_text())
     check_chunk_seeds(plan, start, stop)
     if "webdav" not in plan:
+        if mode != "inline":
+            raise ValueError("Buffering requires WebDAV chunk output")
         generate_chunk(plan, plan_path, start, stop, output)
         return
 
@@ -333,18 +336,27 @@ def run_chunk(plan_path, start, stop, output):
         fcntl.flock(lock, fcntl.LOCK_EX)
         if (output / "receipt.json").is_file():
             return
-        check_uploads(workspace)
+        if mode == "inline":
+            check_uploads(workspace)
         pending = workspace / "webdav-pending" / str(start)
         receipt_path = pending / "receipt.json"
         if not receipt_path.is_file():
+            if mode == "stageout":
+                return
             generate_chunk(plan, plan_path, start, stop, pending)
+        if mode == "buffer":
+            return
         receipt = json.loads(receipt_path.read_text())
         if "webdav_records" not in receipt:
             try:
-                receipt["webdav_records"] = upload_chunk(plan, workspace, pending, start)
+                if mode == "stageout":
+                    receipt["webdav_records"] = upload_chunk(plan, workspace, pending, start, ignore_pause=True)
+                else:
+                    receipt["webdav_records"] = upload_chunk(plan, workspace, pending, start)
                 write_json(receipt_path, receipt)
             except (OSError, RuntimeError, ValueError):
-                upload_failure(workspace)
+                if mode == "inline":
+                    upload_failure(workspace)
                 raise
         for view in RECORD_VIEWS:
             (pending / f"{view}.array_record").unlink(missing_ok=True)
@@ -353,15 +365,16 @@ def run_chunk(plan_path, start, stop, output):
         print(f"Chunk {start}:{stop} uploaded and verified; local ArrayRecords released", flush=True)
 
 
-def run_pack(plan_path, chunks, output, workers):
+def run_pack(plan_path, chunks, output, workers, *, mode="inline"):
     """Use the cores of a single Slurm job step for independent chunk workers."""
     workspace = plan_path.parent
     pending = [
         (int(start), stop, workspace / "chunks" / start) for start, stop in chunks if not (workspace / "chunks" / start / "receipt.json").is_file()
     ]
     failed = []
+    chunk_worker = run_chunk if mode == "inline" else partial(run_chunk, mode=mode)
     with ThreadPoolExecutor(max_workers=workers) as pool:
-        tasks = [pool.submit(run_chunk, plan_path, start, stop, path) for start, stop, path in pending]
+        tasks = [pool.submit(chunk_worker, plan_path, start, stop, path) for start, stop, path in pending]
         for (start, _, _), task in zip(pending, tasks):
             try:
                 task.result()

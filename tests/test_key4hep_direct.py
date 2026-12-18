@@ -533,6 +533,49 @@ def test_failed_upload_stops_new_generation_and_preserves_pending_chunk(tmp_path
     assert json.loads((output / "receipt.json").read_text())["webdav_records"] == records
 
 
+def test_buffered_generation_continues_through_failed_stageout(tmp_path, monkeypatch):
+    plan = tmp_path / "plan.json"
+    plan.write_text(json.dumps({"webdav": {}}))
+    generated = []
+    records = {view: {"size": 6} for view in key4hep_webdav.RECORD_VIEWS}
+
+    def generate(_, plan_path, start, stop, output):
+        generated.append(start)
+        output.mkdir(parents=True)
+        (output / "receipt.json").write_text(json.dumps({"events": [[start, 0]], "failed": []}))
+        for view in records:
+            (output / f"{view}.array_record").write_bytes(b"record")
+
+    def failing_upload(*args, ignore_pause=False):
+        assert ignore_pause
+        raise WebDAVError("endpoint unavailable")
+
+    monkeypatch.setattr(workflow, "generate_chunk", generate)
+    monkeypatch.setattr(key4hep_webdav, "upload_chunk", failing_upload)
+    key4hep_webdav.upload_failure(tmp_path)
+    first = tmp_path / "chunks" / "400000"
+    second = first.with_name("400001")
+    workflow.run_chunk(plan, 400000, 400001, first, mode="buffer")
+    with pytest.raises(WebDAVError, match="unavailable"):
+        workflow.run_chunk(plan, 400000, 400001, first, mode="stageout")
+    workflow.run_chunk(plan, 400001, 400002, second, mode="buffer")
+    assert generated == [400000, 400001]
+    assert not first.exists()
+    assert len(list((tmp_path / "webdav-pending").glob("*/*.array_record"))) == 4
+
+    def successful_upload(*args, ignore_pause=False):
+        assert ignore_pause
+        return records
+
+    monkeypatch.setattr(key4hep_webdav, "upload_chunk", successful_upload)
+    workflow.run_chunk(plan, 400000, 400001, first, mode="stageout")
+    workflow.run_chunk(plan, 400001, 400002, second, mode="stageout")
+    assert generated == [400000, 400001]
+    assert not list((tmp_path / "webdav-pending").glob("*/*.array_record"))
+    assert json.loads((first / "receipt.json").read_text())["webdav_records"] == records
+    assert json.loads((second / "receipt.json").read_text())["webdav_records"] == records
+
+
 def test_readback_verifies_sha256_and_cleans_local_cache(tmp_path):
     chunk = Path("400000")
     plan = {"run_id": "test-run"}
