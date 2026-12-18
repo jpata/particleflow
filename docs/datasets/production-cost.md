@@ -3,7 +3,7 @@
 Use this page to estimate the compute time, storage and funding needed for a
 Key4hep dataset production before requesting an allocation. The reference
 figures come from the Slurm accounting and output directories of the
-[Key4hep v1.4.0 production](key4hep-50k.md) on Tallinn; re-measure them after
+[Key4hep v1.4.0 Snakemake campaign](key4hep-50k.md) on Tallinn; re-measure them after
 any change to the detector geometry, reconstruction, events per job or
 hardware.
 

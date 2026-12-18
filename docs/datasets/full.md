@@ -51,39 +51,45 @@ PYTHONPATH=. uv run python3 scripts/plot_full_datasets.py \
 
 ## Datasets
 
-| Detector | TFDS names | Events per sample | Configurations |
-|---|---|---|---|
-| CLD, CLICdet, ILD@FCC-ee | `<det>_edm_{ttbar,ww_fullhad,qq,z_qq,z_tautau}_full` | 50,000 | 1–10 |
-| IDEA | `idea_edm_{ttbar,ww_fullhad,qq,z_qq,z_tautau}_full` | 10,000 | 1–10 |
-| ColliderML | `colliderml_ttbar_full` (no pileup) | 1,000,000 | 1–10 |
-| ColliderML | `colliderml_ttbar_pu200_full` | Builder only | 1–10 |
-| MAIA | `maia_edm_{ttbar,vbf_hbb,qq}_full` | Builder only | 1–10 |
+| Detector | TFDS names | Events per sample | Version | Energy |
+|---|---|---:|---|---|
+| CLD, ILD@FCC-ee | `<det>_edm_{ttbar,ww_fullhad,qq}_full` | 1,000,000 | 1.2.0 | 365 GeV |
+| CLICdet | `clic_edm_{ttbar,ww_fullhad,qq}365_full` | 1,000,000 | 1.2.0 | 365 GeV |
+| IDEA | `idea_edm_{ttbar,ww_fullhad,qq}_full` | about 200,000 | 1.2.0 | 365 GeV |
+| CLD, ILD@FCC-ee | `<det>_edm_{ttbar,ww_fullhad,qq,z_qq,z_tautau}_full` | 50,000 | 1.0.0 | 365 GeV; Z samples 91 GeV |
+| CLICdet | `clic_edm_{ttbar,ww_fullhad,qq,z_qq,z_tautau}_full` | 50,000 | 1.0.0 | 380 GeV; Z samples 91 GeV |
+| IDEA | `idea_edm_{ttbar,ww_fullhad,qq,z_qq,z_tautau}_full` | 10,000 | 1.0.0 | 365 GeV; Z samples 91 GeV |
+| ColliderML | `colliderml_ttbar_full` (no pileup) | 1,000,000 | 1.0.0 | |
+| ColliderML | `colliderml_ttbar_pu200_full` | Builder only | 1.1.0 | |
+| MAIA | `maia_edm_{ttbar,vbf_hbb,qq}_full` | Builder only | 1.0.0 | |
 
-The ColliderML full builders use **1.1.0** for corrected truth azimuth and
-truth jets. Keep the archived **1.0.0** data for reproducing the original
-ColliderML runs and select **1.1.0** for retraining after the rebuild.
-The archived Key4hep samples in the table use **1.0.0**. New CLD, CLIC, ILD
-and IDEA runs of the [direct production workflow](key4hep-50k.md) use
-**1.2.0** and write `ycand` during chunk encoding. The candidate array has
-one row per track or cluster, with all tracks before clusters. CLD, CLIC
-and ILD use Pandora candidates, and IDEA uses truth-oracle candidates.
+Every dataset has configurations 1–10. A configuration holds a tenth of the
+events, split 90/10 into `train` and `test`. All builders write ArrayRecord
+files, which are read with `as_data_source()`.
 
-All builders write ArrayRecord files, which are read with
-`as_data_source()`. In the releases above, each configuration holds a tenth
-of the events, split 90/10 into `train` and `test`. One
-`colliderml_ttbar_full` configuration is about
-100 GB. The key4hep samples are the same events as the
-[Key4hep v1.4.0 production](key4hep-50k.md) of the track/cluster datasets: ttbar,
-fully hadronic WW and inclusive qq at 365 GeV (CLICdet: 380 GeV), and Z→qq and
-Z→tautau at 91 GeV. The hit recipes train on ttbar, WW and qq.
+- **Version 1.2.0** is the [1M-event Key4hep release](key4hep-1m.md), which
+  lists the sizes and the download commands. It adds the reference candidates
+  `ycand`: one row per track and cluster, with all tracks before the clusters.
+  CLD, CLICdet and ILD store the Pandora candidates; IDEA stores an oracle
+  built from truth.
+- **Version 1.0.0** of the Key4hep detectors is the
+  [Snakemake campaign](key4hep-50k.md). It has no `ycand`. The hit recipes
+  in `particleflow_spec.yaml` train on its ttbar, WW and qq samples.
+- **ColliderML.** The published data are 1.0.0; one configuration is about
+  100 GB. The builders now write 1.1.0, with corrected truth azimuth and
+  truth jets: use 1.0.0 to reproduce existing runs and 1.1.0 after a rebuild.
+
+Each Key4hep dataset has a track/cluster (`*_pf`) dataset with the same
+events.
 
 CLD has further builders that are not produced by default: `zz`, the 240 and
 365 GeV `zh_tautau` and `zz_tautau` samples, and `ttbar` and `z_tautau` for the
 [calorimeter granularity scans](https://github.com/jpata/particleflow/blob/main/scripts/cld_ecal_readout/GRANULARITY_SCAN.md).
 
 The [catalog](catalog.md#published-availability) lists what is on the Hub. All
-produced configurations are on the Grid ([WebDAV](webdav.md)) under
-`<detector>/v1.4.0_50k_full/` and `colliderml/`.
+produced configurations are on the Grid ([WebDAV](webdav.md)): version 1.2.0
+under `<detector>/v1.4.0_1m/` (IDEA: `idea/v1.4.0_200k/`), version 1.0.0 under
+`<detector>/v1.4.0_50k_full/`, and ColliderML under `colliderml/`.
 
 The track/cluster datasets (`*_pf`, [tracks and clusters](track-cluster.md))
 remain the input of the standard MLPF recipes. The general datasets are the only
@@ -281,6 +287,13 @@ PROD=cld pixi run snakefile
 PROD=cld pixi run tfds_full
 ```
 
+`pixi run tfds_full` builds the version named in the production's
+`tfds_full_mapping`, which is 1.0.0 for the Key4hep detectors. Set it to
+1.2.0 to include `ycand`; a manual `tfds build` of a CLD, CLICdet, ILD or
+IDEA builder writes 1.2.0 by default. For a large sample, the
+[direct runner](key4hep-1m.md#produce-paired-tfds-directly-on-tallinn)
+produces both views at once without keeping ROOT or Parquet files.
+
 Each `tfds_full` job reads one sample's `post/<process_name>/` directory and
 writes to the production's `tfds/` directory, next to the `*_pf` datasets. It
 uses the same deterministic file split as the track/cluster datasets: a sorted
@@ -306,13 +319,13 @@ The builder validates:
 - that each target labels at least one element;
 - energy accounting.
 
-After a build, read one event to check the name, configuration and version:
+After a build, read one event from the directory of the name, configuration and version you built:
 
 ```bash
 uv run python - <<'PY'
 import tensorflow_datasets as tfds
 
-builder = tfds.builder("cld_edm_ttbar_full/1:1.0.0", data_dir="/path/to/tensorflow_datasets")
+builder = tfds.builder_from_directory("/path/to/tensorflow_datasets/cld_edm_ttbar_full/1/1.0.0")
 event = builder.as_data_source(split="train")[0]
 for kind in ("track", "cluster", "hit_tracker", "hit_calo"):
     print(kind, event[f"X_{kind}"].shape, event[f"ylabel_{kind}"].shape)
@@ -373,6 +386,7 @@ track/cluster view or the source files, not the full-view labels.
 - Uses the shared key4hep path at 2 T with the `MarlinTrkTracks` and the ILD hit collections.
 - Tracker hits come from the vertex detector, the inner tracker, the TPC and the SET, each linked through its digitization relation to the simulated hit. A ttbar event has about 10⁴ tracker hits, mostly from the TPC.
 - `system`, `side` and `layer` are zero, because the reconstruction output carries no CellIDEncoding metadata.
+- TPC hits store no time (0). Hits of late secondaries in the silicon trackers and the muon system reach 0.2 ms; when an event is read, tracker and calorimeter hit times are clipped to 0–500 ns (`HIT_TIME_REPAIRS` in `mlpf/model/full_view.py`). The stored arrays keep the simulation output.
 - Tracks are labelled from their hits as in the [track/cluster view](ild.md#inputs-and-targets); tracks that match no target particle keep label 0.
 
 **IDEA.**
@@ -381,6 +395,10 @@ track/cluster view or the source files, not the full-view labels.
 - `side` and `layer` are zero, because the files carry no CellIDEncoding metadata.
 - Drift-chamber hits (`type` = 1) store the position on the sense wire without the drift distance, so they are not suitable for circle fits. An event has 1–4 × 10⁴ of them.
 - Calorimeter hits are the separate Cherenkov (`type` 1) and scintillation (`type` 2) channels. Their signals are not calibrated particle energy.
+- Hit times are repaired when an event is read (`HIT_TIME_REPAIRS` in `mlpf/model/full_view.py`); the stored arrays keep the simulation output:
+  - Vertex-detector times are smeared by 1,000 ns in the digitization and carry no information. They are read as 0.
+  - About 0.04% of the calorimeter hits store an overflowed time of arrival near 4.3 × 10⁸ ns. They are read as 0, which no valid calorimeter hit has: valid times start at the 5 ns readout gate.
+  - Other tracker times are clipped to 0–500 ns. Drift-chamber times (7–451 ns) include the drift and are unchanged; late silicon-wrapper hits of secondaries are clipped.
 - Tracks are the fitted `FittedTracks`, labelled as in the [track/cluster view](idea.md#inputs-and-targets); `--idea-track-source truth_seeded` selects the truth-seeded `TracksFromGenParticles` of older files. Clusters use `ClusterMCParticleLinks`.
 - On converted ttbar events, fits to primary silicon hits give a 0.6% relative-pT half-width (17% with inclusive `particle_number`).
 

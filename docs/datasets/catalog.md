@@ -22,7 +22,7 @@ number of elements per event.
 
 ## Configuration partitions and event splits
 
-CMS, CLD, CLIC, and ColliderML recipes use configuration partitions `1` through `10`; IDEA and ILD@FCC-ee use configuration `1`. A configuration partition contains its own `train` and `test` event splits: the number identifies the partition, while `train` or `test` identifies the event split. The standard ten-partition model recipes combine all ten partitions. Configuration `1` provides a one-partition subset for a small experiment; the configured training corpus spans all ten.
+CMS, CLD, CLIC, and ColliderML recipes use configuration partitions `1` through `10`; IDEA and ILD@FCC-ee use configuration `1`. In the [1M-event Key4hep datasets](key4hep-1m.md), ILD@FCC-ee also has ten. A configuration partition contains its own `train` and `test` event splits: the number identifies the partition, while `train` or `test` identifies the event split. The standard ten-partition model recipes combine all ten partitions. Configuration `1` provides a one-partition subset for a small experiment; the configured training corpus spans all ten.
 
 The on-disk layout is:
 
@@ -51,7 +51,19 @@ The [Hub](https://huggingface.co/datasets/jpata/particleflow/tree/main/tensorflo
 | Tracks and clusters | ColliderML | `colliderml_{ttbar,dihiggs,ggf,hidden_valley,higgs_portal,zprime,pileup_only}_nopu_pf` | 1.5.0 | about 90,000 / 10,000 per sample; `pileup_only` 553,876 / 61,425 |
 | General | ColliderML | `colliderml_ttbar_full` | 1.0.0 | 90,000 / 10,000 |
 
-The CLD, CLICdet, IDEA and ILD datasets come from the [Key4hep v1.4.0 production](key4hep-50k.md). For CLD and CLICdet, the production has ten configurations; only configuration 1 is on the Hub. Some samples have slightly fewer events than nominal, because postprocessing drops events it cannot convert.
+The CLD, CLICdet, IDEA and ILD datasets come from the [Key4hep v1.4.0 Snakemake campaign](key4hep-50k.md). For CLD and CLICdet, the production has ten configurations; only configuration 1 is on the Hub. Some samples have slightly fewer events than nominal, because postprocessing drops events it cannot convert.
+
+On the Grid only ([WebDAV](webdav.md)):
+
+| Detector | Datasets | Version | Events per sample | Campaign |
+|---|---|---|---:|---|
+| CLD | `cld_edm_{ttbar,ww_fullhad,qq}_{pf,full}` | 3.5.0 / 1.2.0 | 1,000,000 | `v1.4.0_1m` |
+| CLICdet, 365 GeV | `clic_edm_{ttbar,ww_fullhad,qq}365_{pf,full}` | 3.5.0 / 1.2.0 | 1,000,000 | `v1.4.0_1m` |
+| ILD@FCC-ee | `ild_edm_{ttbar,ww_fullhad,qq}_{pf,full}` | 0.4.0 / 1.2.0 | 1,000,000 | `v1.4.0_1m` |
+| IDEA | `idea_edm_{ttbar,ww_fullhad,qq}_{pf,full}` | 0.6.0 / 1.2.0 | about 200,000 | `v1.4.0_200k` |
+
+These are the [1M-event Key4hep datasets](key4hep-1m.md), the largest
+available. The versions are given as track/cluster / general.
 
 Not yet published at the recipe version:
 

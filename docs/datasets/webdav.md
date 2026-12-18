@@ -44,7 +44,7 @@ python scripts/tfds_webdav.py download \
   --resume --dry-run --json
 ```
 
-Remove `--dry-run` to download. The plan shows the selected versions and totals, plus the files already present by size. Repeat `--dataset` to select multiple datasets or pass `--all` to copy a whole TFDS data root. Omit `--config` or `--version` to include all available configurations or versions in the selection. Pass the resulting local root to MLPF as `--data-dir`.
+Remove `--dry-run` to download. For the [1M-event Key4hep datasets](key4hep-1m.md#download), use campaign `v1.4.0_1m` (IDEA: `v1.4.0_200k`). The plan shows the selected versions and totals, plus the files already present by size. Repeat `--dataset` to select multiple datasets or pass `--all` to copy a whole TFDS data root. Omit `--config` or `--version` to include all available configurations or versions in the selection. Pass the resulting local root to MLPF as `--data-dir`.
 
 Use `--resume` to continue an interrupted download or to add data to an existing version directory. Files with the expected size are skipped. Downloads stage incomplete files next to the destination and use HTTP Range when the remote file still has the same size and validator. If the server returns the whole file, the CLI restarts that file. A file moves into place after its size is verified, and the CLI copies TFDS metadata after the other files. Use `--jobs` to set concurrency and `--limit-rate` to cap aggregate download throughput in bytes per second.
 

@@ -98,7 +98,9 @@ To watch from a second terminal or advance by hand, use these commands with the 
 
 ## Direct CLD WW TFDS on LUMI
 
-The direct workflow uses the offline SIF for generation and analysis. Singularity
+This is the LUMI variant of the direct runner that produced the
+[1M-event datasets](../docs/datasets/key4hep-1m.md); the example makes CLD
+fully hadronic WW. The direct workflow uses the offline SIF for generation and analysis. Singularity
 binds the branch's Python source read-only for the encoder and publisher. Each
 chunk encodes both PF and full ArrayRecords, then removes its temporary ROOT files.
 The publisher validates both final TFDS views before removing the chunk records.
@@ -132,12 +134,9 @@ sbatch --output="$run/driver-%j.log" scripts/lumi/key4hep_tfds_driver.sh \
 `--jobs 256 --partition standard` packs up to 50 independent chunk workers into
 each of five single-node Slurm jobs, for up to 250 simultaneous workers. Each
 worker requests 4,000 MiB. The final repack runs on `small`. For individual
-chunk submissions, use `--partition small --jobs 200` or a lower cap. Use
-`--legacy-dir` to read an existing CLD WW ROOT archive in place. Fresh direct
-runs use detector-specific seeds. For CLD WW, the initial block is
-`[10100000, 10200000)` and the reserve starts at `11100000`. Pass
-`--reuse-legacy-seeds` only when continuing a historical direct run using the
-shared seed blocks, such as a prior CLD WW run starting at `400000`.
+chunk submissions, use `--partition small --jobs 200` or a lower cap. Each
+detector and sample has its own seed block: for CLD WW, seeds
+10,100,000–10,199,999, with a reserve block starting at 11,100,000.
 
 Inspect the driver log for the accepted event count, failures and child Slurm IDs.
 Per-chunk logs under `work/cld/ww_fullhad/1000000/.snakemake/slurm_logs/` record
