@@ -52,7 +52,7 @@ def main(argv=None):
         "--write",
         nargs=3,
         metavar=("DATASET", "CONFIG", "VERSION"),
-        help="Write the manifest of the reference copy (for example cld_edm_ttbar_full 1 1.0.0) instead of checking",
+        help="Write the manifest of the reference copy (for example cld_edm_ttbar_full 1 1.2.0) instead of checking",
     )
     args = parser.parse_args(argv)
     if args.write:

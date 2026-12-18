@@ -33,7 +33,7 @@ import sys
 for suffix in ("ttbar", "qq", "ww_fullhad"):
     name = f"cld_edm_{suffix}_full"
     for config in range(1, 11):
-        data = Path(sys.argv[1]) / name / str(config) / "1.0.0"
+        data = Path(sys.argv[1]) / name / str(config) / "1.2.0"
         try:
             info = json.loads((data / "dataset_info.json").read_text())
             if not (data / "features.json").stat().st_size:
