@@ -1,3 +1,4 @@
+import os
 from pathlib import Path
 
 import numpy as np
@@ -9,6 +10,7 @@ from mlpf.heptfds.edm4hep_utils.utils_pf import (
 )
 
 from mlpf.heptfds.edm4hep_utils.utils_ild import generate_examples, split_sample
+from mlpf.heptfds.ild_pf_edm4hep import PAIRED_CONFIG_COUNT, PAIRED_VERSION
 
 
 def describe(process):
@@ -26,14 +28,16 @@ _CITATION = ""
 class IldEdmQqPf(tfds.core.GeneratorBasedBuilder):
     DESCRIPTION = describe("qq at 365 GeV")
     PROCESS_NAME = "p8_ee_qq_ecm365"
-    VERSION = tfds.core.Version("0.2.0")
+    VERSION = tfds.core.Version(os.environ.get("TFDS_VERSION", "0.2.0"))
+    SUPPORTED_VERSIONS = [tfds.core.Version(v) for v in ("0.2.0", "0.3.0", PAIRED_VERSION)]
     RELEASE_NOTES = {
+        PAIRED_VERSION: "Ten configurations for paired ILD production.",
+        "0.3.0": "Direct Key4hep production in one configuration.",
         "0.2.0": "Regenerated with key4hep-sim v1.4.0 and stable Key4hep 2026-04-08 for the 50k-event campaign.",
         "0.1.0": "ILD_FCCee_v02 qualification with fitted Clupatra tracks and Pandora clusters/PFOs",
     }
     MANUAL_DOWNLOAD_INSTRUCTIONS = "Run the ILD generation and postprocessing recipe; pass its post directory as manual_dir."
-    # One configuration, with train and test drawn from independent generation jobs.
-    BUILDER_CONFIGS = [tfds.core.BuilderConfig(name=str(group)) for group in range(1, 2)]
+    BUILDER_CONFIGS = [tfds.core.BuilderConfig(name=str(group)) for group in range(1, PAIRED_CONFIG_COUNT + 1)]
 
     def __init__(self, *args, **kwargs):
         kwargs["file_format"] = tfds.core.FileFormat.ARRAY_RECORD
@@ -77,6 +81,8 @@ class IldEdmQqPf(tfds.core.GeneratorBasedBuilder):
 
     def _split_generators(self, dl_manager: tfds.download.DownloadManager):
         path = dl_manager.manual_dir
+        if self.version >= PAIRED_VERSION:
+            return split_sample(Path(path / self.PROCESS_NAME), self.builder_config, num_configs=PAIRED_CONFIG_COUNT)
         return split_sample(Path(path / self.PROCESS_NAME), self.builder_config)
 
     def _generate_examples(self, files):
