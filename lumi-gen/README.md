@@ -99,7 +99,7 @@ To watch from a second terminal or advance by hand, use these commands with the 
 ## Direct CLD WW TFDS on LUMI
 
 This is the LUMI variant of the direct runner that produced the
-1M-event datasets; the example makes CLD
+[1M-event datasets](../docs/datasets/key4hep-1m.md); the example makes CLD
 fully hadronic WW. The direct workflow uses the offline SIF for generation and analysis. Singularity
 binds the branch's Python source read-only for the encoder and publisher. Each
 chunk encodes both PF and full ArrayRecords, then removes its temporary ROOT files.

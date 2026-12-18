@@ -4,9 +4,14 @@ Use this workflow to create a custom or unpublished dataset. New users should no
 
 This guide covers the shared Pixi/Snakemake procedure. Read [CMS data production](cms.md) or [CLD and CLIC production](key4hep.md) before launching a detector-specific campaign. For a two-file software check, use the [quickstart](../getting-started/quickstart.md).
 
-To reproduce the CLD, CLICdet, IDEA and ILD datasets of the Key4hep v1.4.0
-release, follow the [Key4hep v1.4.0 production](key4hep-50k.md) instead. It
-builds five samples per detector in one Slurm workflow.
+For the CLD, CLICdet, IDEA and ILD datasets of key4hep-sim v1.4.0 there are
+two dedicated workflows:
+
+- The [1M-event datasets](key4hep-1m.md#produce-paired-tfds-directly-on-tallinn)
+  are produced one detector and sample at a time, keeping only the final
+  track/cluster and general TFDS datasets.
+- The [Snakemake campaign](key4hep-50k.md) builds five samples per detector
+  in one Slurm workflow and keeps the ROOT and Parquet files.
 
 To budget a production, see [Estimate production cost](production-cost.md)
 for the compute time and storage per event and how to convert them into a
@@ -64,7 +69,7 @@ Before running anything, review the selected entry under `productions` in `parti
 
 ## Generate and inspect the workflow
 
-Choose exactly one production name from `productions` in `particleflow_spec.yaml`: `cms_run3`, `cld`, `clic`, `idea`, or one of the CLD granularity-scan productions (`cld_ecal_pitch_*`, `cld_hcal_pitch_*`). ColliderML is converted from the public release rather than simulated; see [ColliderML production](colliderml.md#production).
+Choose exactly one production name from `productions` in `particleflow_spec.yaml`: `cms_run3`, `cld`, `clic`, `idea`, `ild`, `maia`, or one of the CLD granularity-scan productions (`cld_ecal_pitch_*`, `cld_hcal_pitch_*`). ColliderML is converted from the public release rather than simulated; see [ColliderML production](colliderml.md#production).
 
 ```bash
 PROD=cld pixi run snakefile
@@ -145,7 +150,7 @@ Publishing changes a shared external repository. Authenticate with a Hugging Fac
 ```bash
 # One TFDS configuration and version
 uv run python scripts/upload_hf.py tfds clic 1 \
-  --version 3.3.0 \
+  --version 3.4.0 \
   --dry-run
 
 # At most two ROOT files from each configured CLIC sample

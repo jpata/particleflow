@@ -17,7 +17,7 @@ Both check software and data consistency. Collision types, energies, reconstruct
 | CLIC, CLD, IDEA | `reco_p8_ee_ttbar_ecm{380,365}_300000.root` (CLIC at 380 GeV, CLD and IDEA at 365 GeV) under `$KEY4HEP_ROOT_DIR/<detector>/ttbar/` | 100 |
 | MAIA | The local smoke sample from `scripts/local_test_maia.sh` (10 events) | 10 |
 
-IDEA is converted with fitted GGTF/GenFit tracks, which requires ROOT files from the [Key4hep v1.4.0 production](../datasets/key4hep-50k.md). Older IDEA files contain only truth-seeded proxy tracks; convert them with `IDEA_TRACK_SOURCE=truth_seeded`. Each track source is converted into its own directory (`idea_fitted/` or `idea_truth_seeded/`), and the report states which source it shows.
+IDEA is converted with fitted GGTF/GenFit tracks, which requires ROOT files from the [Key4hep v1.4.0 Snakemake campaign](../datasets/key4hep-50k.md). Older IDEA files contain only truth-seeded proxy tracks; convert them with `IDEA_TRACK_SOURCE=truth_seeded`. Each track source is converted into its own directory (`idea_fitted/` or `idea_truth_seeded/`), and the report states which source it shows.
 
 The report also reads stored TFDS for comparison. ColliderML and MAIA TFDS are built by the runner at their builders' current versions. CLIC, CLD, IDEA and ILD use existing TFDS version directories set by `CLIC_TFDS`, `CLD_TFDS`, `IDEA_TFDS` and `ILD_TFDS`; the defaults are the current recipe versions, 3.4.0, 3.4.0, 0.5.0 and 0.2.0, under `/mnt/work/mlpf/tensorflow_datasets/`. A TFDS directory that does not exist is skipped with a message. The ROOT and TFDS paths are site-local; set `KEY4HEP_ROOT_DIR` and the TFDS variables on another machine.
 

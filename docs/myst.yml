@@ -41,6 +41,7 @@ project:
         - file: datasets/generate.md
           children:
             - file: datasets/key4hep.md
+            - file: datasets/key4hep-1m.md
             - file: datasets/key4hep-50k.md
             - file: datasets/production-cost.md
     - title: Training
@@ -92,6 +93,13 @@ project:
             - file: studies/frozen_tracker_readout.md
             - file: studies/hit_instance_probe.md
             - file: studies/calo_continuation_probe.md
+            - file: studies/colliderml_target_merging.md
+            - file: studies/colliderml_merge_gates.md
+            - file: studies/colliderml_merge_jet_response.md
+            - file: studies/colliderml_merge_met.md
+            - file: studies/colliderml_jet_spread_causes.md
+            - file: studies/colliderml_target_alternatives.md
+            - file: studies/colliderml_updated_chain.md
     - title: Development
       children:
         - file: map.md
