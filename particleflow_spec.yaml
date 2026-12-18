@@ -1133,13 +1133,13 @@ models:
         batch_size: 1
         samples:
           - name: "cld_edm_ttbar_full"
-            version: "1.0.0"
+            version: "1.2.0"
             splits: ["1", "2", "3", "4", "5", "6", "7", "8", "9", "10"]
           - name: "cld_edm_ww_fullhad_full"
-            version: "1.0.0"
+            version: "1.2.0"
             splits: ["1", "2", "3", "4", "5", "6", "7", "8", "9", "10"]
           - name: "cld_edm_qq_full"
-            version: "1.0.0"
+            version: "1.2.0"
             splits: ["1", "2", "3", "4", "5", "6", "7", "8", "9", "10"]
 
     validation_datasets: &cld_full_datasets_valid
@@ -1147,24 +1147,24 @@ models:
         batch_size: 1
         samples:
           - name: "cld_edm_ttbar_full"
-            version: "1.0.0"
+            version: "1.2.0"
             splits: ["1", "2", "3", "4", "5", "6", "7", "8", "9", "10"]
           - name: "cld_edm_ww_fullhad_full"
-            version: "1.0.0"
+            version: "1.2.0"
             splits: ["1", "2", "3", "4", "5", "6", "7", "8", "9", "10"]
           - name: "cld_edm_qq_full"
-            version: "1.0.0"
+            version: "1.2.0"
             splits: ["1", "2", "3", "4", "5", "6", "7", "8", "9", "10"]
 
     test_datasets: &cld_full_datasets_test
       - name: "cld_edm_ttbar_full"
-        version: "1.0.0"
+        version: "1.2.0"
         splits: ["1", "2", "3", "4", "5", "6", "7", "8", "9", "10"]
       - name: "cld_edm_ww_fullhad_full"
-        version: "1.0.0"
+        version: "1.2.0"
         splits: ["1", "2", "3", "4", "5", "6", "7", "8", "9", "10"]
       - name: "cld_edm_qq_full"
-        version: "1.0.0"
+        version: "1.2.0"
         splits: ["1", "2", "3", "4", "5", "6", "7", "8", "9", "10"]
     hyperparameters:
       batch_size: 1
@@ -1307,37 +1307,37 @@ models:
       physical:
         batch_size: 1
         samples:
-          - name: "clic_edm_ttbar_full"
-            version: "1.0.0"
+          - name: "clic_edm_ttbar365_full"
+            version: "1.2.0"
             splits: ["1", "2", "3", "4", "5", "6", "7", "8", "9", "10"]
-          - name: "clic_edm_ww_fullhad_full"
-            version: "1.0.0"
+          - name: "clic_edm_ww_fullhad365_full"
+            version: "1.2.0"
             splits: ["1", "2", "3", "4", "5", "6", "7", "8", "9", "10"]
-          - name: "clic_edm_qq_full"
-            version: "1.0.0"
+          - name: "clic_edm_qq365_full"
+            version: "1.2.0"
             splits: ["1", "2", "3", "4", "5", "6", "7", "8", "9", "10"]
     validation_datasets:
       physical:
         batch_size: 1
         samples:
-          - name: "clic_edm_ttbar_full"
-            version: "1.0.0"
+          - name: "clic_edm_ttbar365_full"
+            version: "1.2.0"
             splits: ["1", "2", "3", "4", "5", "6", "7", "8", "9", "10"]
-          - name: "clic_edm_ww_fullhad_full"
-            version: "1.0.0"
+          - name: "clic_edm_ww_fullhad365_full"
+            version: "1.2.0"
             splits: ["1", "2", "3", "4", "5", "6", "7", "8", "9", "10"]
-          - name: "clic_edm_qq_full"
-            version: "1.0.0"
+          - name: "clic_edm_qq365_full"
+            version: "1.2.0"
             splits: ["1", "2", "3", "4", "5", "6", "7", "8", "9", "10"]
     test_datasets:
-      - name: "clic_edm_ttbar_full"
-        version: "1.0.0"
+      - name: "clic_edm_ttbar365_full"
+        version: "1.2.0"
         splits: ["1", "2", "3", "4", "5", "6", "7", "8", "9", "10"]
-      - name: "clic_edm_ww_fullhad_full"
-        version: "1.0.0"
+      - name: "clic_edm_ww_fullhad365_full"
+        version: "1.2.0"
         splits: ["1", "2", "3", "4", "5", "6", "7", "8", "9", "10"]
-      - name: "clic_edm_qq_full"
-        version: "1.0.0"
+      - name: "clic_edm_qq365_full"
+        version: "1.2.0"
         splits: ["1", "2", "3", "4", "5", "6", "7", "8", "9", "10"]
 
   # MAIA hit inputs (muon collider, 5 T). ttbar events reach ~400 targets (512 slots) and ~1.4e5 calorimeter hits: use
@@ -1420,36 +1420,36 @@ models:
         batch_size: 1
         samples:
           - name: "ild_edm_ttbar_full"
-            version: "1.0.0"
+            version: "1.2.0"
             splits: ["1", "2", "3", "4", "5", "6", "7", "8", "9", "10"]
           - name: "ild_edm_ww_fullhad_full"
-            version: "1.0.0"
+            version: "1.2.0"
             splits: ["1", "2", "3", "4", "5", "6", "7", "8", "9", "10"]
           - name: "ild_edm_qq_full"
-            version: "1.0.0"
+            version: "1.2.0"
             splits: ["1", "2", "3", "4", "5", "6", "7", "8", "9", "10"]
     validation_datasets:
       physical:
         batch_size: 1
         samples:
           - name: "ild_edm_ttbar_full"
-            version: "1.0.0"
+            version: "1.2.0"
             splits: ["1", "2", "3", "4", "5", "6", "7", "8", "9", "10"]
           - name: "ild_edm_ww_fullhad_full"
-            version: "1.0.0"
+            version: "1.2.0"
             splits: ["1", "2", "3", "4", "5", "6", "7", "8", "9", "10"]
           - name: "ild_edm_qq_full"
-            version: "1.0.0"
+            version: "1.2.0"
             splits: ["1", "2", "3", "4", "5", "6", "7", "8", "9", "10"]
     test_datasets:
       - name: "ild_edm_ttbar_full"
-        version: "1.0.0"
+        version: "1.2.0"
         splits: ["1", "2", "3", "4", "5", "6", "7", "8", "9", "10"]
       - name: "ild_edm_ww_fullhad_full"
-        version: "1.0.0"
+        version: "1.2.0"
         splits: ["1", "2", "3", "4", "5", "6", "7", "8", "9", "10"]
       - name: "ild_edm_qq_full"
-        version: "1.0.0"
+        version: "1.2.0"
         splits: ["1", "2", "3", "4", "5", "6", "7", "8", "9", "10"]
 
   # IDEA hit inputs: tracker hits (vertex, silicon wrapper and drift-chamber wire hits) and
@@ -1463,36 +1463,36 @@ models:
         batch_size: 1
         samples:
           - name: "idea_edm_ttbar_full"
-            version: "1.0.0"
+            version: "1.2.0"
             splits: ["1", "2", "3", "4", "5", "6", "7", "8", "9", "10"]
           - name: "idea_edm_ww_fullhad_full"
-            version: "1.0.0"
+            version: "1.2.0"
             splits: ["1", "2", "3", "4", "5", "6", "7", "8", "9", "10"]
           - name: "idea_edm_qq_full"
-            version: "1.0.0"
+            version: "1.2.0"
             splits: ["1", "2", "3", "4", "5", "6", "7", "8", "9", "10"]
     validation_datasets:
       physical:
         batch_size: 1
         samples:
           - name: "idea_edm_ttbar_full"
-            version: "1.0.0"
+            version: "1.2.0"
             splits: ["1", "2", "3", "4", "5", "6", "7", "8", "9", "10"]
           - name: "idea_edm_ww_fullhad_full"
-            version: "1.0.0"
+            version: "1.2.0"
             splits: ["1", "2", "3", "4", "5", "6", "7", "8", "9", "10"]
           - name: "idea_edm_qq_full"
-            version: "1.0.0"
+            version: "1.2.0"
             splits: ["1", "2", "3", "4", "5", "6", "7", "8", "9", "10"]
     test_datasets:
       - name: "idea_edm_ttbar_full"
-        version: "1.0.0"
+        version: "1.2.0"
         splits: ["1", "2", "3", "4", "5", "6", "7", "8", "9", "10"]
       - name: "idea_edm_ww_fullhad_full"
-        version: "1.0.0"
+        version: "1.2.0"
         splits: ["1", "2", "3", "4", "5", "6", "7", "8", "9", "10"]
       - name: "idea_edm_qq_full"
-        version: "1.0.0"
+        version: "1.2.0"
         splits: ["1", "2", "3", "4", "5", "6", "7", "8", "9", "10"]
 
   # CLIC Model
@@ -2074,16 +2074,16 @@ models:
         batch_size: 1
         samples:
           - name: "colliderml_ttbar_full"
-            version: "1.0.0"
+            version: "1.1.0"
             splits: ["1", "2", "3", "4", "5", "6", "7", "8", "9", "10"]
     validation_datasets:
       physical:
         batch_size: 1
         samples:
           - name: "colliderml_ttbar_full"
-            version: "1.0.0"
+            version: "1.1.0"
             splits: ["1", "2", "3", "4", "5", "6", "7", "8", "9", "10"]
     test_datasets:
       - name: "colliderml_ttbar_full"
-        version: "1.0.0"
+        version: "1.1.0"
         splits: ["1", "2", "3", "4", "5", "6", "7", "8", "9", "10"]

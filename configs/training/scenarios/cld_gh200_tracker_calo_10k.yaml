@@ -21,7 +21,7 @@ training:
 common_overrides:
   train_dataset.cld_hits.physical.samples: &samples
     cld_edm_ttbar_full:
-      version: "1.0.0"
+      version: "1.2.0"
       splits: ["1"]
   valid_dataset.cld_hits.physical.samples: *samples
   test_dataset: *samples
