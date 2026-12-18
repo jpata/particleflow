@@ -22,7 +22,7 @@ Environments are architecture-specific; do not copy an ARM virtual environment
 to an x86 site.
 
 Set `MLPF_CLD_DATA_DIR` to a compute-visible TFDS root containing the general
-dataset `cld_edm_ttbar_full/1/1.0.0/` (tracks, clusters and hits; see
+dataset `cld_edm_ttbar_full/1/1.2.0/` (tracks, clusters and hits; see
 [general datasets](../datasets/full.md)). Transfer the complete config `1`,
 including train/test shards and metadata, using your site's normal data-transfer
 method. Write the inventory of the reference copy once, and check every site
@@ -30,12 +30,11 @@ against it:
 
 ```bash
 python scripts/training/check_batch_data.py /path/to/reference/tfds \
-  --manifest cld_ttbar_full_config1_1.0.0.json --write cld_edm_ttbar_full 1 1.0.0
-python scripts/training/check_batch_data.py "$MLPF_CLD_DATA_DIR" --manifest cld_ttbar_full_config1_1.0.0.json
+  --manifest cld_ttbar_full_config1_1.2.0.json --write cld_edm_ttbar_full 1 1.2.0
+python scripts/training/check_batch_data.py "$MLPF_CLD_DATA_DIR" --manifest cld_ttbar_full_config1_1.2.0.json
 ```
 
-Matching a TFDS version label alone does not establish identical data. The former
-`cld_edm_ttbar_hits` 3.2.2 inventory was removed with the old-style hit datasets.
+Matching a TFDS version label alone does not establish identical data.
 
 ## LUMI: one MI250X GCD
 
@@ -125,8 +124,9 @@ training pool), with a checkpoint halfway through
 and validation only at the end. Stage configurations 1–10, version 1.0.0,
 for all three samples. Configuration 1 is from the
 [Arrhenius Hugging Face revision](https://huggingface.co/datasets/jpata/particleflow/tree/199a0e38fcf51bb364b9e8c6f161536a1173208e/tensorflow_datasets/cld);
-configurations 2–10 are from the
-[Grid WebDAV](../datasets/webdav.md) campaign `cld/v1.4.0_50k_full`.
+configurations 2–10 are produced with the
+[Key4hep v1.4.0 Snakemake campaign](../datasets/key4hep-50k.md); they are not
+on the Grid.
 Set `MLPF_CLD_DATA_DIR` to the local TFDS root containing the three sample
 directories. Training reads only the `train` shards (134,990 available events).
 Final validation reads all 15,000 held-out `test` events. See

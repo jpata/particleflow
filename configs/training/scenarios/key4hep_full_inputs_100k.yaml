@@ -1,4 +1,4 @@
-# HEPTv2 and FlashAttention set models on the key4hep v1.4.0 full datasets (TFDS 1.0.0).
+# HEPTv2 and FlashAttention set models on the key4hep v1.4.0 full datasets (TFDS 1.2.0).
 # Each detector uses the same samples and full-view truth tables for all three input selections.
 name: key4hep_full_inputs_100k
 spec_file: particleflow_spec.yaml

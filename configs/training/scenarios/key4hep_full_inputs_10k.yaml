@@ -1,4 +1,4 @@
-# Short check of the general *_full 1.0.0 datasets (key4hep v1.4.0, 50k events per sample):
+# Short check of the general *_full 1.2.0 datasets (key4hep v1.4.0, 1M events per sample):
 # the HEPTv2 set recipe on raw hits and on tracks + calorimeter hits, for CLD, CLIC, IDEA and
 # ILD. 10k steps on one GPU, to see that the validation losses and physics metrics improve.
 # The variants are separate per-detector, per-input runs, not a controlled comparison.
