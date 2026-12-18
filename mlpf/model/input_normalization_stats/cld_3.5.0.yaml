@@ -1,0 +1,77 @@
+# Written by scripts/compute_input_normalization_stats.py: mean and std of each column after its transform.
+samples: [cld_edm_qq_pf/1/3.5.0, cld_edm_qq_pf/10/3.5.0, cld_edm_qq_pf/2/3.5.0, cld_edm_qq_pf/3/3.5.0, cld_edm_qq_pf/4/3.5.0, cld_edm_qq_pf/5/3.5.0, cld_edm_qq_pf/6/3.5.0,
+  cld_edm_qq_pf/7/3.5.0, cld_edm_qq_pf/8/3.5.0, cld_edm_qq_pf/9/3.5.0, cld_edm_ttbar_pf/1/3.5.0, cld_edm_ttbar_pf/10/3.5.0, cld_edm_ttbar_pf/2/3.5.0, cld_edm_ttbar_pf/3/3.5.0,
+  cld_edm_ttbar_pf/4/3.5.0, cld_edm_ttbar_pf/5/3.5.0, cld_edm_ttbar_pf/6/3.5.0, cld_edm_ttbar_pf/7/3.5.0, cld_edm_ttbar_pf/8/3.5.0, cld_edm_ttbar_pf/9/3.5.0,
+  cld_edm_ww_fullhad_pf/1/3.5.0, cld_edm_ww_fullhad_pf/10/3.5.0, cld_edm_ww_fullhad_pf/2/3.5.0, cld_edm_ww_fullhad_pf/3/3.5.0, cld_edm_ww_fullhad_pf/4/3.5.0,
+  cld_edm_ww_fullhad_pf/5/3.5.0, cld_edm_ww_fullhad_pf/6/3.5.0, cld_edm_ww_fullhad_pf/7/3.5.0, cld_edm_ww_fullhad_pf/8/3.5.0, cld_edm_ww_fullhad_pf/9/3.5.0]
+events: 2700000
+track:
+- {column: 1, name: pt, log1p_scale: 0.01, clip: null, mean: 4.871010150589804, std: 1.3206461269431762, min: 8.140129602275323e-14, max: 1651030.25, clipped: 0,
+  nonfinite: 0}
+- {column: 2, name: eta, log1p_scale: null, clip: null, mean: 0.0002533102603750233, std: 1.0856465285630998, min: -8.31794548034668, max: 7.247733116149902,
+  clipped: 0, nonfinite: 0}
+- {column: 3, name: sin_phi, log1p_scale: null, clip: null, mean: -0.000167843129122477, std: 0.7069134385958459, min: -1.0, max: 1.0, clipped: 0, nonfinite: 0}
+- {column: 4, name: cos_phi, log1p_scale: null, clip: null, mean: 0.01652365191817679, std: 0.7071070150483457, min: -1.0, max: 1.0, clipped: 0, nonfinite: 0}
+- {column: 5, name: p, log1p_scale: 0.01, clip: null, mean: 5.301957164969971, std: 1.3038149329747908, min: 7.567133434349671e-05, max: 1913071.375, clipped: 0,
+  nonfinite: 0}
+- column: 6
+  name: chi2
+  log1p_scale: 1.0
+  clip: [0.0, .inf]
+  mean: 3.043637264956454
+  std: 1.0414146513554499
+  min: -2954283.5
+  max: 1666652160.0
+  clipped: 31
+  nonfinite: 0
+- {column: 7, name: ndf, log1p_scale: null, clip: null, mean: 15.676816467463828, std: 7.802383355121016, min: 1.0, max: 59.0, clipped: 0, nonfinite: 0}
+- {column: 8, name: dEdx, log1p_scale: null, clip: null, mean: 0.0, std: 0.0, min: 0.0, max: 0.0, clipped: 0, nonfinite: 0}
+- {column: 9, name: dEdxError, log1p_scale: null, clip: null, mean: 0.0, std: 0.0, min: 0.0, max: 0.0, clipped: 0, nonfinite: 0}
+- {column: 10, name: radiusOfInnermostHit, log1p_scale: 1.0, clip: null, mean: 3.15587147497599, std: 0.9668733672044572, min: 13.25999927520752, max: 2056.699462890625,
+  clipped: 0, nonfinite: 0}
+- {column: 11, name: tanLambda, log1p_scale: null, clip: null, arcsinh: true, mean: 0.00025348870314361165, std: 1.0856498845001088, min: -15424.345703125,
+  max: 75456806912.0, clipped: 0, nonfinite: 0}
+- {column: 12, name: D0, log1p_scale: null, clip: null, signed_log1p_scale: 0.01, mean: -0.0009400141448579902, std: 2.9673059963752193, min: -1846.958740234375,
+  max: 2056.4228515625, clipped: 0, nonfinite: 0}
+- {column: 13, name: omega, log1p_scale: null, clip: null, signed_log1p_scale: 0.0001, mean: 0.022040390179494315, std: 2.137831550211428, min: -7370890240.0,
+  max: 202.68211364746094, clipped: 0, nonfinite: 0}
+- {column: 14, name: Z0, log1p_scale: null, clip: null, signed_log1p_scale: 0.01, mean: 0.002714600404645504, std: 4.826936515916648, min: -15340.029296875,
+  max: 115746816.0, clipped: 0, nonfinite: 0}
+- {column: 15, name: time, log1p_scale: null, clip: null, mean: -1.0, std: 0.0, min: -1.0, max: -1.0, clipped: 0, nonfinite: 0}
+- {column: 16, name: 'Null', log1p_scale: null, clip: null, mean: 0.0, std: 0.0, min: 0.0, max: 0.0, clipped: 0, nonfinite: 0}
+- {column: 17, name: 'Null', log1p_scale: null, clip: null, mean: 0.0, std: 0.0, min: 0.0, max: 0.0, clipped: 0, nonfinite: 0}
+- {column: 18, name: 'Null', log1p_scale: null, clip: null, mean: 0.0, std: 0.0, min: 0.0, max: 0.0, clipped: 0, nonfinite: 0}
+cluster:
+- {column: 1, name: et, log1p_scale: 0.01, clip: null, mean: 4.650086367697474, std: 1.3445291037752325, min: 0.0, max: 193.37892150878906, clipped: 0,
+  nonfinite: 0}
+- {column: 2, name: eta, log1p_scale: null, clip: null, mean: -1.781185093308585e-05, std: 1.0570163698718322, min: -8.664009094238281, max: 8.664340019226074,
+  clipped: 0, nonfinite: 0}
+- {column: 3, name: sin_phi, log1p_scale: null, clip: null, mean: -0.00015740851904106007, std: 0.7070562665515336, min: -1.0, max: 1.0, clipped: 0, nonfinite: 0}
+- {column: 4, name: cos_phi, log1p_scale: null, clip: null, mean: 0.011190402630936442, std: 0.7070687277045112, min: -1.0, max: 1.0, clipped: 0, nonfinite: 0}
+- {column: 5, name: energy, log1p_scale: 0.01, clip: null, mean: 5.047780199381347, std: 1.3308486325640818, min: 3.5336466680746526e-05, max: 202.3794403076172,
+  clipped: 0, nonfinite: 0}
+- {column: 6, name: position.x, log1p_scale: null, clip: null, mean: 29.139700377257366, std: 1365.8685391150348, min: -5196.3857421875, max: 5149.0859375,
+  clipped: 0, nonfinite: 0}
+- {column: 7, name: position.y, log1p_scale: null, clip: null, mean: -0.4398958528331551, std: 1365.4321473755058, min: -5079.04443359375, max: 4561.4736328125,
+  clipped: 0, nonfinite: 0}
+- {column: 8, name: position.z, log1p_scale: null, clip: null, mean: 0.21743679342288402, std: 1940.7868880056774, min: -5049.9892578125, max: 4692.5, clipped: 0,
+  nonfinite: 0}
+- {column: 9, name: iTheta, log1p_scale: null, clip: null, mean: 1.5707835484695625, std: 0.7746071795560765, min: 0.0, max: 3.1415927410125732, clipped: 0,
+  nonfinite: 0}
+- {column: 10, name: energy_ecal, log1p_scale: 0.01, clip: null, mean: 4.475454256312649, std: 1.3492016826070523, min: 0.0, max: 196.1898193359375, clipped: 0,
+  nonfinite: 0}
+- {column: 11, name: energy_hcal, log1p_scale: 0.01, clip: null, mean: 1.742610399547809, std: 2.518289316696842, min: 0.0, max: 194.92898559570312, clipped: 0,
+  nonfinite: 0}
+- {column: 12, name: energy_other, log1p_scale: 0.0001, clip: null, sparse: true, mean: 0.0, std: 2.469552306005143, nonzero_mean: 2.326822417455953, nonzero_std: 0.8273971414742475,
+  nonzero_fraction: 0.006620288397931158, min: 0.0, max: 1.1297454833984375, clipped: 0, nonfinite: 0}
+- {column: 13, name: num_hits, log1p_scale: 1.0, clip: null, mean: 3.9607284673353047, std: 1.0216907207104415, min: 1.0, max: 4086.0, clipped: 0, nonfinite: 0}
+- {column: 14, name: sigma_x, log1p_scale: 1.0, clip: null, mean: 3.447327314686394, std: 0.9189897955192513, min: 0.0, max: 1597.98828125, clipped: 0,
+  nonfinite: 0}
+- {column: 15, name: sigma_y, log1p_scale: 1.0, clip: null, mean: 3.4472117856656483, std: 0.9188220244784587, min: 0.0, max: 1569.3851318359375, clipped: 0,
+  nonfinite: 0}
+- {column: 16, name: sigma_z, log1p_scale: 1.0, clip: null, mean: 3.59463921695749, std: 0.9515096426812016, min: 0.0, max: 1548.9425048828125, clipped: 0,
+  nonfinite: 0}
+- {column: 17, name: num_muon_hits, log1p_scale: 1.0, clip: null, sparse: true, mean: 0.0, std: 2.0412567252731266, nonzero_mean: 2.0001583012392263, nonzero_std: 0.40754851055620406,
+  nonzero_fraction: 0.006620288397931158, min: 0.0, max: 158.0, clipped: 0, nonfinite: 0}
+- {column: 18, name: energy_muon, log1p_scale: 0.0001, clip: null, sparse: true, mean: 0.0, std: 2.469552306005143, nonzero_mean: 2.326822417455953, nonzero_std: 0.8273971414742475,
+  nonzero_fraction: 0.006620288397931158, min: 0.0, max: 1.1297454833984375, clipped: 0, nonfinite: 0}

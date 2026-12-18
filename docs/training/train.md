@@ -147,13 +147,13 @@ For sample ordering, weighted groups, and per-group losses, see [Dataset mixing]
 
 ## Input normalization
 
-Track and cluster features span very different ranges: energies from MeV to TeV, track parameters with occasional failed-fit outliers. With `model.input_normalization: true`, the model clips a few track parameters to physical bounds, applies `log1p` to positive, heavy-tailed quantities such as energies and hit counts, and standardizes every column with the mean and standard deviation of the dataset's training split. The release checkpoints and the `pf_fm_*` scenarios use it for all track/cluster models. Hit inputs do not support it. The [general datasets](../datasets/full.md) support it, and the feature bag, with `full_elements: [track, cluster]`: their tracks and clusters then have the columns of the detector's track/cluster datasets, standardized with the statistics `<detector>_full_<version>.yaml` of the general dataset. See [tracks and clusters](../datasets/full.md#tracks-and-clusters).
+Track and cluster features span very different ranges: energies from MeV to TeV, track parameters with occasional failed-fit outliers. With `model.input_normalization: true`, the model transforms the heavy-tailed columns and standardizes every column with the mean and standard deviation of the dataset's training split. The release checkpoints and the `pf_fm_*` scenarios use it for all track/cluster models. Hit inputs do not support it. The [general datasets](../datasets/full.md) support it, and the feature bag, with `full_elements: [track, cluster]`: their tracks and clusters then have the columns of the detector's track/cluster datasets, standardized with the statistics `<detector>_full_<version>.yaml` of the general dataset. See [tracks and clusters](../datasets/full.md#tracks-and-clusters).
 
 ```bash
 ... train --model.input_normalization true
 ```
 
-The statistics are committed per dataset version in `mlpf/model/input_normalization_stats/<dataset>_<version>.yaml` (CMS 2.8.0, CLD and CLIC 3.3.0 and 3.4.0, ColliderML 1.5.0, IDEA 0.1.0–0.5.0, ILD 0.2.0, and the general datasets `cld_full`, `clic_full`, `ild_full`, `idea_full`, `maia_full` and `colliderml_full` 1.0.0, from a sample of their train events). Training fails with a clear error if the file for a selected version is missing. Compute it for a new version from the full training split:
+The statistics are committed per dataset version in `mlpf/model/input_normalization_stats/<dataset>_<version>.yaml` (CMS 2.8.0, CLD and CLIC 3.3.0–3.5.0, ColliderML 1.5.0, IDEA 0.1.0–0.6.0, ILD 0.2.0 and 0.4.0, and the general datasets `cld_full`, `clic_full`, `ild_full` and `idea_full` 1.0.0 and 1.2.0 `maia_full` 1.0.0 and `colliderml_full` 1.0.0 and 1.1.0, from a sample of their train events). Training fails with a clear error if the file for a selected version is missing. Compute it for a new version from the full training split:
 
 ```bash
 uv run python3 scripts/compute_input_normalization_stats.py map cld 3.4.0 \
@@ -162,7 +162,20 @@ uv run python3 scripts/compute_input_normalization_stats.py reduce cld 3.4.0 \
   --work-dir results/input_normalization/cld_3.4.0
 ```
 
-`map` can be split over Slurm tasks (`--shard`, `--num-shards` default to the `srun` task index and count). The statistics become part of the checkpoint, so inference and [ONNX export](../validation/onnx.md#models-with-input-normalization) do not need the YAML files. Normalized models need each event's dataset `source_id`, which the training and `test` pipelines supply automatically.
+The transforms are set by column name in `mlpf/conf.py`:
+
+| Columns | Transform | Why |
+|---|---|---|
+| Energies, momenta, hit counts, `chi2`, cluster widths (`LOG1P_SCALES`) | `log1p(x / scale)` | Positive, spanning orders of magnitude. |
+| `D0`, `Z0`, `omega` (`SIGNED_LOG1P_SCALES`) | `sign(x) * log1p(\|x\| / scale)`, with 0.01 mm and 1e-4 mm⁻¹ | Signed, with a narrow core and long tails from displaced and low-momentum tracks. Linear below the scale. |
+| `tanLambda` (`ARCSINH_COLUMNS`) | `arcsinh(x)` | Linear in the track pseudorapidity. |
+| `energy_other`, `num_muon_hits`, `energy_muon` (`SPARSE_COLUMNS`) | `log1p`, then divided by the RMS of the nonzero values, without centring | Zero for about 99% of clusters. A cluster without muon-system activity stays at 0, and a measured value is of order one. |
+
+Each statistics file records the transform of every column, and the model applies what the file records. Changing a default in `mlpf/conf.py` therefore affects only statistics computed afterwards: a model keeps the transforms of the statistics it was trained with. To move a dataset version to new defaults, recompute its statistics and retrain.
+
+`map` can be split over Slurm tasks (`--shard`, `--num-shards` default to the `srun` task index and count); on Tallinn, `sbatch scripts/tallinn/input_normalization_stats.sh <dataset> <version> <tfds-dir>` runs both steps, and `bash scripts/tallinn/input_normalization_stats_key4hep_1m.sh` submits them for the 1M-event Key4hep datasets.
+
+The file of a general dataset also has `hit_tracker` and `hit_calo` sections, with the mean, standard deviation and range of the tracker-hit and calorimeter-hit columns. Tracker hits deposit keV rather than GeV, so their `et` and `energy` use a `log1p` scale of 1 keV (`HIT_LOG1P_SCALES` in `mlpf/conf.py`). The integer codes `subdetector`, `type`, `system`, `side` and `layer` are categorical: they are listed with their range and are not standardized. These sections describe the hit inputs; the model does not read them. The statistics become part of the checkpoint, so inference and [ONNX export](../validation/onnx.md#models-with-input-normalization) do not need the YAML files. Normalized models need each event's dataset `source_id`, which the training and `test` pipelines supply automatically.
 
 ## Train on several detectors
 
