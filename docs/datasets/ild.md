@@ -3,9 +3,9 @@
 The `ild` production uses **ILD_FCCee_v02** with a 2 T field, full Geant4
 simulation, Clupatra pattern recognition with DDKalTest refits
 (`MarlinTrkTracks`), and Pandora calorimeter clustering and particle flow.
-The TFDS datasets (version **0.2.0**) are experimental: they are intended for
-qualifying the detector in MLPF, and the reconstruction has not yet been
-validated for physics.
+The TFDS datasets are experimental: they are intended for qualifying the
+detector in MLPF, and the reconstruction has not yet been validated for
+physics.
 
 ## Physics samples
 
@@ -17,8 +17,16 @@ validated for physics.
 | Z→qq | `p8_ee_Z_qq_ecm91` | `ild_edm_z_qq_pf` | 91 GeV |
 | Z→tautau | `p8_ee_Z_tautau_ecm91` | `ild_edm_z_tautau_pf` | 91 GeV |
 
-All datasets use configuration **1** and ArrayRecord format. The
-`pyg-ild-v1` recipe trains on qq; `pyg-ild-key4hep-v140` uses all five samples.
+Two releases exist, both in ArrayRecord format:
+
+| Release | Samples | Events per sample | Version | Configurations | Where |
+|---|---|---:|---|---|---|
+| [1M-event campaign](key4hep-1m.md) | ttbar, WW, qq | 1,000,000 | **0.4.0** | 1–10 (about 90,000 train / 10,000 test each) | Grid, campaign `v1.4.0_1m` |
+| [Snakemake campaign](key4hep-50k.md) | all five | 50,000 | **0.2.0** | 1 (45,000 train / 5,000 test) | [Hub](catalog.md#published-availability); Grid, campaign `v1.4.0_50k` |
+
+The inputs and targets are the same in both. The `pyg-ild-v1` recipe trains
+on qq and `pyg-ild-key4hep-v140` on all five samples; both select version
+0.2.0.
 The runner can also produce particle guns (`gun_e_*`, `gun_mu_*`, `gun_pi_*`,
 `gun_gamma_*`, `gun_kaon0L_*`) for calibration checks; they have no TFDS
 datasets.
@@ -35,7 +43,7 @@ host, following the [build instructions](../../mlpf/data/key4hep/gen/README.md):
 ```bash
 git submodule update --init --recursive
 apptainer exec --bind /cvmfs,"$PWD",/tmp --env LD_PRELOAD=/usr/lib64/libffi.so.8 \
-  mlpf/data/key4hep/gen/idea/idea-dev.sif bash mlpf/data/key4hep/gen/build_all.sh
+  mlpf/data/key4hep/gen/.local/key4hep-dev.sif bash mlpf/data/key4hep/gen/build_all.sh
 bash scripts/check_ild_runtime.sh
 ```
 
@@ -43,7 +51,7 @@ To generate ten 10 GeV muons by hand:
 
 ```bash
 apptainer exec --bind /cvmfs,"$PWD",/tmp --env LD_PRELOAD=/usr/lib64/libffi.so.8 \
-  mlpf/data/key4hep/gen/idea/idea-dev.sif \
+  mlpf/data/key4hep/gen/.local/key4hep-dev.sif \
   env NEV=10 OUTDIR="$PWD/local_test_data/ild/gen" WORKDIR="$PWD/local_test_data/ild/mu-work" \
   bash mlpf/data/key4hep/gen/ild/run_sim.sh gun_mu_10gev 600000
 ```
@@ -70,10 +78,10 @@ no system, side or layer information.
 
 ## Production
 
-The datasets come from the [Key4hep v1.4.0 production](key4hep-50k.md):
-50,000 events per sample, split by ROOT file into 45,000 training and 5,000
-test events. All five datasets are [published](catalog.md#published-availability)
-on the Hub.
+Version 0.4.0 is produced one sample at a time with the
+[direct runner](key4hep-1m.md#produce-paired-tfds-directly-on-tallinn), and
+version 0.2.0 with the [Snakemake campaign](key4hep-50k.md). Both split
+train and test by generation job, so the two sets never share a ROOT file.
 
 ## Inputs and targets
 

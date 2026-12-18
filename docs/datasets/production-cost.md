@@ -3,7 +3,7 @@
 Use this page to estimate the compute time, storage and funding needed for a
 Key4hep dataset production before requesting an allocation. The reference
 figures come from the Slurm accounting and output directories of the
-[Key4hep v1.4.0 production](key4hep-50k.md) on Tallinn; re-measure them after
+[Key4hep v1.4.0 Snakemake campaign](key4hep-50k.md) on Tallinn; re-measure them after
 any change to the detector geometry, reconstruction, events per job or
 hardware.
 
@@ -128,6 +128,6 @@ core fully, so the allocated time is also what a provider bills.
 Measure storage per stage with:
 
 ```bash
-du -sh /local/joosep/mlpf/<detector>/v1.4.0/50k/{gen,post,tfds}
-du -sh /local/joosep/mlpf/<detector>/v1.4.0/50k_full/{post,tfds}
+du -sh <storage root>/<detector>/v1.4.0/50k/{gen,post,tfds}
+du -sh <storage root>/<detector>/v1.4.0/50k_full/{post,tfds}
 ```

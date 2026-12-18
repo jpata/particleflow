@@ -1,6 +1,6 @@
 # Quantitative comparison of ColliderML merge gates
 
-This follows the [target-merging audit](colliderml-target-merging.md), using the
+This follows the [target-merging audit](colliderml_target_merging.md), using the
 same full 100-event ttbar PU200 shard, CLUE PU200 clustering, and
 `majority_energy` exclusive assignment. All 276,321 original merge proposals are
 evaluated against their **original exclusive host**. Accepted four-vectors are
@@ -139,7 +139,7 @@ than merely suppressing it below the selection threshold.
 
 ## Recommended next step and reproduction
 
-The [jet-response study](colliderml-merge-jet-response.md) compares current,
+The [jet-response study](colliderml_merge_jet_response.md) compares current,
 momentum ΔR <0.3 and never-merge targets on eleven PU200 shards, with truth-jet
 matching efficiency, common matched cohorts and explicit pileup reference views.
 
