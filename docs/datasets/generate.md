@@ -69,7 +69,7 @@ Before running anything, review the selected entry under `productions` in `parti
 
 ## Generate and inspect the workflow
 
-Choose exactly one production name from `productions` in `particleflow_spec.yaml`: `cms_run3`, `cld`, `clic`, `idea`, or one of the CLD granularity-scan productions (`cld_ecal_pitch_*`, `cld_hcal_pitch_*`). ColliderML is converted from the public release rather than simulated; see [ColliderML production](colliderml.md#production).
+Choose exactly one production name from `productions` in `particleflow_spec.yaml`: `cms_run3`, `cld`, `clic`, `idea`, `ild`, `maia`, or one of the CLD granularity-scan productions (`cld_ecal_pitch_*`, `cld_hcal_pitch_*`). ColliderML is converted from the public release rather than simulated; see [ColliderML production](colliderml.md#production).
 
 ```bash
 PROD=cld pixi run snakefile
@@ -150,7 +150,7 @@ Publishing changes a shared external repository. Authenticate with a Hugging Fac
 ```bash
 # One TFDS configuration and version
 uv run python scripts/upload_hf.py tfds clic 1 \
-  --version 3.3.0 \
+  --version 3.4.0 \
   --dry-run
 
 # At most two ROOT files from each configured CLIC sample

@@ -49,7 +49,7 @@ Reference checkpoints published with each release under `{cld,clic,colliderml}/{
 | Variants | Model | Data | Global batch | GPUs |
 |---|---|---|---:|---|
 | `{cld,clic}_pf_{attention,heptv2}` | `pyg-{cld,clic}-v1` | PF 3.3.0 | 128 | 1 |
-| `{cld,clic}_hits_heptv2` | `pyg-{cld,clic}-hits-heptv2-set-v1` | full 1.0.0 (tracker and calorimeter hits) | 128 | platform |
+| `{cld,clic}_hits_heptv2` | `pyg-{cld,clic}-hits-heptv2-set-v1` | full 1.2.0 (tracker and calorimeter hits) | 128 | platform |
 | `colliderml_pf_{attention,heptv2}` | `pyg-colliderml-v1` | PU0 PF 1.5.0 | 128 | 1 |
 | `cms_{attention,heptv2}` | `pyg-cms-v1` | PU and no-PU 2.8.0 | 96 PU / 768 no-PU | platform |
 
@@ -128,10 +128,10 @@ scripts/lumi/train_scenario.sh cld_pf_heptv2_default_50k mi250x --dry-run
 
 ### `key4hep_full_inputs_10k`
 
-Short check of the general `*_full` 1.0.0 datasets from the key4hep v1.4.0 campaign: the HEPTv2 set recipe on raw hits and on tracks + calorimeter hits (`full_elements: [track, hit_calo]`) for CLD, CLIC, IDEA and ILD, 10k steps each with validation every 1,000 steps. The batch sizes fit the 8 GB RTX cards of the Tallinn `gpu1` node (`tallinn_rtx_key4hep_v140_full`): three events per step, or one for IDEA and for ILD raw hits. Those cards predate Ampere, so the profile trains in float32 and the set decoder uses its chunked attention instead of FlashAttention. `tallinn_l40_key4hep_v140_full` is the L40 profile for the same datasets.
+Short check of the general `*_full` 1.2.0 datasets (the 1M-event Key4hep datasets): the HEPTv2 set recipe on raw hits and on tracks + calorimeter hits (`full_elements: [track, hit_calo]`) for CLD, CLIC, IDEA and ILD, 10k steps each with validation every 1,000 steps. The batch sizes fit the 8 GB RTX cards of the Tallinn `gpu1` node (`tallinn_rtx_key4hep_1m`): three events per step, or one for IDEA and for ILD raw hits. Those cards predate Ampere, so the profile trains in float32 and the set decoder uses its chunked attention instead of FlashAttention. `tallinn_l40_key4hep_1m` is the L40 profile for the same datasets.
 
 ```bash
-scripts/tallinn/train_scenario.sh key4hep_full_inputs_10k configs/training/platforms/tallinn_rtx_key4hep_v140_full.yaml --dry-run
+scripts/tallinn/train_scenario.sh key4hep_full_inputs_10k configs/training/platforms/tallinn_rtx_key4hep_1m.yaml --dry-run
 ```
 
 ### `key4hep_full_inputs_100k` and `colliderml_full_inputs_100k`

@@ -26,7 +26,8 @@ The CLI uses `$X509_USER_PROXY` or `~/x509-cms-2048`. Pass `--proxy PATH` to sel
 python scripts/tfds_webdav.py platforms
 python scripts/tfds_webdav.py list local
 python scripts/tfds_webdav.py list local --data-key cld --dataset cld_edm_ttbar_pf
-python scripts/tfds_webdav.py list remote --detector cld --campaign v1.4.0_50k
+python scripts/tfds_webdav.py list remote --detector cld --campaign v1.4.0_1m
+python scripts/tfds_webdav.py list remote --detector colliderml --dataset colliderml_ttbar_full
 ```
 
 The CLI reads `data_dir` from the YAML files in `configs/training/platforms/`. The default profile is `local`, which maps `cld`, `clic`, `ild`, and `idea` to their directories under `/mnt/work/mlpf/tensorflow_datasets`. Use `--platform NAME` on another system, `--data-key KEY` when the profile key differs from the remote detector name, or `--local-root PATH` to select a directory explicitly. `platforms --json` reports both configured path templates and paths with available environment variables expanded.
@@ -39,24 +40,14 @@ Preview one CLD version using the desktop's configured data root:
 
 ```bash
 python scripts/tfds_webdav.py download \
-  --detector cld --campaign v1.4.0_50k \
-  --dataset cld_edm_ttbar_pf --config 1 --version 3.4.0 \
+  --detector cld --campaign v1.4.0_1m \
+  --dataset cld_edm_ttbar_pf --config 1 --version 3.5.0 \
   --resume --dry-run --json
 ```
 
-Remove `--dry-run` to download. For the [1M-event Key4hep datasets](key4hep-1m.md#download), use campaign `v1.4.0_1m` (IDEA: `v1.4.0_200k`). The plan shows the selected versions and totals, plus the files already present by size. Repeat `--dataset` to select multiple datasets or pass `--all` to copy a whole TFDS data root. Omit `--config` or `--version` to include all available configurations or versions in the selection. Pass the resulting local root to MLPF as `--data-dir`.
+Remove `--dry-run` to download. The [catalog](catalog.md#on-the-grid) lists the detectors, campaigns and versions on the Grid; ColliderML, CMS and MAIA have no campaign directory, so omit `--campaign` for them (MAIA: `--campaign 8a4c7740`). The plan shows the selected versions and totals, plus the files already present by size. Repeat `--dataset` to select multiple datasets or pass `--all` to copy a whole TFDS data root. Omit `--config` or `--version` to include all available configurations or versions in the selection. Pass the resulting local root to MLPF as `--data-dir`.
 
 Use `--resume` to continue an interrupted download or to add data to an existing version directory. Files with the expected size are skipped. Downloads stage incomplete files next to the destination and use HTTP Range when the remote file still has the same size and validator. If the server returns the whole file, the CLI restarts that file. A file moves into place after its size is verified, and the CLI copies TFDS metadata after the other files. Use `--jobs` to set concurrency and `--limit-rate` to cap aggregate download throughput in bytes per second.
-
-### Key4hep and ColliderML datasets on Flatiron
-
-```bash
-python scripts/flatiron/download_key4hep_v140_50k.py --dry-run
-```
-
-Remove `--dry-run` to download both `v1.4.0_50k` (tracks and clusters) and `v1.4.0_50k_full` (includes hits) for CLD, CLICdet, IDEA, and ILD, plus `colliderml_ttbar_full` (no pileup). The script reads the Ceph roots from `configs/training/platforms/flatiron_h100.yaml`, runs one transfer at a time, caps aggregate throughput at 1 Gbps, and resumes when rerun.
-
-Use `--detector colliderml` to download only ColliderML. Use `--campaign` to select Key4hep campaigns without ColliderML unless you also explicitly select `--detector colliderml`. Both options can be repeated.
 
 ### Remote and local directory layout
 
@@ -67,7 +58,7 @@ The default remote base is `https://xrootd.hep.kbfi.ee:1094/store/user/jpata/mlp
 <local-root>/<dataset>/[<config>/]<version>/
 ```
 
-Use `--remote-url` to specify the collection directly above dataset directories when downloading or uploading. Both `https://` and `davs://` URLs are accepted. For a variant, pass its exact local TFDS directory with `--local-root`. On this desktop, the CLD granularity variant `ecal_1p5mm` is under `/mnt/work/mlpf/tensorflow_datasets/cld/granularity_scan_2025-05-29/ecal_1p5mm`.
+Use `--remote-url` to specify the collection directly above dataset directories when downloading or uploading. Both `https://` and `davs://` URLs are accepted. For a variant, pass its exact local TFDS directory with `--local-root`, for example `<local root>/cld/granularity_scan_2025-05-29/ecal_1p5mm` for the CLD granularity variant `ecal_1p5mm`.
 
 After downloading, see [Verify metadata and one event](download.md#verify-metadata-and-one-event) for a TFDS check.
 
@@ -101,8 +92,8 @@ without waiting out the retry window.
 ```bash
 python scripts/tfds_webdav.py upload \
   --local-root /path/to/workspace/tfds \
-  --detector cld --campaign v1.4.0_50k \
-  --dataset cld_edm_ttbar_pf --config 1 --version 3.4.0 \
+  --detector cld --campaign v1.4.0_1m \
+  --dataset cld_edm_ttbar_pf --config 1 --version 3.5.0 \
   --dry-run --json
 ```
 

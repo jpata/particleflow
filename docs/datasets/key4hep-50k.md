@@ -1,7 +1,8 @@
 # Key4hep v1.4.0 Snakemake campaign
 
-This campaign produces the datasets that the model recipes in
-`particleflow_spec.yaml` train on, including the 91 GeV Z samples. For one
+This campaign produces the datasets that the track/cluster recipes in
+`particleflow_spec.yaml` train on, including the 91 GeV Z samples. The hit
+recipes train on the general datasets of the 1M-event release. For one
 million ttbar, WW and qq events per detector, use the
 [1M-event datasets](key4hep-1m.md) instead.
 
@@ -42,7 +43,7 @@ can still be generated manually but are not part of the campaign.
 | IDEA tracks and clusters | 0.5.0 | 1 | 8,000 / 2,000 |
 | ILD tracks and clusters | 0.2.0 | 1 | 45,000 / 5,000 |
 
-Configuration 1 of every track/cluster dataset is [published](catalog.md#published-availability) on the Hub. The general datasets are on the Grid ([WebDAV](webdav.md), campaign `v1.4.0_50k_full`); their [event sizes](full.md#event-sizes) are listed with the element kinds. All datasets are written in ArrayRecord format. CLD, CLICdet and ILD split
+Configuration 1 of every dataset is [published](catalog.md#published-availability) on the Hub. Of the other configurations, only ILD is on the Grid ([WebDAV](webdav.md), campaigns `v1.4.0_50k` and `v1.4.0_50k_full`); for CLD, CLICdet and IDEA, run the campaign. The [event sizes](full.md#event-sizes) of the general datasets are listed with the element kinds. All datasets are written in ArrayRecord format. CLD, CLICdet and ILD split
 train and test by ROOT file; IDEA uses a deterministic per-event split.
 Detector-specific inputs and targets are described on the [IDEA](idea.md) and
 [ILD](ild.md) pages and in [CLD and CLIC production](key4hep.md).
@@ -92,9 +93,8 @@ jobs, but different samples and detectors proceed independently. Jobs have a
 | ILD | 2,900 MiB | 1 | 2,000 MiB |
 
 The generation and reconstruction requests are the highest measured peak plus
-20%, rounded up to the next 100 MiB. The IDEA request was raised from
-28,400 MiB after ttbar jobs exceeded it. TFDS jobs request 16,000 MiB
-(IDEA: 8,000 MiB).
+20%, rounded up to the next 100 MiB; IDEA ttbar jobs need more than that and
+set the IDEA request. TFDS jobs request 16,000 MiB (IDEA: 8,000 MiB).
 
 To resume after a failure, rerun the same command. A failed job blocks the
 datasets that depend on it; datasets are never built from a partial set of
@@ -114,8 +114,9 @@ Other entry points:
 
 ## Outputs
 
-Each detector writes to `/local/joosep/mlpf/<detector>/v1.4.0/50k/` with
-`gen/`, `post/` and `tfds/` subdirectories. The `*_pf` and `*_full` datasets
+Each detector writes to its `workspace_dir` in `particleflow_spec.yaml`
+(`<storage root>/<detector>/v1.4.0/50k/`), with `gen/`, `post/` and `tfds/`
+subdirectories. The `*_pf` and `*_full` datasets
 share `tfds/`. The published v1.4.0 general datasets are in a second workspace,
 `50k_full/`, because they were [postprocessed later](full.md#produce) from the
 same ROOT files. Completion markers are kept under
@@ -144,7 +145,7 @@ to `smoke_10ev/gen/` in each detector's workspace, and completion markers to
 `snakemake_jobs/key4hep_v1.4.0_50k_smoke_10ev/`.
 
 Each job attempt writes its logs to
-`/local/joosep/mlpf/<detector>/v1.4.0/50k/smoke_10ev/logs/<process>/<seed>/<job-id>-<restart>/`:
+`<workspace>/smoke_10ev/logs/<process>/<seed>/<job-id>-<restart>/`:
 `generation.log`, `simulation.log` and `reconstruction.log`. A missing log
 means that stage did not start. The Slurm output names the log directory and
 contains wrapper and output-validation errors. Jobs remove their node-local

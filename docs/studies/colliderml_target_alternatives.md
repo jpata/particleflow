@@ -6,7 +6,7 @@ jet fidelity depends strongly on the partition. The current visibility and
 allocator cuts introduce a separate energy deficit that repartitioning cannot fix.
 
 I compared eight target definitions on the cached **1,000 PU0 and 1,000 PU200
-events** from the [updated-chain audit](colliderml-updated-chain.md). The reference
+events** from the [updated-chain audit](colliderml_updated_chain.md). The reference
 is held fixed: accepted measurable truth at `f490a6e8`, including pileup and
 excluding neutrinos, after the |η|>3.5 cut. These results evaluate target
 definitions, not trained-model reconstruction or detector-compatible assignments.

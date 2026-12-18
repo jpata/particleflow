@@ -48,9 +48,9 @@ training:
     benchmark.warmup_steps: 100
 common_overrides:
   train_dataset.cld_hits.physical.samples: &samples
-    cld_edm_ttbar_full: {version: "1.0.0", splits: &cld_configs ["1", "2", "3", "4", "5", "6", "7", "8", "9", "10"]}
-    cld_edm_qq_full: {version: "1.0.0", splits: *cld_configs}
-    cld_edm_ww_fullhad_full: {version: "1.0.0", splits: *cld_configs}
+    cld_edm_ttbar_full: {version: "1.2.0", splits: &cld_configs ["1", "2", "3", "4", "5", "6", "7", "8", "9", "10"]}
+    cld_edm_qq_full: {version: "1.2.0", splits: *cld_configs}
+    cld_edm_ww_fullhad_full: {version: "1.2.0", splits: *cld_configs}
   valid_dataset.cld_hits.physical.samples: *samples
   test_dataset: {}
 allowed_variant_differences: [lr, num_steps, val_freq, checkpoint_freq, conv_type, model.type, model.attention, model.heptv2]

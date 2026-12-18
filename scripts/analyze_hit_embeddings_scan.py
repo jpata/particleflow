@@ -67,7 +67,7 @@ def parse_args():
     parser.add_argument("--exp-dir", type=Path, required=True, help="Experiment dir with model_kwargs.pkl and checkpoints/")
     parser.add_argument("--checkpoint-steps", type=int, nargs="*", default=None, help="Subset of checkpoint steps to use (default: all found)")
     parser.add_argument("--data-dir", type=Path, default=Path("data/tfds_validation_cld_full"))
-    parser.add_argument("--dataset", default="cld_edm_ttbar_full/10:1.0.0")
+    parser.add_argument("--dataset", default="cld_edm_ttbar_full/10:1.2.0")
     parser.add_argument("--split", default="test")
     parser.add_argument("--num-events", type=int, default=8)
     parser.add_argument("--start-event", type=int, default=0)

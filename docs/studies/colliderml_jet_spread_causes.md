@@ -1,7 +1,7 @@
 # Why ColliderML target jets differ from truth jets: PU0 and PU200
 
 This is the pre-acceptance-update study. The [updated-branch jet/MET chain
-audit](colliderml-updated-chain.md) reruns 1,000 events per sample after the
+audit](colliderml_updated_chain.md) reruns 1,000 events per sample after the
 |η|>3.5 truth cut, including final output rows and a fixed-reference comparison.
 
 The response spread comes from particle selection and changes to jet membership.
@@ -25,7 +25,7 @@ LFS metadata; the previous PU200 download manifest is retained in
 `experiments/colliderml_jet_spread_causes/source_provenance.json`.
 
 PU0 uses production CLUE `pu0`; PU200 uses production CLUE `pu200` and cached
-current target jets from the [previous response study](colliderml-merge-jet-response.md).
+current target jets from the [previous response study](colliderml_merge_jet_response.md).
 These are independent event samples, with different pileup, jet spectra and
 clustering presets. Within-sample ablations isolate processing effects; the
 between-sample comparison does not isolate pileup density from the preset.
@@ -179,7 +179,7 @@ explain all the merging effect. In PU0 it slightly worsens σ68.
 
 The practical implication is to preserve source momentum while restricting
 merges that move appreciable momentum across jet boundaries. Simply vetoing
-sources loses momentum and worsens MET, as the [MET study](colliderml-merge-met.md)
+sources loses momentum and worsens MET, as the [MET study](colliderml_merge_met.md)
 shows. A target representation allowing multiple particles per input or a
 momentum-conserving split is better motivated by these controls.
 

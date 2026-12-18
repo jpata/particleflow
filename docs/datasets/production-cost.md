@@ -128,6 +128,6 @@ core fully, so the allocated time is also what a provider bills.
 Measure storage per stage with:
 
 ```bash
-du -sh /local/joosep/mlpf/<detector>/v1.4.0/50k/{gen,post,tfds}
-du -sh /local/joosep/mlpf/<detector>/v1.4.0/50k_full/{post,tfds}
+du -sh <storage root>/<detector>/v1.4.0/50k/{gen,post,tfds}
+du -sh <storage root>/<detector>/v1.4.0/50k_full/{post,tfds}
 ```

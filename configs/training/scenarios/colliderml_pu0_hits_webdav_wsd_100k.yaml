@@ -1,4 +1,4 @@
-# Original ColliderML 1.0.0 HEPTv2 hit-model sweep. Only the peak LR varies.
+# ColliderML HEPTv2 hit-model sweep on the general ttbar dataset of the recipe. Only the peak LR varies.
 name: colliderml_pu0_hits_webdav_wsd_100k
 spec_file: particleflow_spec.yaml
 production_name: colliderml
@@ -54,7 +54,4 @@ common_overrides:
   model.set_decoder.num_slots: 768
   # The recipe streams the train split of all ten configs. Only config 1's
   # separate test split is used for validation, from locally staged shards.
-  train_dataset.colliderml_hits.physical.samples.colliderml_ttbar_full.version: "1.0.0"
-  valid_dataset.colliderml_hits.physical.samples.colliderml_ttbar_full.version: "1.0.0"
   valid_dataset.colliderml_hits.physical.samples.colliderml_ttbar_full.splits: ["1"]
-  test_dataset.colliderml_ttbar_full.version: "1.0.0"

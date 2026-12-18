@@ -153,7 +153,7 @@ Track and cluster features span very different ranges: energies from MeV to TeV,
 ... train --model.input_normalization true
 ```
 
-The statistics are committed per dataset version in `mlpf/model/input_normalization_stats/<dataset>_<version>.yaml` (CMS 2.8.0, CLD and CLIC 3.3.0–3.5.0, ColliderML 1.5.0, IDEA 0.1.0–0.6.0, ILD 0.2.0 and 0.4.0, and the general datasets `cld_full`, `clic_full`, `ild_full` and `idea_full` 1.0.0 and 1.2.0 and `maia_full` and `colliderml_full` 1.0.0, from a sample of their train events). Training fails with a clear error if the file for a selected version is missing. Compute it for a new version from the full training split:
+The statistics are committed per dataset version in `mlpf/model/input_normalization_stats/<dataset>_<version>.yaml` (CMS 2.8.0, CLD and CLIC 3.3.0–3.5.0, ColliderML 1.5.0, IDEA 0.1.0–0.6.0, ILD 0.2.0 and 0.4.0, and the general datasets `cld_full`, `clic_full`, `ild_full` and `idea_full` 1.0.0 and 1.2.0 `maia_full` 1.0.0 and `colliderml_full` 1.0.0 and 1.1.0, from a sample of their train events). Training fails with a clear error if the file for a selected version is missing. Compute it for a new version from the full training split:
 
 ```bash
 uv run python3 scripts/compute_input_normalization_stats.py map cld 3.4.0 \

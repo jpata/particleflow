@@ -69,8 +69,9 @@ dataset is a tenth of its row. Everything together is 4.3 TB.
 ## Download
 
 The datasets are on the Tallinn Grid storage, which needs a Grid proxy as
-described in [Transfer datasets with Grid WebDAV](webdav.md). They are not on
-the Hugging Face Hub.
+described in [Transfer datasets with Grid WebDAV](webdav.md). Configuration
+1 of some of them is also on the Hugging Face Hub; see the
+[catalog](catalog.md#published-availability).
 
 | Detector | Campaign |
 |---|---|
@@ -115,13 +116,19 @@ event, `ycand` has as many rows as `X_track` and `X_cluster` together.
 
 ## Train
 
-The model recipes in `particleflow_spec.yaml` select the 50,000-event
-datasets of the [Key4hep v1.4.0 Snakemake campaign](key4hep-50k.md), which
-also has the 91 GeV Z samples. To train on the datasets of this page instead:
+The hit recipes (`pyg-<detector>-hits-heptv2-set-v1`) train on the general
+datasets of this page, version 1.2.0; the CLICdet recipe uses the 365 GeV
+`clic_edm_*365_full` names. Pass the directory above the dataset names as
+`--data-dir`. On Tallinn, the platform profiles `tallinn_l40_key4hep_1m` and
+`tallinn_rtx_key4hep_1m` point at them.
 
-1. Set their names and versions in the `train_datasets`,
-   `validation_datasets` and `test_datasets` entries of the recipe, and pass
-   the directory above the dataset names as `--data-dir`.
+The track/cluster recipes (`pyg-cld-v1`, `pyg-clic-v1` and the others) still
+select the 50,000-event datasets of the
+[Key4hep v1.4.0 Snakemake campaign](key4hep-50k.md), which also has the
+91 GeV Z samples. To train them on the datasets of this page instead:
+
+1. Set the names and versions in the `train_datasets`,
+   `validation_datasets` and `test_datasets` entries of the recipe.
 2. With `model.input_normalization`, the model reads the statistics of the
    selected versions from `mlpf/model/input_normalization_stats/`. They are
    there for all versions on this page: `<detector>_<version>.yaml` for

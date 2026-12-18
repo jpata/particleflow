@@ -1,14 +1,14 @@
 # ColliderML merge rules: target-jet response
 
 These measurements precede the |η|>3.5 truth-acceptance update. See the
-[updated-branch jet/MET chain audit](colliderml-updated-chain.md) for the rerun
+[updated-branch jet/MET chain audit](colliderml_updated_chain.md) for the rerun
 of current postprocessing on 1,000 PU0 and 1,000 PU200 events.
 
-This extends the [particle-level merge-gate comparison](colliderml-merge-gates.md)
+This extends the [particle-level merge-gate comparison](colliderml_merge_gates.md)
 to jets. It compares current unconditional merging, an original-host truth-momentum
 ΔR <0.3 merge gate, and never merging. Production target-building code is unchanged.
 
-The [PU0/PU200 causal decomposition](colliderml-jet-spread-causes.md) subsequently
+The [PU0/PU200 causal decomposition](colliderml_jet_spread_causes.md) subsequently
 isolates visibility cuts, allocator drops and merge-induced constituent migration,
 including a momentum-preserving unmerged control and explicit jet examples.
 
@@ -124,7 +124,7 @@ the geometry of the retained inclusive target set.
 
 ### Assessment
 
-The follow-up [event-level MET comparison](colliderml-merge-met.md) checks the
+The follow-up [event-level MET comparison](colliderml_merge_met.md) checks the
 complementary momentum-budget consequence: current four-vector merging preserves
 the global sum, while the rejection rules change it and worsen inclusive MET
 magnitude agreement despite improving the jet-locality measures.

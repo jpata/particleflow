@@ -18,7 +18,7 @@ CMS 2.8.0 has 28 million train events. To inspect a reproducible spread across e
     python scripts/compute_input_normalization_stats.py reduce cms 2.8.0 --work-dir WORK_DIR
 
 The general datasets store hits as well, so a sample of their events is usually enough:
-    python scripts/compute_input_normalization_stats.py map cld_full 1.0.0 --data-dir DATA_DIR --work-dir WORK_DIR --max-events-per-build 1000
+    python scripts/compute_input_normalization_stats.py map cld_full 1.2.0 --data-dir DATA_DIR --work-dir WORK_DIR --max-events-per-build 1000
 """
 
 import argparse

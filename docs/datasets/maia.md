@@ -14,7 +14,7 @@ All three are 10 TeV μ⁺μ⁻ samples of the [maia_mlpf_datasets](https://gith
 
 Versions 1.3.0 and later are converted from the MuColl v3.2 reconstruction (`--detector maia`); earlier versions came from MuColl v2.9, which `--detector maia_v29` still reads. The v3.2 reconstruction has no dQdx collection, so from 1.4.0 the track `dEdx` is computed from the track's tracker hits: the mean of the lowest 70% of the hits' energy deposits per path length through the sensor, in MeV/cm (about 2.6 for a minimum-ionizing track), and `dEdxError` is its standard error.
 
-The builder defines ten configuration partitions; the recipe trains, validates, and tests on configuration 10 of the local smoke sample. MAIA data are not [published](catalog.md#published-availability).
+The builder defines ten configuration partitions; the recipe trains, validates, and tests on configuration 10 of the local smoke sample. The 20,000-event `ttbar` production described [below](#build-the-8a4c7740-parquet-production) is [published](catalog.md#published-availability): configuration 1 on the Hub and configurations 1–5 on the Grid, at 1.3.0 (tracks and clusters) and 1.0.0 (general).
 
 ## Event view
 

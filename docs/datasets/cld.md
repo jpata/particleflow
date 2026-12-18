@@ -13,7 +13,7 @@ CLD track/cluster datasets use Key4HEP/EDM4hep production at 365 GeV. The standa
 | Z→tautau (91 GeV) | `cld_edm_z_tautau_pf` | `pyg-cld-key4hep-v140` |
 | ZZ | `cld_edm_zz_pf` | Additional builder, not produced by default; add to a custom recipe |
 
-The recipes configure partitions 1--10. The Hub provides configuration 1 of all five samples (see the [catalog](catalog.md#published-availability)); the 3.4.0 datasets come from the [Key4hep v1.4.0 Snakemake campaign](key4hep-50k.md). Version 3.5.0 is on the Grid only. Use `--data_config 1` for the download-based training path. The default recipe combines `ttbar`, `WW`, and `qq`; their ordering and relative exposure are described in [Dataset mixing](../training/data-mixing.md).
+The recipes configure partitions 1--10. The Hub provides configuration 1 of all five samples (see the [catalog](catalog.md#published-availability)); the 3.4.0 datasets come from the [Key4hep v1.4.0 Snakemake campaign](key4hep-50k.md). For version 3.5.0, the Hub has configuration 1 of `ttbar`, `WW` and `qq`, and the Grid has all ten. Use `--data_config 1` for the download-based training path. The default recipe combines `ttbar`, `WW`, and `qq`; their ordering and relative exposure are described in [Dataset mixing](../training/data-mixing.md).
 
 ## Event view
 
