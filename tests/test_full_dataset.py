@@ -498,3 +498,37 @@ def test_full_datasets_require_set_output_mode():
     config["model"]["output_mode"] = "elementwise"
     with pytest.raises(ValueError, match="support only model.output_mode='set'"):
         MLPFConfig.model_validate(config)
+
+
+@pytest.mark.parametrize("source", ["idea", "ild"])
+def test_hit_times_are_repaired_when_read(source):
+    """Hits without a usable time read NO_HIT_TIME and late times are clipped, as HIT_TIME_REPAIRS says; other sources are untouched."""
+    from mlpf.model.full_view import HIT_SYSTEM, HIT_TIME, HIT_TIME_REPAIRS, NO_HIT_TIME
+
+    repair = HIT_TIME_REPAIRS[source]
+    low, high = repair["window_ns"]
+    no_time_systems = repair["no_time_tracker_systems"]
+    other_system = max(no_time_systems, default=0) + 1
+    inside = (low + high) / 2
+    example = convert_event(parquet_event())
+    tracker, calo = example["X_hit_tracker"], example["X_hit_calo"]
+    assert len(tracker) >= 3 and len(calo) >= 2
+    tracker[:, HIT_SYSTEM], tracker[:, HIT_TIME] = other_system, inside
+    if no_time_systems:
+        tracker[0, HIT_SYSTEM] = no_time_systems[0]
+    tracker[1, HIT_TIME] = 10 * high
+    calo[:, HIT_TIME] = inside
+    calo[0, HIT_TIME] = 2.0**32 * 0.1
+    stored = {kind: example[f"X_{kind}"].copy() for kind in ("hit_tracker", "hit_calo")}
+
+    X = materialize_full_example(example, ["hit_tracker", "hit_calo"], source=source)["X"]
+    tracker_time, calo_time = X[X[:, 0] == 1, HIT_TIME], X[X[:, 0] == 2, HIT_TIME]
+    assert tracker_time[0] == (NO_HIT_TIME if no_time_systems else inside)
+    assert tracker_time[1] == high and (tracker_time[2:] == inside).all()
+    assert calo_time[0] == (high if repair["calo_outside_window"] == "clip" else NO_HIT_TIME) and (calo_time[1:] == inside).all()
+    # The stored arrays are not modified, and a source without repairs reads them as they are.
+    for kind, code in (("hit_tracker", 1), ("hit_calo", 2)):
+        np.testing.assert_array_equal(example[f"X_{kind}"], stored[kind])
+        for unrepaired_source in (None, "cld"):
+            unrepaired = materialize_full_example(example, ["hit_tracker", "hit_calo"], source=unrepaired_source)["X"]
+            np.testing.assert_array_equal(unrepaired[unrepaired[:, 0] == code, HIT_TIME], stored[kind][:, HIT_TIME])

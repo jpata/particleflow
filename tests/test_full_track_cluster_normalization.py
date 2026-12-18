@@ -134,7 +134,7 @@ class FakeFullBuilder:
 
     def __init__(self, name, events):
         self.events = events
-        features = {f"X_{kind}": SimpleNamespace(shape=(None, len(x_features("cld")[kind]))) for kind in ("track", "cluster", "hit_calo")}
+        features = {f"X_{kind}": SimpleNamespace(shape=(None, len(x_features("cld")[kind]))) for kind in stats_script.FULL_ELEMENTS}
         self.info = SimpleNamespace(full_name=name, splits={"train": SimpleNamespace(num_examples=len(events))}, features=features)
 
     def as_data_source(self, split):
@@ -144,7 +144,7 @@ class FakeFullBuilder:
 def full_event(rng):
     features = x_features("cld")
     event = {"ytarget_particles": np.zeros((0, len(conf.Y_FEATURES)), dtype=np.float32)}
-    for kind, code, n in (("track", 1, 3), ("cluster", 2, 4), ("hit_calo", 4, 5)):
+    for kind, code, n in (("track", 1, 3), ("cluster", 2, 4), ("hit_tracker", 3, 6), ("hit_calo", 4, 5)):
         x = rng.exponential(1.0, (n, len(features[kind]))).astype(np.float32)
         x[:, 0] = code
         event[f"X_{kind}"], event[f"ylabel_{kind}"] = x, np.zeros((n, len(LABEL_FEATURES)), dtype=np.float32)
@@ -172,6 +172,29 @@ def test_statistics_script_reads_full_tracks_and_clusters_as_training_does(tmp_p
     assert len(stats["track"]) == len(stats["cluster"]) == X.shape[1] - 1
     for elemtype, name in ELEMENT_TYPES.items():
         for column in stats[name]:
-            values = np.clip(X[X[:, 0] == elemtype, column["column"]], *(column["clip"] or (-np.inf, np.inf)))
-            values = np.log1p(values / column["log1p_scale"]) if column["log1p_scale"] else values
-            assert column["mean"] == pytest.approx(values.mean(), abs=1e-6)
+            raw = X[X[:, 0] == elemtype, column["column"]]
+            values = conf.transform_values(raw, column)
+            assert column["mean"] == pytest.approx(0.0 if column["sparse"] else values.mean(), abs=1e-6)
+
+    # The hit sections hold the same quantities for the hit columns, under the names of the hit layout.
+    written = yaml.safe_load(stats_path("cld_full", "1.0.0").read_text())
+    hit_names = x_features("cld")["hit_calo"]
+    for kind in ("hit_tracker", "hit_calo"):
+        hits = np.concatenate([event[f"X_{kind}"] for event in events]).astype(np.float64)
+        assert [column["name"] for column in written[kind]] == hit_names[1:]
+        for column in written[kind]:
+            values = hits[:, column["column"]]
+            assert column["min"] == pytest.approx(values.min()) and column["max"] == pytest.approx(values.max())
+            if column["name"] in conf.HIT_CATEGORICAL_COLUMNS:
+                # Integer codes are listed with their range only.
+                assert column["categorical"] and "mean" not in column and "std" not in column
+                continue
+            scale = conf.HIT_LOG1P_SCALES.get(kind, {}).get(column["name"], conf.LOG1P_SCALES.get(column["name"]))
+            assert column["log1p_scale"] == scale
+            values = np.log1p(values / scale) if scale else values
+            assert column["mean"] == pytest.approx(values.mean(), rel=1e-6)
+            assert column["std"] == pytest.approx(values.std(), rel=1e-6)
+        assert {column["name"] for column in written[kind] if column.get("categorical")} == set(conf.HIT_CATEGORICAL_COLUMNS)
+    # Tracker deposits have their own scale; calorimeter deposits keep the common one.
+    energy = {kind: next(column for column in written[kind] if column["name"] == "energy")["log1p_scale"] for kind in ("hit_tracker", "hit_calo")}
+    assert energy["hit_tracker"] != energy["hit_calo"] == conf.LOG1P_SCALES["energy"]

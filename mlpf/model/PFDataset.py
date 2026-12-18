@@ -14,7 +14,7 @@ import torch.utils.data
 from mlpf.logger import _logger
 from mlpf.conf import INPUT_TYPE_IDS, DatasetSamplerMode, MLPFConfig, OutputMode, dataset_input_type_id, dataset_source_id
 from mlpf.model.full_view import DEFAULT_ELEMENTS as DEFAULT_FULL_ELEMENTS
-from mlpf.model.full_view import HIT_KINDS, is_full_example, materialize_full_example
+from mlpf.model.full_view import HIT_KINDS, dataset_source, is_full_example, materialize_full_example
 
 # https://github.com/pytorch/pytorch/issues/11201#issuecomment-895047235
 # file_system strategy can be better when hitting file descriptor limits
@@ -103,7 +103,7 @@ class TFDSDataSource:
             raw_keys = [key for key in ret if key.startswith(("X_", "ylabel_"))] + ["target_instances"]
             if not self.include_full_truth:
                 raw_keys.append("ytarget_particles")
-            ret.update(materialize_full_example(ret, self.full_elements))
+            ret.update(materialize_full_example(ret, self.full_elements, source=dataset_source(ds_name)))
             if ds_name.startswith("colliderml_") and "hit_tracker" in self.full_elements:
                 # ColliderML 1.0.0 stores tracker hit positions with empty angular columns.
                 features = ret["X"]

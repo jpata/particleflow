@@ -5,6 +5,8 @@ from typing import List, Optional, Dict, Any, Tuple, Literal
 from dataclasses import dataclass, field, fields
 import math
 import os
+
+import numpy as np
 from enum import Enum
 from pathlib import Path
 import yaml
@@ -1051,12 +1053,26 @@ LOG1P_SCALES = {
 # negative chi2 or tanLambda, omega, D0 and Z0 orders of magnitude beyond any physical track.
 CLIP_BOUNDS = {
     "chi2": (0.0, math.inf),
-    "tanLambda": (-20.0, 20.0),
-    "omega": (-0.1, 0.1),
-    "D0": (-2000.0, 2000.0),
-    "Z0": (-2000.0, 2000.0),
 }
+# Signed quantities with a narrow core and tails over orders of magnitude are standardized after
+# sign(x) * log1p(|x| / scale). Impact parameters (mm) are linear within about their resolution;
+# the curvature (1/mm) within that of a track of tens of GeV.
+# d0 and z0 are the ColliderML names of D0 and Z0.
+SIGNED_LOG1P_SCALES = {"D0": 0.01, "Z0": 0.01, "d0": 0.01, "z0": 0.01, "omega": 1e-4}
+# tan(lambda) is sinh of the pseudorapidity: arcsinh makes it linear in it.
+ARCSINH_COLUMNS = ("tanLambda",)
+# Columns that are 0 for almost every element and measure something for the rest (muon-system activity of
+# a cluster). They are scaled by the RMS of their nonzero values and not centred: 0 stays 0 and a measured
+# value is of order one, rather than tens of standard deviations of a column that is nearly always 0.
+SPARSE_COLUMNS = ("energy_other", "num_muon_hits", "energy_muon")
+# Transform of a column, as its statistics record it. A file written before a key existed has its default.
+TRANSFORM_DEFAULTS = {"log1p_scale": None, "clip": None, "signed_log1p_scale": None, "arcsinh": False, "sparse": False}
 ELEMENT_TYPES = {1: "track", 2: "cluster"}
+# Hit columns of the general datasets. A tracker hit deposits keV, not the MeV to GeV of a calorimeter cell:
+# its transverse and total deposits (GeV) get a 1 keV scale, where log1p spans about 0 to 10.
+HIT_LOG1P_SCALES = {"hit_tracker": {"et": 1e-6, "energy": 1e-6}}
+# Hit columns that hold integer codes, not magnitudes. They are never standardized.
+HIT_CATEGORICAL_COLUMNS = ("subdetector", "type", "system", "side", "layer")
 STATS_DIR = Path(__file__).parent / "model" / "input_normalization_stats"
 
 
@@ -1069,8 +1085,48 @@ def column_names(dataset, elemtype):
 
 
 def column_transform(name):
-    """Transform of an input column before standardization, as recorded in its statistics."""
-    return {"log1p_scale": LOG1P_SCALES.get(name), "clip": list(CLIP_BOUNDS[name]) if name in CLIP_BOUNDS else None}
+    """Default transform of an input column before standardization: what newly computed statistics record."""
+    return {
+        "log1p_scale": LOG1P_SCALES.get(name),
+        "clip": list(CLIP_BOUNDS[name]) if name in CLIP_BOUNDS else None,
+        "signed_log1p_scale": SIGNED_LOG1P_SCALES.get(name),
+        "arcsinh": name in ARCSINH_COLUMNS,
+        "sparse": name in SPARSE_COLUMNS,
+    }
+
+
+def recorded_transform(column):
+    """Transform recorded with the statistics of one column; this, not the current default, is what the model applies."""
+    transform = {key: column.get(key, default) for key, default in TRANSFORM_DEFAULTS.items()}
+    if sum([transform["log1p_scale"] is not None, transform["signed_log1p_scale"] is not None, bool(transform["arcsinh"])]) > 1:
+        raise ValueError(f"Column {column.get('name')} records more than one of log1p, signed log1p and arcsinh: {transform}")
+    return transform
+
+
+def written_transform(transform):
+    """Keys of a transform as a statistics file lists them: log1p_scale and clip always, the others when set."""
+    return {key: value for key, value in transform.items() if key in ("log1p_scale", "clip") or value != TRANSFORM_DEFAULTS[key]}
+
+
+def transform_values(values, transform):
+    """Apply the clip and the transform of one column to a NumPy array, before standardization."""
+    if transform["clip"] is not None:
+        values = np.clip(values, *transform["clip"])
+    if transform["log1p_scale"] is not None:
+        return np.log1p(values / transform["log1p_scale"])
+    if transform["signed_log1p_scale"] is not None:
+        return np.sign(values) * np.log1p(np.abs(values) / transform["signed_log1p_scale"])
+    if transform["arcsinh"]:
+        return np.arcsinh(values)
+    return values
+
+
+def hit_column_transform(kind, name):
+    """Transform of a hit column of one hit kind, as recorded in its statistics; categorical columns have none."""
+    if name in HIT_CATEGORICAL_COLUMNS:
+        return {"categorical": True}
+    transform = column_transform(name)
+    return {**transform, "log1p_scale": HIT_LOG1P_SCALES.get(kind, {}).get(name, transform["log1p_scale"])}
 
 
 def stats_path(dataset, version):
@@ -1078,7 +1134,11 @@ def stats_path(dataset, version):
 
 
 def load_stats(dataset, version):
-    """Statistics of a dataset version, checked against the current column names and transforms."""
+    """Statistics of a dataset version, with the transform each column records.
+
+    The file must list the current column names. The model applies the transforms the file records, so
+    statistics computed before a default transform changed stay valid for the models trained with them.
+    """
     path = stats_path(dataset, version)
     if not path.exists():
         raise ValueError(f"No input normalization statistics {path}: run scripts/compute_input_normalization_stats.py")
@@ -1088,13 +1148,12 @@ def load_stats(dataset, version):
         for column in stats[name]:
             if not math.isfinite(column["mean"]) or not math.isfinite(column["std"]):
                 raise ValueError(f"{path} has a {name} column {column['column']} mean or std that is not finite: {column}")
-            recorded = {"name": column["name"], "log1p_scale": column.get("log1p_scale"), "clip": column.get("clip")}
-            expected = {"name": names[column["column"]], **column_transform(names[column["column"]])}
-            if recorded != expected:
+            if column["name"] != names[column["column"]]:
                 raise ValueError(
-                    f"{path} has {name} column {column['column']} as {recorded}, not {expected}: "
+                    f"{path} has {name} column {column['column']} as {column['name']!r}, not {names[column['column']]!r}: "
                     "recompute it with scripts/compute_input_normalization_stats.py"
                 )
+            column.update(recorded_transform(column))
     return stats
 
 

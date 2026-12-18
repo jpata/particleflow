@@ -1,11 +1,12 @@
 """
 Spec: Validates the input normalization (mlpf/model/input_normalization.py), which
 standardizes each track/cluster input column with the statistics of its dataset version,
-after clipping to CLIP_BOUNDS and log1p(x / scale) for LOG1P_SCALES, and its statistics script
-(scripts/compute_input_normalization_stats.py). Key tests: the log1p quantities are input
-column names, committed statistics match the current column names and transforms while
-stale ones are refused, a column is standardized with its own dataset's statistics in
-log1p or linear space and clipped, constant columns are zeroed while the element type and padding rows
+after the clip and transform its statistics record (log1p, signed log1p, arcsinh or none), and its
+statistics script (scripts/compute_input_normalization_stats.py). Key tests: the transformed quantities are
+input column names with one transform each, committed statistics match the current column names, statistics
+keep the transform they record when the default changes, renamed columns and double transforms are refused,
+a column is standardized with its own dataset's statistics, signed columns are compressed symmetrically,
+sparse columns are scaled by the RMS of their nonzero values and keep 0 at 0, constant columns are zeroed while the element type and padding rows
 are kept, the configuration takes one version with statistics per track/cluster dataset, a
 normalized MLPF runs on a batch mixing datasets, and the shards of the script reduce to the
 statistics of all train events, with the clipped and non-finite values counted.
@@ -50,8 +51,13 @@ def synthetic_stats(tmp_path, monkeypatch):
         stats_path(dataset, version).write_text(yaml.safe_dump(stats))
 
 
-def test_log1p_scales_are_given_for_input_column_names():
-    assert set(LOG1P_SCALES) <= {name for dataset in conf.X_FEATURES for elemtype in ELEMENT_TYPES for name in column_names(dataset, elemtype)}
+def test_transforms_are_given_for_input_column_names_and_one_per_column():
+    names = {name for dataset in conf.X_FEATURES for elemtype in ELEMENT_TYPES for name in column_names(dataset, elemtype)}
+    tables = (set(LOG1P_SCALES), set(conf.SIGNED_LOG1P_SCALES), set(conf.ARCSINH_COLUMNS))
+    assert set().union(*tables, conf.SPARSE_COLUMNS, conf.CLIP_BOUNDS) <= names
+    assert sum(len(table) for table in tables) == len(set().union(*tables))
+    for name in names:
+        assert conf.recorded_transform({"name": name, **conf.written_transform(column_transform(name))}) == column_transform(name)
 
 
 @pytest.mark.parametrize("path", sorted(conf.STATS_DIR.glob("*.yaml")), ids=lambda path: path.stem)
@@ -61,19 +67,48 @@ def test_committed_statistics_match_the_column_names_and_transforms(path):
         assert [column["column"] for column in stats[name]] == list(range(1, len(stats[name]) + 1))
 
 
-def test_stale_statistics_are_refused(synthetic_stats):
+def column_with(dataset, elemtype, key):
+    """A column of the dataset whose default transform sets the key, and that transform."""
+    for column, name in enumerate(column_names(dataset, elemtype)):
+        if column and column_transform(name)[key]:
+            return column, column_transform(name)
+    raise AssertionError(f"No {dataset} column with a default {key}")
+
+
+def test_statistics_of_renamed_columns_are_refused(synthetic_stats):
     path = stats_path("cld", "3.2.1")
     stats = yaml.safe_load(path.read_text())
-    stats["cluster"][4]["log1p_scale"] = 1.0
+    stats["cluster"][4]["name"] = "renamed"
     path.write_text(yaml.safe_dump(stats))
-    with pytest.raises(ValueError, match="cluster column 5 as .*'log1p_scale': 1.0.*, not .*'log1p_scale': 0.01"):
+    with pytest.raises(ValueError, match=f"cluster column 5 as 'renamed', not '{column_names('cld', CLUSTER)[5]}'"):
         load_stats("cld", "3.2.1")
 
-    stats["cluster"][4]["log1p_scale"] = 0.01
-    stats["track"][10]["clip"] = None
+
+def test_statistics_recording_two_transforms_of_a_column_are_refused(synthetic_stats):
+    path = stats_path("cld", "3.2.1")
+    stats = yaml.safe_load(path.read_text())
+    stats["cluster"][4].update(log1p_scale=1.0, arcsinh=True)
     path.write_text(yaml.safe_dump(stats))
-    with pytest.raises(ValueError, match="track column 11 as .*'clip': None.*, not .*'clip': \\[-20.0, 20.0\\]"):
+    with pytest.raises(ValueError, match="more than one of log1p, signed log1p and arcsinh"):
         load_stats("cld", "3.2.1")
+
+
+def test_statistics_keep_the_transform_they_record_when_the_default_changes(synthetic_stats):
+    # Statistics written before a transform existed do not list it: the model applies what they record.
+    column, default = column_with("cld", TRACK, "signed_log1p_scale")
+    path = stats_path("cld", "3.2.1")
+    stats = yaml.safe_load(path.read_text())
+    entry = stats["track"][column - 1]
+    del entry["signed_log1p_scale"]
+    entry["clip"] = [-3.0, 3.0]
+    path.write_text(yaml.safe_dump(stats))
+    assert load_stats("cld", "3.2.1")["track"][column - 1]["signed_log1p_scale"] is None
+
+    X = torch.zeros(1, 2, 17)
+    X[..., 0] = TRACK
+    X[0, :, column] = torch.tensor([1.0e8, -1.0])
+    out = InputNormalization(17, VERSIONS)(X, torch.tensor([SOURCE_IDS["cld"]]))[0, :, column]
+    assert out.tolist() == pytest.approx([(3.0 - entry["mean"]) / entry["std"], (-1.0 - entry["mean"]) / entry["std"]])
 
 
 def test_statistics_that_are_not_finite_are_refused(synthetic_stats):
@@ -98,13 +133,20 @@ def test_columns_are_standardized_with_their_dataset_statistics(synthetic_stats,
     assert out[5].item() == pytest.approx(-1.0, abs=1e-4)
 
 
-def test_columns_are_clipped_before_standardization(synthetic_stats):
-    # CLD track column 11 (tanLambda) is clipped to [-20, 20], with mean 11 + 3 and std 2.
-    X = torch.zeros(1, 2, 17)
+@pytest.mark.parametrize("key", ["signed_log1p_scale", "arcsinh"])
+def test_signed_columns_are_compressed_symmetrically_before_standardization(synthetic_stats, key):
+    column, transform = column_with("cld", TRACK, key)
+    stats = load_stats("cld", "3.2.1")["track"][column - 1]
+    raw = np.array([0.0, 1.0e-3, -1.0e-3, 50.0, -50.0])
+    scale = transform["signed_log1p_scale"]
+    transformed = np.sign(raw) * np.log1p(np.abs(raw) / scale) if key == "signed_log1p_scale" else np.arcsinh(raw)
+    assert np.allclose(transformed, -transformed[[0, 2, 1, 4, 3]])
+
+    X = torch.zeros(1, len(raw), 17)
     X[..., 0] = TRACK
-    X[0, :, 11] = torch.tensor([1.0e8, -1.0e8])
-    out = InputNormalization(17, VERSIONS)(X, torch.tensor([SOURCE_IDS["cld"]]))[0, :, 11]
-    assert out.tolist() == pytest.approx([(20.0 - 14.0) / 2.0, (-20.0 - 14.0) / 2.0])
+    X[0, :, column] = torch.as_tensor(raw, dtype=torch.float32)
+    out = InputNormalization(17, VERSIONS)(X, torch.tensor([SOURCE_IDS["cld"]]))[0, :, column]
+    assert out.tolist() == pytest.approx(((transformed - stats["mean"]) / stats["std"]).tolist(), abs=1e-5)
 
 
 def test_constant_columns_are_zeroed_and_element_type_and_padding_kept(synthetic_stats):
@@ -176,6 +218,21 @@ def random_events(rng):
     return [np.column_stack([rng.integers(1, 3, n), rng.exponential(10.0, (n, 16))]).astype(np.float32) for n in rng.integers(1, 50, 7)]
 
 
+def expected_statistics(raw, column):
+    """Mean and std of one column after the transform its statistics record."""
+    values = np.clip(raw, *(column["clip"] or (-np.inf, np.inf)))
+    if column["log1p_scale"]:
+        values = np.log1p(values / column["log1p_scale"])
+    elif column["signed_log1p_scale"]:
+        values = np.sign(values) * np.log1p(np.abs(values) / column["signed_log1p_scale"])
+    elif column["arcsinh"]:
+        values = np.arcsinh(values)
+    if column["sparse"]:
+        # Not centred, and scaled by the RMS of the nonzero values.
+        return 0.0, np.sqrt(np.square(values[raw != 0]).mean())
+    return values.mean(), values.std()
+
+
 def patch_builds(monkeypatch, tmp_path, events):
     monkeypatch.setattr(conf, "STATS_DIR", tmp_path)
     builders = [FakeBuilder("a/1/0.0.0", events[:3]), FakeBuilder("b/1/0.0.0", events[3:])]
@@ -199,7 +256,20 @@ def test_statistics_script_refuses_statistics_that_are_not_finite(tmp_path, monk
 
 
 def test_statistics_script_reduces_the_shards_to_the_statistics_of_all_train_events(tmp_path, monkeypatch):
-    events = random_events(np.random.default_rng(0))
+    rng = np.random.default_rng(0)
+    events = random_events(rng)
+    transforms = {elemtype: [column_transform(name) for name in column_names("cld", elemtype)[:17]] for elemtype in ELEMENT_TYPES}
+    for X in events:
+        for elemtype, by_column in transforms.items():
+            rows = X[:, 0] == elemtype
+            for column, transform in enumerate(by_column):
+                if transform["signed_log1p_scale"] or transform["arcsinh"]:
+                    X[rows, column] *= rng.choice([-1.0, 1.0], rows.sum())
+                elif transform["sparse"]:
+                    # Mostly 0, as the muon-system columns of a cluster.
+                    X[rows, column] *= rng.random(rows.sum()) < 0.3
+                elif transform["clip"]:
+                    X[rows, column] -= 5.0
     patch_builds(monkeypatch, tmp_path, events)
 
     def run(step, **shard):
@@ -220,14 +290,18 @@ def test_statistics_script_reduces_the_shards_to_the_statistics_of_all_train_eve
         for column in stats[name]:
             raw = X[X[:, 0] == elemtype, column["column"]]
             bounds = column["clip"] or (-np.inf, np.inf)
-            values = np.clip(raw, *bounds)
-            values = np.log1p(values / column["log1p_scale"]) if column["log1p_scale"] else values
-            # Sums of squares leave a std of about 1e-9 on columns made constant by clipping, like omega here.
-            assert (column["mean"], column["std"]) == pytest.approx((values.mean(), values.std()), abs=1e-6)
+            assert (column["mean"], column["std"]) == pytest.approx(expected_statistics(raw, column), abs=1e-6)
+            if column["sparse"]:
+                assert 0 < (raw != 0).mean() < 1 and column["nonzero_fraction"] == pytest.approx((raw != 0).mean())
+                nonzero = np.log1p(raw[raw != 0] / column["log1p_scale"])
+                assert (column["nonzero_mean"], column["nonzero_std"]) == pytest.approx((nonzero.mean(), nonzero.std()), abs=1e-6)
             clipped = int(((raw < bounds[0]) | (raw > bounds[1])).sum())
             assert (column["min"], column["max"], column["clipped"], column["nonfinite"]) == (raw.min(), raw.max(), clipped, 0)
-    # Random values up to about 100 exceed the tanLambda bounds of CLD track column 11.
-    assert stats["track"][10]["clipped"] > 0
+    # Every kind of transform is exercised, and the values shifted below a lower bound are counted.
+    columns = [column for name in ELEMENT_TYPES.values() for column in stats[name]]
+    for key in ("log1p_scale", "signed_log1p_scale", "arcsinh", "sparse", "clip"):
+        assert any(column[key] for column in columns), key
+    assert any(column["clipped"] > 0 for column in columns)
 
 
 def test_statistics_script_reads_the_selected_samples(tmp_path, monkeypatch):
