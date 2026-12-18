@@ -180,7 +180,8 @@ def test_statistics_script_reads_full_tracks_and_clusters_as_training_does(tmp_p
     written = yaml.safe_load(stats_path("cld_full", "1.0.0").read_text())
     hit_names = x_features("cld")["hit_calo"]
     for kind in ("hit_tracker", "hit_calo"):
-        hits = np.concatenate([event[f"X_{kind}"] for event in events]).astype(np.float64)
+        # As training reads the hits, with the azimuth of the hit position.
+        hits = np.concatenate([materialize_full_example(event, [kind], source="cld")["X"] for event in events]).astype(np.float64)
         assert [column["name"] for column in written[kind]] == hit_names[1:]
         for column in written[kind]:
             values = hits[:, column["column"]]

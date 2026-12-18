@@ -38,11 +38,20 @@ HIT_SYSTEM = EDM4HEP.HitFeatures.get_names().index("system")
 #   - Silicon-wrapper hits of late secondaries reach microseconds and more.
 # ILD: the times are real, with tails of late secondaries up to 0.2 ms in the silicon trackers and the muon
 #   system. ECAL and HCAL are gated at 100 ns, and TPC hits already store no time (0).
+# ColliderML: tracker times are real, with 3-4% of the hits later than the window, up to 1 ms, and a few slightly
+#   negative ones. Calorimeter hits store no time (0).
 HIT_TIME_REPAIRS = {
     "idea": {"window_ns": (0.0, 500.0), "no_time_tracker_systems": (1, 2), "calo_outside_window": "no_time"},
     "ild": {"window_ns": (0.0, 500.0), "no_time_tracker_systems": (), "calo_outside_window": "clip"},
+    "colliderml": {"window_ns": (0.0, 500.0), "no_time_tracker_systems": (), "calo_outside_window": "clip"},
 }
 NO_HIT_TIME = 0.0
+# The datasets store y / r and x / r of a hit in sin_phi and cos_phi, with r the distance from the origin
+# rather than from the beam axis, so the stored values shrink towards the endcaps. They are replaced by the
+# sine and cosine of the azimuth of the hit position when an event is read. Hits that store no direction
+# (ColliderML tracker hits: 0 in both) are left as they are.
+HIT_SIN_PHI, HIT_COS_PHI = (EDM4HEP.HitFeatures.get_names().index(name) for name in ("sin_phi", "cos_phi"))
+HIT_X, HIT_Y = (EDM4HEP.HitFeatures.get_names().index(name) for name in ("position.x", "position.y"))
 
 
 def is_full_example(example) -> bool:
@@ -74,6 +83,17 @@ def repair_hit_times(x, kind, source):
     return x
 
 
+def repair_hit_azimuth(x, kind):
+    """Set in place sin_phi and cos_phi of the hits of one kind to those of the azimuth of the hit position."""
+    if kind not in HIT_KINDS or len(x) == 0:
+        return x
+    radius = np.hypot(x[:, HIT_X], x[:, HIT_Y])
+    stored = ((x[:, HIT_SIN_PHI] != 0) | (x[:, HIT_COS_PHI] != 0)) & (radius > 0)
+    x[stored, HIT_SIN_PHI] = x[stored, HIT_Y] / radius[stored]
+    x[stored, HIT_COS_PHI] = x[stored, HIT_X] / radius[stored]
+    return x
+
+
 def dataset_source(name):
     """Source of a TFDS dataset name, e.g. "idea" for idea_edm_ttbar_full."""
     return name.split("_", 1)[0]
@@ -92,6 +112,7 @@ def materialize_full_example(example, elements: Sequence[str] = DEFAULT_ELEMENTS
         padded = np.zeros((len(x), width), dtype=np.float32)
         padded[:, : x.shape[1]] = x
         repair_hit_times(padded, kind, source)
+        repair_hit_azimuth(padded, kind)
         padded[:, 0] = code
         xs.append(padded)
         labels.append(np.asarray(example[f"ylabel_{kind}"], dtype=np.float32))

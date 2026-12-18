@@ -82,10 +82,8 @@ hit_tracker:
   nonfinite: 0}
 - {column: 2, name: eta, log1p_scale: null, clip: null, mean: -0.00021062597542152625, std: 0.8932777355864118, min: -2.8900442123413086, max: 2.8895232677459717,
   clipped: 0, nonfinite: 0}
-- {column: 3, name: sin_phi, log1p_scale: null, clip: null, mean: -0.001105902469729651, std: 0.5590298675613466, min: -1.0, max: 0.9999999403953552, clipped: 0,
-  nonfinite: 0}
-- {column: 4, name: cos_phi, log1p_scale: null, clip: null, mean: 0.008098604732851377, std: 0.5583271683438474, min: -0.9999998807907104, max: 0.9999998807907104,
-  clipped: 0, nonfinite: 0}
+- {column: 3, name: sin_phi, log1p_scale: null, clip: null, mean: -0.0010857438336567401, std: 0.7072769028983478, min: -1.0, max: 1.0, clipped: 0, nonfinite: 0}
+- {column: 4, name: cos_phi, log1p_scale: null, clip: null, mean: 0.009710706478815227, std: 0.7068690609465587, min: -1.0, max: 1.0, clipped: 0, nonfinite: 0}
 - {column: 5, name: energy, log1p_scale: 1.0e-06, clip: null, mean: 0.9879866500434237, std: 0.9014941347035994, min: 0.0, max: 0.1116095706820488, clipped: 0,
   nonfinite: 0}
 - {column: 6, name: position.x, log1p_scale: null, clip: null, mean: 10.763729725116024, std: 816.7439765130977, min: -2060.52490234375, max: 2060.91748046875,
@@ -105,8 +103,8 @@ hit_calo:
   clipped: 0, nonfinite: 0}
 - {column: 2, name: eta, log1p_scale: null, clip: null, mean: -0.0010506792959645024, std: 1.24594927744187, min: -3.0121653079986572, max: 3.0121653079986572,
   clipped: 0, nonfinite: 0}
-- {column: 3, name: sin_phi, log1p_scale: null, clip: null, mean: -0.0012321869777582402, std: 0.7077224033885151, min: -1.0, max: 1.0, clipped: 0, nonfinite: 0}
-- {column: 4, name: cos_phi, log1p_scale: null, clip: null, mean: 0.02164959505233457, std: 0.706157755851391, min: -1.0, max: 1.0, clipped: 0, nonfinite: 0}
+- {column: 3, name: sin_phi, log1p_scale: null, clip: null, mean: -0.0012321869764938616, std: 0.7077224047496341, min: -1.0, max: 1.0, clipped: 0, nonfinite: 0}
+- {column: 4, name: cos_phi, log1p_scale: null, clip: null, mean: 0.021649598815201655, std: 0.7061577546329408, min: -1.0, max: 1.0, clipped: 0, nonfinite: 0}
 - {column: 5, name: energy, log1p_scale: 0.01, clip: null, mean: 1.0580129885057126, std: 0.6155312775528279, min: 5.34242372562943e-10, max: 62.284645080566406,
   clipped: 0, nonfinite: 0}
 - {column: 6, name: position.x, log1p_scale: null, clip: null, mean: 44.422628485576766, std: 1452.3032873603556, min: -4422.6826171875, max: 4422.68310546875,

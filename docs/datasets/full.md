@@ -217,6 +217,10 @@ general dataset (`<detector>_full_<version>.yaml`). Checkpoints of these
 selections that still have the all-zero hit-feature input columns load
 unchanged: the columns are dropped on load.
 
+### Hit azimuth
+
+The stored hit `sin_phi` and `cos_phi` are `y / r` and `x / r` with `r` the distance of the hit from the origin, not from the beam axis, so they shrink towards the endcaps. When an event is read, they are replaced by the sine and cosine of the azimuth of the hit position (`repair_hit_azimuth` in `mlpf/model/full_view.py`). This applies to every detector. ColliderML tracker hits store no direction (0 in both) and are left as they are. Code that reads the TFDS arrays directly sees the stored values.
+
 ### Categorical hit types
 
 New model recipes default to `model.hit_type_encoding: categorical` whenever they select tracker or calorimeter hits, regardless of the backbone. The model decodes and zeros the original `type` column on hit rows, then appends 27 bounded features to the encoder input. Track and cluster rows in mixed selections get zeros in the new columns and keep every original feature. Track-and-cluster-only selections do not add any columns. The raw TFDS format, decoder inputs other than the masked column, and original `subdetector`, `system`, `side`, and `layer` features stay unchanged.
@@ -407,6 +411,7 @@ track/cluster view or the source files, not the full-view labels.
 - ColliderML stores Geant4 shower particles. Deposits of particles produced beyond the tracker envelope (r > 1150 mm or |z| > 3100 mm) are credited to the ancestor that entered the calorimeter, as in key4hep.
 - Tracker hits have no simulated momentum. `true_px/py/pz` stay zero, and inward legs are found from the time-ordered hit radius of each producer.
 - There is no unsaved-secondary flag.
+- Tracker hit times of late secondaries reach 1 ms, and 3–4% of the hits are later than 500 ns. When an event is read, tracker hit times are clipped to 0–500 ns (`HIT_TIME_REPAIRS` in `mlpf/model/full_view.py`). Calorimeter hits store no time (0).
 - Secondary electrons (delta rays, conversions) are stored as separate particles, so about half of the labelled tracker hits are `secondary`.
 - Tracks and clusters use the 17-column union layout, and the pileup reference fields `genmet_withpu`/`genjets_withpu` are copied through.
 - On 20 converted events, fits to primary tracker hits give a 5% relative-pT half-width (68% within 5%), at 3 T.
