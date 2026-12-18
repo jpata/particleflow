@@ -392,7 +392,7 @@ productions:
     comment: "CLD production with Key4Hep"
     workspace_dir: "${project.paths.storage_root}/cld/v1.4.0/50k"
     config_dir: "${project.paths.project_root}/mlpf/data/key4hep/gen/cld/CLDConfig"
-    gen_container: "${project.paths.project_root}/mlpf/data/key4hep/gen/idea/idea-dev.sif"
+    gen_container: "${project.paths.project_root}/mlpf/data/key4hep/gen/.local/key4hep-dev.sif"
     gen_environment:
       KEY4HEP_RELEASE: "2026-04-08"
       LD_PRELOAD: "/usr/lib64/libffi.so.8"
@@ -489,7 +489,7 @@ productions:
     comment: "CLIC production with Key4Hep"
     workspace_dir: "${project.paths.storage_root}/clic/v1.4.0/50k"
     config_dir: "${project.paths.project_root}/mlpf/data/key4hep/gen/clic"
-    gen_container: "${project.paths.project_root}/mlpf/data/key4hep/gen/idea/idea-dev.sif"
+    gen_container: "${project.paths.project_root}/mlpf/data/key4hep/gen/.local/key4hep-dev.sif"
     gen_environment:
       KEY4HEP_RELEASE: "2026-04-08"
       LD_PRELOAD: "/usr/lib64/libffi.so.8"
@@ -645,7 +645,7 @@ productions:
     comment: "ILD_FCCee_v02 qualification; Clupatra/DDKalTest tracking and Pandora PF"
     workspace_dir: "${project.paths.storage_root}/ild/v1.4.0/50k"
     config_dir: "${project.paths.project_root}/mlpf/data/key4hep/gen/ild"
-    gen_container: "${project.paths.project_root}/mlpf/data/key4hep/gen/idea/idea-dev.sif"
+    gen_container: "${project.paths.project_root}/mlpf/data/key4hep/gen/.local/key4hep-dev.sif"
     # Never build TFDS from an incomplete set of generation jobs.
     validate_events: true
     allow_partial: false
@@ -735,7 +735,7 @@ productions:
     comment: "IDEA_o1_v03 pipeline validation with quality-selected GGTF/GenFit tracks"
     workspace_dir: "${project.paths.storage_root}/idea/v1.4.0/50k"
     config_dir: "${project.paths.project_root}/mlpf/data/key4hep/gen/idea"
-    gen_container: "${project.paths.project_root}/mlpf/data/key4hep/gen/idea/idea-dev.sif"
+    gen_container: "${project.paths.project_root}/mlpf/data/key4hep/gen/.local/key4hep-dev.sif"
     gen_environment:
       KEY4HEP_RELEASE: "2026-04-08"
       LD_PRELOAD: "/usr/lib64/libffi.so.8"
