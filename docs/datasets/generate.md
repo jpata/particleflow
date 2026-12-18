@@ -32,7 +32,7 @@ The resolved `productions.<name>.workspace_dir` contains:
 └── tfds/   # dataset-name/configuration/version directories
 ```
 
-Workflow definitions, job scripts, logs, and `.done` markers are written under `snakemake_jobs/<production>/` in the repository.
+Workflow definitions, job scripts, logs, and `.done` markers are written under `snakemake_jobs/<production>/` in the repository. They are generated from `particleflow_spec.yaml` by `pixi run snakefile`, which every production task runs first, and are not tracked in git.
 
 ## Select and review a site
 

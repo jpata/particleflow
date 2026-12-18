@@ -41,6 +41,7 @@ env
 *.done
 
 .snakemake
+/snakemake_jobs/
 .profiles
 .last_jobs_dir
 
