@@ -27,6 +27,7 @@ class MemoryWebDAV(requests.adapters.BaseAdapter):
         self.files = {}
         self.calls = []
         self.allow_ranges = True
+        self.omit_digest_once = set()
 
     def close(self):
         pass
@@ -78,7 +79,7 @@ class MemoryWebDAV(requests.adapters.BaseAdapter):
             else:
                 response.status_code = 409
         elif method == "PUT":
-            payload = request.body.read(1024) if hasattr(request.body, "read") else request.body or b""
+            payload = request.body.read(-1) if hasattr(request.body, "read") else request.body or b""
             assert request.headers["Content-Length"] == str(len(payload))
             self.files[path] = payload
             response.status_code = 201
@@ -88,7 +89,10 @@ class MemoryWebDAV(requests.adapters.BaseAdapter):
             payload = self.files[path]
             response.status_code = 200
             if method == "HEAD":
-                response.headers["Digest"] = "md5=" + base64.b64encode(hashlib.md5(payload).digest()).decode("ascii")
+                if path in self.omit_digest_once:
+                    self.omit_digest_once.remove(path)
+                else:
+                    response.headers["Digest"] = "md5=" + base64.b64encode(hashlib.md5(payload).digest()).decode("ascii")
             elif self.allow_ranges and "Range" in request.headers:
                 offset = int(request.headers["Range"].removeprefix("bytes=").removesuffix("-"))
                 response.status_code = 206
@@ -180,6 +184,30 @@ def test_collection_creation_and_full_get_fallback(webdav, tmp_path, monkeypatch
     assert ("GET", "/storage/data/sample/3.4.0/shard", "bytes=2-") in storage.calls
     assert path.read_bytes() == b"whole"
     assert not part.exists()
+
+
+def test_upload_waits_for_a_delayed_grid_checksum(webdav, tmp_path, monkeypatch):
+    from mlpf.data.webdav_client import time
+    from tfds_webdav_transfer import upload_file
+
+    storage = MemoryWebDAV()
+    storage.omit_digest_once.add("/data/shard")
+    session = requests.Session()
+    session.mount("https://example.org", storage)
+    monkeypatch.setattr(webdav.WebDAV, "session", lambda self: session)
+    monkeypatch.setattr(time, "sleep", lambda _: None)
+    proxy = tmp_path / "test-proxy.pem"
+    proxy.touch()
+    source = tmp_path / "shard"
+    source.write_bytes(b"payload")
+    root = "https://example.org/data"
+
+    with webdav.WebDAV(root, proxy=proxy) as client:
+        assert upload_file(client, root + "/shard", source, 7, present=False, attempts=2)
+
+    assert storage.files["/data/shard"] == b"payload"
+    calls = [method for method, path, _ in storage.calls if path == "/storage/data/shard"]
+    assert calls == ["PUT", "HEAD", "HEAD"]
 
 
 def test_remote_inventory_filters_datasets_and_configs(webdav):
