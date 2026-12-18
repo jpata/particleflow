@@ -15,12 +15,17 @@ pipeline but not for judging physics performance.
 | Z→qq | `p8_ee_Z_qq_ecm91` | `idea_edm_z_qq_pf` | 91 GeV |
 | Z→tautau | `p8_ee_Z_tautau_ecm91` | `idea_edm_z_tautau_pf` | 91 GeV |
 
-All datasets use version **0.5.0** and configuration **1**. The
-`pyg-idea-pipeline-v1` recipe trains on ttbar, WW and qq;
-`pyg-idea-key4hep-v140` uses all five samples. Version 0.5.0 is
-[published](catalog.md#published-availability) on the Hub. The Hub also keeps
-the earlier 0.3.0 datasets, which use truth-seeded proxy tracks and cannot
-replace 0.5.0.
+Two releases exist:
+
+| Release | Samples | Events per sample | Version | Configurations | Where |
+|---|---|---:|---|---|---|
+| [1M-event campaign](key4hep-1m.md) | ttbar, WW, qq | about 200,000 | **0.6.0** | 1 (about 160,000 train / 40,000 test) | Grid, campaign `v1.4.0_200k` |
+| [Snakemake campaign](key4hep-50k.md) | all five | 10,000 | **0.5.0** | 1 (8,000 train / 2,000 test) | [Hub](catalog.md#published-availability) |
+
+The inputs and targets are the same in both. The `pyg-idea-pipeline-v1`
+recipe trains on ttbar, WW and qq, and `pyg-idea-key4hep-v140` on all five
+samples; both select version 0.5.0. The same events with hits are in the
+[general datasets](full.md) (`idea_edm_<sample>_full`).
 
 ## Event view
 
@@ -56,9 +61,51 @@ generated with the shared FCC-ee cards; their 2025 beam-spot widths are the
 only vertex smearing. See the
 [generator README](../../mlpf/data/key4hep/gen/idea/README.md) for options.
 
-The datasets come from the [Key4hep v1.4.0 production](key4hep-50k.md):
-10,000 events per sample, split into 8,000 training and 2,000 test events.
-Reconstruction needs about 23 GiB of memory per 10-event job.
+Reconstruction needs about 23 GiB of memory per 10-event job, about ten
+times more than the other detectors.
+
+## Produce 200,000 events per sample
+
+[`key4hep_idea_200k.sh`](../../scripts/tallinn/key4hep_idea_200k.sh) is a
+preset of the [direct runner](key4hep-1m.md#produce-paired-tfds-directly-on-tallinn)
+for IDEA. It produces 200,000 events of one sample in both views, `_pf`
+version 0.6.0 and `_full` version 1.2.0, under
+`<storage_root>/idea/v1.4.0/events_200000/tfds/`. Complete the
+[preparation](key4hep-1m.md#prepare) first.
+
+Preview one sample from the repository root without submitting jobs:
+
+```bash
+sample=ttbar
+bash scripts/tallinn/key4hep_idea_200k.sh "$sample" --dry-run --wave-seeds 20
+```
+
+Then submit a one-seed canary and the driver, which starts only if the canary
+succeeds. The canary simulates events itself, so it needs the 36,000 MiB of a
+simulation worker; the driver needs only its default 4 GiB.
+
+```bash
+mkdir -p logs_slurm
+script=scripts/tallinn/key4hep_idea_200k.sh
+canary=$(sbatch --parsable --time=04:00:00 --mem=36000M \
+  --job-name="idea-$sample-200k-canary" "$script" "$sample" --canary)
+sbatch --dependency="afterok:${canary%%;*}" --kill-on-invalid-dep=yes \
+  --job-name="idea-$sample-200k" "$script" "$sample"
+```
+
+The preset keeps at most 20 workers queued or running. Each worker simulates
+two 10-event seeds within an eight-hour limit. Raise the cap with `--jobs N`,
+or lift it with `--jobs unlimited --no-slurm-arrays`, which still gives every
+worker its own Slurm allocation.
+
+The driver has a 48-hour limit, which is shorter than a full sample takes.
+When it ends, wait for its workers to finish and submit the same command
+again: finished chunks are skipped. See
+[Monitor and resume](key4hep-1m.md#monitor-and-resume); the work directory
+of this preset is
+`<storage_root>/.key4hep_tfds/parallel-idea-200k-independent/<sample>/idea/<sample>/200000/`.
+Do not start a second driver for a sample whose workers are still active, and
+run one sample at a time to limit the shared disk space in use.
 
 ## Inputs and targets
 
@@ -113,6 +160,7 @@ and computes shower widths from the cells instead.
 
 | Version | Change |
 |---|---|
+| 0.6.0 | 200,000 events per sample from IDEA's own seed blocks, with the same events in `_pf` and `_full` |
 | 0.5.0 | Fitted GGTF/GenFit tracks with truth used only for labels; Z→qq and Z→tautau samples; Key4hep v1.4.0 production |
 | 0.3.0 | Track phi, D0, and Z0 stored at the perigee relative to the origin, as for CLD and CLIC (previously at the production vertex for secondaries); `radiusOfInnermostHit` from the AtFirstHit track state |
 | 0.2.1 | Cluster shower widths from the associated calorimeter cells |
@@ -127,5 +175,5 @@ Versions are not interchangeable: rebuild rather than relabel an older dataset d
   particles also align poorly with the particles' production directions.
 - `ycand` is an oracle, and every event has `metadata_suitable_for_physics`
   set to false.
-- Data from older versions cannot be relabelled as 0.5.0. Rerun
-  reconstruction, postprocessing and TFDS in a new workspace.
+- Data from versions before 0.5.0 cannot be relabelled as a current version.
+  Rerun reconstruction, postprocessing and TFDS in a new workspace.

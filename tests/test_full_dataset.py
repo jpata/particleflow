@@ -229,6 +229,9 @@ def test_tfds_roundtrip_and_loader(tmp_path, monkeypatch):
     for split in ("train", "test"):
         (manual / split).mkdir(parents=True)
         event = parquet_event()
+        event["ycand_track"] = np.zeros((len(event["X_track"]), len(Y)), dtype=np.float32)
+        event["ycand_cluster"] = np.zeros((len(event["X_cluster"]), len(Y)), dtype=np.float32)
+        event["ycand_track"][:, 0] = 211
         rows = [{k: (v.tolist() if isinstance(v, np.ndarray) else v) for k, v in event.items()}]
         if split == "test":
             rows.extend([{**rows[0], "genmet": 2.0}, {**rows[0], "genmet": 3.0}])
@@ -239,6 +242,8 @@ def test_tfds_roundtrip_and_loader(tmp_path, monkeypatch):
     loaded = tfds.builder_from_directory(builder.data_dir)
     assert loaded.info.metadata["input_type"] == "full"
     source = loaded.as_data_source(split="test")
+    assert str(loaded.version) == "1.2.0"
+    assert np.count_nonzero(source[0]["ycand"][:, 0] == 1) == len(event["X_track"])
     adapted = TFDSDataSource(source, sort=True, pad_to_multiple=16, build_target_set=True)[0]
     assert adapted["X"].shape == (16, 15) and adapted["ylabel"].shape == (16, len(LABEL_FEATURES))
     assert adapted["ytarget_set"].shape == (2, len(Y))
@@ -259,7 +264,7 @@ def test_tfds_roundtrip_and_loader(tmp_path, monkeypatch):
     config = full_model_config(["track", "cluster"])
     config.data_dir = str(tmp_path / "tfds")
     config.num_workers = 0
-    config.test_dataset = {sample: TestDatasetEntry(version="1.0.0", splits=["10"])}
+    config.test_dataset = {sample: TestDatasetEntry(version="1.2.0", splits=["10"])}
     batches = []
 
     def collect_batches(world_size, rank, model, loader, *args, **kwargs):
@@ -493,3 +498,69 @@ def test_full_datasets_require_set_output_mode():
     config["model"]["output_mode"] = "elementwise"
     with pytest.raises(ValueError, match="support only model.output_mode='set'"):
         MLPFConfig.model_validate(config)
+
+
+@pytest.mark.parametrize("source", ["idea", "ild", "colliderml"])
+def test_hit_times_are_repaired_when_read(source):
+    """Hits without a usable time read NO_HIT_TIME and late times are clipped, as HIT_TIME_REPAIRS says; other sources are untouched."""
+    from mlpf.model.full_view import HIT_SYSTEM, HIT_TIME, HIT_TIME_REPAIRS, NO_HIT_TIME
+
+    repair = HIT_TIME_REPAIRS[source]
+    low, high = repair["window_ns"]
+    no_time_systems = repair["no_time_tracker_systems"]
+    other_system = max(no_time_systems, default=0) + 1
+    inside = (low + high) / 2
+    example = convert_event(parquet_event())
+    tracker, calo = example["X_hit_tracker"], example["X_hit_calo"]
+    assert len(tracker) >= 3 and len(calo) >= 2
+    tracker[:, HIT_SYSTEM], tracker[:, HIT_TIME] = other_system, inside
+    if no_time_systems:
+        tracker[0, HIT_SYSTEM] = no_time_systems[0]
+    tracker[1, HIT_TIME] = 10 * high
+    calo[:, HIT_TIME] = inside
+    calo[0, HIT_TIME] = 2.0**32 * 0.1
+    stored = {kind: example[f"X_{kind}"].copy() for kind in ("hit_tracker", "hit_calo")}
+
+    X = materialize_full_example(example, ["hit_tracker", "hit_calo"], source=source)["X"]
+    tracker_time, calo_time = X[X[:, 0] == 1, HIT_TIME], X[X[:, 0] == 2, HIT_TIME]
+    assert tracker_time[0] == (NO_HIT_TIME if no_time_systems else inside)
+    assert tracker_time[1] == high and (tracker_time[2:] == inside).all()
+    assert calo_time[0] == (high if repair["calo_outside_window"] == "clip" else NO_HIT_TIME) and (calo_time[1:] == inside).all()
+    # The stored arrays are not modified, and a source without repairs reads them as they are.
+    for kind, code in (("hit_tracker", 1), ("hit_calo", 2)):
+        np.testing.assert_array_equal(example[f"X_{kind}"], stored[kind])
+        for unrepaired_source in (None, "cld"):
+            unrepaired = materialize_full_example(example, ["hit_tracker", "hit_calo"], source=unrepaired_source)["X"]
+            np.testing.assert_array_equal(unrepaired[unrepaired[:, 0] == code, HIT_TIME], stored[kind][:, HIT_TIME])
+
+
+def test_hit_azimuth_is_that_of_the_hit_position_when_read():
+    """Stored hit sin_phi and cos_phi are y / r and x / r with the 3D distance r: they are read as those of the azimuth."""
+    from mlpf.model.full_view import HIT_COS_PHI, HIT_SIN_PHI, HIT_X, HIT_Y
+
+    names = EDM4HEP.HitFeatures.get_names()
+    z = names.index("position.z")
+    example = convert_event(parquet_event())
+    calo, tracker = example["X_hit_calo"], example["X_hit_tracker"]
+    assert len(calo) >= 2 and len(tracker) >= 1
+    calo[:, [HIT_X, HIT_Y, z]] = np.array([[300.0, 400.0, 1200.0]] * len(calo), dtype=np.float32)
+    distance = np.linalg.norm(calo[:, [HIT_X, HIT_Y, z]], axis=1)
+    calo[:, HIT_SIN_PHI], calo[:, HIT_COS_PHI] = calo[:, HIT_Y] / distance, calo[:, HIT_X] / distance
+    # A hit that stores no direction keeps none.
+    calo[1, [HIT_SIN_PHI, HIT_COS_PHI]] = 0.0
+    tracker[:, [HIT_SIN_PHI, HIT_COS_PHI]] = 0.0
+    stored = {kind: example[f"X_{kind}"].copy() for kind in ("hit_tracker", "hit_calo")}
+
+    X = materialize_full_example(example, ["hit_tracker", "hit_calo"])["X"]
+    read = X[X[:, 0] == 2]
+    phi = np.arctan2(400.0, 300.0)
+    assert read[0, [HIT_SIN_PHI, HIT_COS_PHI]] == pytest.approx([np.sin(phi), np.cos(phi)])
+    assert np.hypot(read[2:, HIT_SIN_PHI], read[2:, HIT_COS_PHI]) == pytest.approx(1.0)
+    assert (read[1, [HIT_SIN_PHI, HIT_COS_PHI]] == 0).all() and (X[X[:, 0] == 1][:, [HIT_SIN_PHI, HIT_COS_PHI]] == 0).all()
+    for kind, code in (("hit_tracker", 1), ("hit_calo", 2)):
+        np.testing.assert_array_equal(example[f"X_{kind}"], stored[kind])
+        other = [column for column in range(1, len(names)) if column not in (HIT_SIN_PHI, HIT_COS_PHI)]
+        np.testing.assert_array_equal(X[X[:, 0] == code][:, other], stored[kind][:, other])
+    # Tracks and clusters store the azimuth itself and are not changed.
+    for kind in ("track", "cluster"):
+        np.testing.assert_array_equal(materialize_full_example(example, [kind])["X"][:, 1:], example[f"X_{kind}"][:, 1:])

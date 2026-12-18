@@ -1,8 +1,8 @@
 """CLD z_tautau: tracks, clusters, tracker hits and calorimeter hits with truth labels."""
 
-from mlpf.heptfds.full_utils.builder import FullBuilder
+from mlpf.heptfds.full_utils.builder import CandidateFullBuilder
 
 
-class CldEdmZTautauFull(FullBuilder):
+class CldEdmZTautauFull(CandidateFullBuilder):
     DETECTOR = "cld"
     PROCESS = "z_tautau"

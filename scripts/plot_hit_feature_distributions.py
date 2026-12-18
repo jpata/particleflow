@@ -27,7 +27,7 @@ COLORS = {"tracker": "#0072B2", "calorimeter": "#D55E00"}
 def parse_args():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--data-dir", type=Path, required=True, help="TFDS data root")
-    parser.add_argument("--dataset", default="cld_edm_ttbar_full/10:1.0.0")
+    parser.add_argument("--dataset", default="cld_edm_ttbar_full/10:1.2.0")
     parser.add_argument("--split", default="test")
     parser.add_argument("--num-events", type=int, default=40)
     parser.add_argument("--max-tracker-per-event", type=int, default=2000)

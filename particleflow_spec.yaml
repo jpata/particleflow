@@ -392,7 +392,7 @@ productions:
     comment: "CLD production with Key4Hep"
     workspace_dir: "${project.paths.storage_root}/cld/v1.4.0/50k"
     config_dir: "${project.paths.project_root}/mlpf/data/key4hep/gen/cld/CLDConfig"
-    gen_container: "${project.paths.project_root}/mlpf/data/key4hep/gen/idea/idea-dev.sif"
+    gen_container: "${project.paths.project_root}/mlpf/data/key4hep/gen/.local/key4hep-dev.sif"
     gen_environment:
       KEY4HEP_RELEASE: "2026-04-08"
       LD_PRELOAD: "/usr/lib64/libffi.so.8"
@@ -489,7 +489,7 @@ productions:
     comment: "CLIC production with Key4Hep"
     workspace_dir: "${project.paths.storage_root}/clic/v1.4.0/50k"
     config_dir: "${project.paths.project_root}/mlpf/data/key4hep/gen/clic"
-    gen_container: "${project.paths.project_root}/mlpf/data/key4hep/gen/idea/idea-dev.sif"
+    gen_container: "${project.paths.project_root}/mlpf/data/key4hep/gen/.local/key4hep-dev.sif"
     gen_environment:
       KEY4HEP_RELEASE: "2026-04-08"
       LD_PRELOAD: "/usr/lib64/libffi.so.8"
@@ -645,7 +645,7 @@ productions:
     comment: "ILD_FCCee_v02 qualification; Clupatra/DDKalTest tracking and Pandora PF"
     workspace_dir: "${project.paths.storage_root}/ild/v1.4.0/50k"
     config_dir: "${project.paths.project_root}/mlpf/data/key4hep/gen/ild"
-    gen_container: "${project.paths.project_root}/mlpf/data/key4hep/gen/idea/idea-dev.sif"
+    gen_container: "${project.paths.project_root}/mlpf/data/key4hep/gen/.local/key4hep-dev.sif"
     # Never build TFDS from an incomplete set of generation jobs.
     validate_events: true
     allow_partial: false
@@ -735,7 +735,7 @@ productions:
     comment: "IDEA_o1_v03 pipeline validation with quality-selected GGTF/GenFit tracks"
     workspace_dir: "${project.paths.storage_root}/idea/v1.4.0/50k"
     config_dir: "${project.paths.project_root}/mlpf/data/key4hep/gen/idea"
-    gen_container: "${project.paths.project_root}/mlpf/data/key4hep/gen/idea/idea-dev.sif"
+    gen_container: "${project.paths.project_root}/mlpf/data/key4hep/gen/.local/key4hep-dev.sif"
     gen_environment:
       KEY4HEP_RELEASE: "2026-04-08"
       LD_PRELOAD: "/usr/lib64/libffi.so.8"
@@ -1133,13 +1133,13 @@ models:
         batch_size: 1
         samples:
           - name: "cld_edm_ttbar_full"
-            version: "1.0.0"
+            version: "1.2.0"
             splits: ["1", "2", "3", "4", "5", "6", "7", "8", "9", "10"]
           - name: "cld_edm_ww_fullhad_full"
-            version: "1.0.0"
+            version: "1.2.0"
             splits: ["1", "2", "3", "4", "5", "6", "7", "8", "9", "10"]
           - name: "cld_edm_qq_full"
-            version: "1.0.0"
+            version: "1.2.0"
             splits: ["1", "2", "3", "4", "5", "6", "7", "8", "9", "10"]
 
     validation_datasets: &cld_full_datasets_valid
@@ -1147,24 +1147,24 @@ models:
         batch_size: 1
         samples:
           - name: "cld_edm_ttbar_full"
-            version: "1.0.0"
+            version: "1.2.0"
             splits: ["1", "2", "3", "4", "5", "6", "7", "8", "9", "10"]
           - name: "cld_edm_ww_fullhad_full"
-            version: "1.0.0"
+            version: "1.2.0"
             splits: ["1", "2", "3", "4", "5", "6", "7", "8", "9", "10"]
           - name: "cld_edm_qq_full"
-            version: "1.0.0"
+            version: "1.2.0"
             splits: ["1", "2", "3", "4", "5", "6", "7", "8", "9", "10"]
 
     test_datasets: &cld_full_datasets_test
       - name: "cld_edm_ttbar_full"
-        version: "1.0.0"
+        version: "1.2.0"
         splits: ["1", "2", "3", "4", "5", "6", "7", "8", "9", "10"]
       - name: "cld_edm_ww_fullhad_full"
-        version: "1.0.0"
+        version: "1.2.0"
         splits: ["1", "2", "3", "4", "5", "6", "7", "8", "9", "10"]
       - name: "cld_edm_qq_full"
-        version: "1.0.0"
+        version: "1.2.0"
         splits: ["1", "2", "3", "4", "5", "6", "7", "8", "9", "10"]
     hyperparameters:
       batch_size: 1
@@ -1307,37 +1307,37 @@ models:
       physical:
         batch_size: 1
         samples:
-          - name: "clic_edm_ttbar_full"
-            version: "1.0.0"
+          - name: "clic_edm_ttbar365_full"
+            version: "1.2.0"
             splits: ["1", "2", "3", "4", "5", "6", "7", "8", "9", "10"]
-          - name: "clic_edm_ww_fullhad_full"
-            version: "1.0.0"
+          - name: "clic_edm_ww_fullhad365_full"
+            version: "1.2.0"
             splits: ["1", "2", "3", "4", "5", "6", "7", "8", "9", "10"]
-          - name: "clic_edm_qq_full"
-            version: "1.0.0"
+          - name: "clic_edm_qq365_full"
+            version: "1.2.0"
             splits: ["1", "2", "3", "4", "5", "6", "7", "8", "9", "10"]
     validation_datasets:
       physical:
         batch_size: 1
         samples:
-          - name: "clic_edm_ttbar_full"
-            version: "1.0.0"
+          - name: "clic_edm_ttbar365_full"
+            version: "1.2.0"
             splits: ["1", "2", "3", "4", "5", "6", "7", "8", "9", "10"]
-          - name: "clic_edm_ww_fullhad_full"
-            version: "1.0.0"
+          - name: "clic_edm_ww_fullhad365_full"
+            version: "1.2.0"
             splits: ["1", "2", "3", "4", "5", "6", "7", "8", "9", "10"]
-          - name: "clic_edm_qq_full"
-            version: "1.0.0"
+          - name: "clic_edm_qq365_full"
+            version: "1.2.0"
             splits: ["1", "2", "3", "4", "5", "6", "7", "8", "9", "10"]
     test_datasets:
-      - name: "clic_edm_ttbar_full"
-        version: "1.0.0"
+      - name: "clic_edm_ttbar365_full"
+        version: "1.2.0"
         splits: ["1", "2", "3", "4", "5", "6", "7", "8", "9", "10"]
-      - name: "clic_edm_ww_fullhad_full"
-        version: "1.0.0"
+      - name: "clic_edm_ww_fullhad365_full"
+        version: "1.2.0"
         splits: ["1", "2", "3", "4", "5", "6", "7", "8", "9", "10"]
-      - name: "clic_edm_qq_full"
-        version: "1.0.0"
+      - name: "clic_edm_qq365_full"
+        version: "1.2.0"
         splits: ["1", "2", "3", "4", "5", "6", "7", "8", "9", "10"]
 
   # MAIA hit inputs (muon collider, 5 T). ttbar events reach ~400 targets (512 slots) and ~1.4e5 calorimeter hits: use
@@ -1420,36 +1420,36 @@ models:
         batch_size: 1
         samples:
           - name: "ild_edm_ttbar_full"
-            version: "1.0.0"
+            version: "1.2.0"
             splits: ["1", "2", "3", "4", "5", "6", "7", "8", "9", "10"]
           - name: "ild_edm_ww_fullhad_full"
-            version: "1.0.0"
+            version: "1.2.0"
             splits: ["1", "2", "3", "4", "5", "6", "7", "8", "9", "10"]
           - name: "ild_edm_qq_full"
-            version: "1.0.0"
+            version: "1.2.0"
             splits: ["1", "2", "3", "4", "5", "6", "7", "8", "9", "10"]
     validation_datasets:
       physical:
         batch_size: 1
         samples:
           - name: "ild_edm_ttbar_full"
-            version: "1.0.0"
+            version: "1.2.0"
             splits: ["1", "2", "3", "4", "5", "6", "7", "8", "9", "10"]
           - name: "ild_edm_ww_fullhad_full"
-            version: "1.0.0"
+            version: "1.2.0"
             splits: ["1", "2", "3", "4", "5", "6", "7", "8", "9", "10"]
           - name: "ild_edm_qq_full"
-            version: "1.0.0"
+            version: "1.2.0"
             splits: ["1", "2", "3", "4", "5", "6", "7", "8", "9", "10"]
     test_datasets:
       - name: "ild_edm_ttbar_full"
-        version: "1.0.0"
+        version: "1.2.0"
         splits: ["1", "2", "3", "4", "5", "6", "7", "8", "9", "10"]
       - name: "ild_edm_ww_fullhad_full"
-        version: "1.0.0"
+        version: "1.2.0"
         splits: ["1", "2", "3", "4", "5", "6", "7", "8", "9", "10"]
       - name: "ild_edm_qq_full"
-        version: "1.0.0"
+        version: "1.2.0"
         splits: ["1", "2", "3", "4", "5", "6", "7", "8", "9", "10"]
 
   # IDEA hit inputs: tracker hits (vertex, silicon wrapper and drift-chamber wire hits) and
@@ -1463,36 +1463,36 @@ models:
         batch_size: 1
         samples:
           - name: "idea_edm_ttbar_full"
-            version: "1.0.0"
+            version: "1.2.0"
             splits: ["1", "2", "3", "4", "5", "6", "7", "8", "9", "10"]
           - name: "idea_edm_ww_fullhad_full"
-            version: "1.0.0"
+            version: "1.2.0"
             splits: ["1", "2", "3", "4", "5", "6", "7", "8", "9", "10"]
           - name: "idea_edm_qq_full"
-            version: "1.0.0"
+            version: "1.2.0"
             splits: ["1", "2", "3", "4", "5", "6", "7", "8", "9", "10"]
     validation_datasets:
       physical:
         batch_size: 1
         samples:
           - name: "idea_edm_ttbar_full"
-            version: "1.0.0"
+            version: "1.2.0"
             splits: ["1", "2", "3", "4", "5", "6", "7", "8", "9", "10"]
           - name: "idea_edm_ww_fullhad_full"
-            version: "1.0.0"
+            version: "1.2.0"
             splits: ["1", "2", "3", "4", "5", "6", "7", "8", "9", "10"]
           - name: "idea_edm_qq_full"
-            version: "1.0.0"
+            version: "1.2.0"
             splits: ["1", "2", "3", "4", "5", "6", "7", "8", "9", "10"]
     test_datasets:
       - name: "idea_edm_ttbar_full"
-        version: "1.0.0"
+        version: "1.2.0"
         splits: ["1", "2", "3", "4", "5", "6", "7", "8", "9", "10"]
       - name: "idea_edm_ww_fullhad_full"
-        version: "1.0.0"
+        version: "1.2.0"
         splits: ["1", "2", "3", "4", "5", "6", "7", "8", "9", "10"]
       - name: "idea_edm_qq_full"
-        version: "1.0.0"
+        version: "1.2.0"
         splits: ["1", "2", "3", "4", "5", "6", "7", "8", "9", "10"]
 
   # CLIC Model
@@ -2074,16 +2074,16 @@ models:
         batch_size: 1
         samples:
           - name: "colliderml_ttbar_full"
-            version: "1.0.0"
+            version: "1.1.0"
             splits: ["1", "2", "3", "4", "5", "6", "7", "8", "9", "10"]
     validation_datasets:
       physical:
         batch_size: 1
         samples:
           - name: "colliderml_ttbar_full"
-            version: "1.0.0"
+            version: "1.1.0"
             splits: ["1", "2", "3", "4", "5", "6", "7", "8", "9", "10"]
     test_datasets:
       - name: "colliderml_ttbar_full"
-        version: "1.0.0"
+        version: "1.1.0"
         splits: ["1", "2", "3", "4", "5", "6", "7", "8", "9", "10"]
