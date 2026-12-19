@@ -4,9 +4,10 @@ import json
 import sys
 
 import awkward as ak
+import numpy as np
 import pytest
 
-from tests.validate_parquet import main
+from tests.validate_parquet import ENERGY, PID, ParquetValidator, main
 
 
 def test_help_lists_only_supported_options(monkeypatch, capsys):
@@ -82,3 +83,50 @@ def test_target_comparisons_use_the_gen_reference_with_pileup_when_present(tmp_p
     validator = ParquetValidator(tmp_path / "unused.parquet", "colliderml", None, tmp_path, save_plots=False)
     validator.data = ak.Array({f: [[[1.0, 0.0, 0.0, 1.0]]] if "jet" in f else [1.0] for f in fields})
     assert validator.gen_reference_fields() == expected
+
+
+@pytest.mark.parametrize(("detector", "status"), [("colliderml", "PASS"), ("clic", "FAIL")])
+def test_calorimeter_response_threshold_uses_em_particles_for_colliderml(tmp_path, detector, status):
+    validator = ParquetValidator("unused.parquet", detector, None, tmp_path, save_plots=False)
+    pdg = np.repeat([11, 22, 211, 130, 13], 100)
+    ratios = np.repeat([1.0, 1.0, 0.3, 0.4, 0.1], 100)
+
+    validator.gate_calorimeter_hit_energy(ratios, pdg)
+
+    (gate,) = validator.gates
+    assert gate.status == status
+    if detector == "colliderml":
+        assert gate.observed.startswith("n=200")
+        assert "charged hadrons" in gate.observed
+        assert "neutral hadrons" in gate.observed
+        assert "muons" in gate.observed
+
+
+@pytest.mark.parametrize(
+    ("detector", "status", "reference"),
+    [
+        ("colliderml", "PASS", "target_energy_accounting.source_energy"),
+        ("clic", "FAIL", "genjet+genmet"),
+    ],
+)
+def test_target_energy_closure_uses_measurable_truth_for_colliderml(tmp_path, detector, status, reference):
+    validator = ParquetValidator("unused.parquet", detector, None, tmp_path, save_plots=False)
+    track, cluster = np.zeros((2, 14))
+    track[PID], cluster[PID] = 211, 22
+    track[ENERGY], cluster[ENERGY] = 60, 39
+    validator.data = ak.Array(
+        {
+            "genjet": [[[10.0, 0.0, 0.0, 25.0]]],
+            "genmet": [10.0],
+            "ytarget_track": [[track.tolist()]],
+            "ytarget_cluster": [[cluster.tolist()]],
+            "target_energy_accounting": [[100.0, 0.0, 1.0, 99.0]],
+        }
+    )
+    validator.nev_used = 1
+
+    validator.gate_truth()
+
+    gate = next(gate for gate in validator.gates if gate.gate_id == "target_truth_energy")
+    assert gate.status == status
+    assert f"reference={reference}," in gate.observed

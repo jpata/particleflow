@@ -52,6 +52,7 @@ class TFDSDataSource:
         self.ds.dataset_info.name = tmp.name
         self.ds.dataset_info.features = tmp.features
         self.ds.dataset_info.config_name = tmp.config_name
+        self.event_candidates = (getattr(tmp, "metadata", None) or {}).get("ycand_layout") == "event_particles"
         self.sort = sort
         self.pad_to_multiple = pad_to_multiple
         self.feature_dim = feature_dim
@@ -96,6 +97,8 @@ class TFDSDataSource:
         ret["sample_name"] = ds_name
         ret["source_id"] = np.int64(dataset_source_id(ds_name))
         ret["input_type_id"] = np.int64(dataset_input_type_id(ds_name))
+        if self.event_candidates:
+            ret["ycand_event_particles"] = True
 
         if is_full_example(ret):
             # Training on full datasets uses the set output mode (MLPFConfig rejects other modes);
@@ -140,7 +143,8 @@ class TFDSDataSource:
         if self.sort:
             sortidx = np.argsort(ret["X"][:, 1])[::-1]
             ret["X"] = ret["X"][sortidx]
-            ret["ycand"] = ret["ycand"][sortidx]
+            if not self.event_candidates:
+                ret["ycand"] = ret["ycand"][sortidx]
             ret["ytarget"] = ret["ytarget"][sortidx]
             if "ylabel" in ret:
                 ret["ylabel"] = ret["ylabel"][sortidx]
@@ -150,7 +154,10 @@ class TFDSDataSource:
             current_len = ret["X"].shape[0]
             if current_len % self.pad_to_multiple != 0:
                 num_to_pad = self.pad_to_multiple - (current_len % self.pad_to_multiple)
-                for key_to_pad in ["X", "ycand", "ytarget", "ylabel"]:
+                element_keys = ["X", "ytarget", "ylabel"]
+                if not self.event_candidates:
+                    element_keys.append("ycand")
+                for key_to_pad in element_keys:
                     if key_to_pad in ret:  # Ensure key exists
                         array_to_pad = ret[key_to_pad]
                         pad_width = ((0, num_to_pad), (0, 0))  # Pad only the first axis
@@ -307,6 +314,7 @@ class PFBatch:
         self.ytarget_e_orig = kwargs.get("ytarget_e_orig", None)
         self.pythia = kwargs.get("pythia", None)
         self.ycand = kwargs.get("ycand", None)
+        self.ycand_event_particles = kwargs.get("ycand_event_particles")
         self.genmet = kwargs.get("genmet", None)
         self.genjets = kwargs.get("genjets", None)
         # gen reference including pileup (ColliderML TFDS >= 1.4.0, where genmet/genjets are the hard scatter only)
@@ -361,6 +369,8 @@ class Collater:
             if not all(key_to_get in inp for inp in inputs):
                 continue
             ret[key_to_get] = torch.stack([torch.as_tensor(inp[key_to_get]) for inp in inputs])
+        if "ycand" in ret and any(inp.get("ycand_event_particles", False) for inp in inputs):
+            ret["ycand_event_particles"] = torch.tensor([inp.get("ycand_event_particles", False) for inp in inputs])
         sample_names = tuple(inp["sample_name"] for inp in inputs) if self.include_sample_names else None
         return PFBatch(sample_names=sample_names, **ret)
 
@@ -915,7 +925,7 @@ def _stream_training_loader(physical_ds, world_size, rank, config):
     per_particle_keys = ["X", "ytarget"]
     if config.model.output_mode == OutputMode.SET:
         per_particle_keys.append("ytarget_set")
-    if any(sample_name.endswith("_full") for sample_name in physical_ds.samples):
+    if any(dataset_input_type_id(sample_name) == INPUT_TYPE_IDS["full"] for sample_name in physical_ds.samples):
         per_particle_keys.append("ylabel")
     _logger.info(f"Sequential training stream: {len(shards)} whole shards, {len(dataset)} events per rank, WebDAV={bool(config.train_webdav_url)}")
     worker_kwargs = dict(prefetch_factor=config.prefetch_factor, worker_init_fn=set_worker_sharing_strategy) if config.num_workers else {}
@@ -952,7 +962,7 @@ def get_interleaved_dataloaders(world_size, rank, config: MLPFConfig, use_cuda, 
                 samplers[split].append(loader.dataset)
                 continue
             train_fraction = _group_train_fraction(physical_ds, config) if split == "train" else 1.0
-            full_samples = {name for name in physical_ds.samples if name.endswith("_full")}
+            full_samples = {name for name in physical_ds.samples if dataset_input_type_id(name) == INPUT_TYPE_IDS["full"]}
             include_full_truth = split == "valid" and config.validation_particle_metrics
             for sample_name, sample in physical_ds.samples.items():
                 version = sample.version
