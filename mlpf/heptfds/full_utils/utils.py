@@ -150,11 +150,13 @@ def convert_event(event, detector=None):
     return example
 
 
-def generate_examples(files, detector=None, include_candidates=False):
+def generate_examples(files, detector=None, include_candidates=False, *, event_candidates=False):
     required = REQUIRED | set(OPTIONAL_EVENT_FIELDS.get(detector, ()))
-    oracle_candidates = include_candidates and detector == "idea"
+    oracle_candidates = include_candidates and detector == "idea" and not event_candidates
     candidate_fields = {"ycand_track", "ycand_cluster"}
-    if oracle_candidates:
+    if event_candidates:
+        required.update(("ycand", "event_id"))
+    elif oracle_candidates:
         required.update(("ytarget_track", "ytarget_cluster", "targetjet"))
     elif include_candidates:
         required.update(candidate_fields)
@@ -174,7 +176,10 @@ def generate_examples(files, detector=None, include_candidates=False):
             event = {name: data[name][index] for name in required}
             try:
                 example = convert_event(event, detector)
-                if oracle_candidates:
+                if event_candidates:
+                    example["ycand"] = matrix(event["ycand"], len(Y_FEATURES), "ycand")
+                    example["event_id"] = np.int64(ak.to_numpy(event["event_id"]).item())
+                elif oracle_candidates:
                     example["ycand"] = idea_candidates.get(index, empty_candidates)
                 elif include_candidates:
                     candidates = []
@@ -188,7 +193,8 @@ def generate_examples(files, detector=None, include_candidates=False):
                     example["ycand"] = np.concatenate(candidates)
             except ValueError as error:
                 raise ValueError(f"{filename}, event {index}: {error}") from error
-            yield f"{Path(filename).name}:{index}", example
+            key = str(example["event_id"]) if event_candidates else f"{Path(filename).name}:{index}"
+            yield key, example
 
 
 def split_files(manual_dir, config_name):

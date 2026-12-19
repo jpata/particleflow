@@ -108,7 +108,16 @@ from mlpf.model.validation_metrics import (
     validation_particle_collections,
 )
 from mlpf.utils import create_comet_experiment
-from mlpf.conf import INPUT_TYPE_LABELS, LRSchedule, MLPFConfig, OutputMode, SOURCE_LABELS, dataset_for_sample
+from mlpf.conf import (
+    INPUT_TYPE_IDS,
+    INPUT_TYPE_LABELS,
+    LRSchedule,
+    MLPFConfig,
+    OutputMode,
+    SOURCE_LABELS,
+    dataset_for_sample,
+    dataset_input_type_id,
+)
 from mlpf.jet_utils import get_jet_config
 
 from mlpf.model.benchmarking import active_benchmark, benchmark_phase, record_benchmark, record_phase
@@ -1185,7 +1194,7 @@ def evaluate(
         probe = ValidationCaloProbe(config.validation_linear_probe_max_events)
     group_losses = _GroupLossMeans(getattr(valid_loader, "names", []))
     metric_event_indices, particle_totals = _prepare_validation_particle_metrics(valid_loader, config, rank)
-    full_samples = [sample for sample in particle_totals if sample is not None and sample.endswith("_full")]
+    full_samples = [sample for sample in particle_totals if sample is not None and dataset_input_type_id(sample) == INPUT_TYPE_IDS["full"]]
     shared_particle_totals = _empty_particle_totals(full_samples, config) if full_samples else {}
     event_offset = 0
 
@@ -1470,7 +1479,7 @@ def _jet_validation_scalars(plot_metrics, sample):
     jet_ratios = plot_metrics["jet_ratio"]
     view = jet_ratios["jet_ratio_target_to_pred_pt"]
     values = {f"step/{sample}/jet_ratio/jet_ratio_target_to_pred_pt/{k}": view[k] for k in JET_VALIDATION_METRICS}
-    if sample.endswith("_full"):
+    if dataset_input_type_id(sample) == INPUT_TYPE_IDS["full"]:
         values.update({f"validation/view_truth/sample/{sample}/jet/{k}": view[k] for k in JET_VALIDATION_METRICS})
     if "jet_ratio_shared_truth_to_pred_pt" in jet_ratios:
         shared = jet_ratios["jet_ratio_shared_truth_to_pred_pt"]
@@ -1569,7 +1578,7 @@ def _run_validation_cycle(
             )
 
         # Log validation losses to TensorBoard
-        view_truth = any(sample.endswith("_full") for sample in _configured_sample_names(config, "valid"))
+        view_truth = any(dataset_input_type_id(sample) == INPUT_TYPE_IDS["full"] for sample in _configured_sample_names(config, "valid"))
         _log_validation_results_to_tensorboard(tensorboard_writer_valid, losses_valid_combined, step, view_truth=view_truth)
         _log_group_losses_to_tensorboard(tensorboard_writer_valid, losses_valid_group, step)
 
@@ -1808,7 +1817,7 @@ def train_all_steps(
     device_type = "cuda" if isinstance(rank, int) else "cpu"
     t0_initial = time.time()
     deadline = None if max_training_seconds is None else time.monotonic() + max_training_seconds
-    view_truth = any(sample.endswith("_full") for sample in _configured_sample_names(config, "train"))
+    view_truth = any(dataset_input_type_id(sample) == INPUT_TYPE_IDS["full"] for sample in _configured_sample_names(config, "train"))
 
     # Early stopping setup
     state = (resume_state or {}) if durable else {}
@@ -2053,7 +2062,7 @@ def run_test(rank, world_size, config: MLPFConfig, outdir, model, sample, testdi
 
     split_configs = config.test_dataset[sample].splits
     _logger.info(f"split_configs={split_configs}")
-    include_full_truth = sample.endswith("_full")
+    include_full_truth = dataset_input_type_id(sample) == INPUT_TYPE_IDS["full"]
 
     dataset = []
 

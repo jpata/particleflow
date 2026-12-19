@@ -152,7 +152,7 @@ def materialize_full_example(example, elements: Sequence[str] = DEFAULT_ELEMENTS
     return {
         "X": X,
         "ytarget": ytarget,
-        "ycand": np.zeros_like(ytarget),
+        "ycand": example["ycand"] if example.get("ycand_event_particles", False) else np.zeros_like(ytarget),
         "ylabel": ylabel,
         "ytarget_set": ytarget_set,
     }

@@ -67,6 +67,45 @@ def test_cluster_alignment_uses_position_instead_of_stored_angles(tmp_path):
     assert v.alignment_metrics["cluster"]["all"]["median_delta_r"] == pytest.approx(0.0, abs=1e-12)
 
 
+@pytest.mark.parametrize(("detector", "status", "group"), [("colliderml", "PASS", "pt_ge_1"), ("clic", "FAIL", "all")])
+def test_cluster_direction_gate_population(tmp_path, detector, status, group):
+    v = make_validator(tmp_path, "cluster", angles=(0.0, 0.0, 0.0), target_angles=(0.0, 1.0, 1.0))
+    v.detector = detector
+    data = ak.to_list(v.data)
+    for row in data[0]["ytarget_cluster"][1:]:
+        row[2] = 0.5
+    v.data = ak.Array(data)
+
+    v.gate_element_target_alignment()
+
+    assert v.gates[1].status == status
+    assert v.alignment_metrics["cluster"]["gate_group"] == group
+    assert v.alignment_metrics["cluster"]["all"]["fraction_aligned"] == pytest.approx(1 / 3)
+    assert v.alignment_metrics["cluster"]["pt_ge_1"]["fraction_aligned"] == 1
+
+
+@pytest.mark.parametrize(("position", "membership", "status"), [
+    (1150.005, [0, 0, -1], "PASS"),
+    (1150.02, [0, 0, -1], "FAIL"),
+    (1150.0, [0, 1, -1], "FAIL"),
+])
+def test_colliderml_centroid_uses_energy_and_cluster_membership(tmp_path, position, membership, status):
+    v = make_validator(tmp_path, "cluster", angles=(0.0,))
+    data = ak.to_list(v.data)
+    data[0]["X_cluster"][0][6] = position
+    hits = np.zeros((3, 15))
+    hits[:, 5] = [1, 3, 100]
+    hits[:, 6] = [1000, 1200, 9000]
+    data[0]["X_hit_calo"] = hits.tolist()
+    data[0]["hit_to_cluster"] = membership
+    v.data = ak.Array(data)
+
+    v.gate_colliderml_cluster_centroids()
+
+    assert v.gates[0].gate_id == "hit_cluster_positions"
+    assert v.gates[0].status == status
+
+
 @pytest.mark.parametrize("position", [[0, 0, 0], [0, 0, 1000], [float("nan"), 0, 0], [1000, 0, float("inf")]])
 def test_invalid_cluster_position_fails(tmp_path, position):
     v = make_validator(tmp_path, "cluster", angles=(0.0,))
