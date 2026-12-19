@@ -93,7 +93,7 @@ def test_calorimeter_response_threshold_uses_em_particles_for_colliderml(tmp_pat
 
     validator.gate_calorimeter_hit_energy(ratios, pdg)
 
-    gate, = validator.gates
+    (gate,) = validator.gates
     assert gate.status == status
     if detector == "colliderml":
         assert gate.observed.startswith("n=200")
@@ -102,22 +102,27 @@ def test_calorimeter_response_threshold_uses_em_particles_for_colliderml(tmp_pat
         assert "muons" in gate.observed
 
 
-@pytest.mark.parametrize(("detector", "status", "reference"), [
-    ("colliderml", "PASS", "target_energy_accounting.source_energy"),
-    ("clic", "FAIL", "genjet+genmet"),
-])
+@pytest.mark.parametrize(
+    ("detector", "status", "reference"),
+    [
+        ("colliderml", "PASS", "target_energy_accounting.source_energy"),
+        ("clic", "FAIL", "genjet+genmet"),
+    ],
+)
 def test_target_energy_closure_uses_measurable_truth_for_colliderml(tmp_path, detector, status, reference):
     validator = ParquetValidator("unused.parquet", detector, None, tmp_path, save_plots=False)
     track, cluster = np.zeros((2, 14))
     track[PID], cluster[PID] = 211, 22
     track[ENERGY], cluster[ENERGY] = 60, 39
-    validator.data = ak.Array({
-        "genjet": [[[10.0, 0.0, 0.0, 25.0]]],
-        "genmet": [10.0],
-        "ytarget_track": [[track.tolist()]],
-        "ytarget_cluster": [[cluster.tolist()]],
-        "target_energy_accounting": [[100.0, 0.0, 1.0, 99.0]],
-    })
+    validator.data = ak.Array(
+        {
+            "genjet": [[[10.0, 0.0, 0.0, 25.0]]],
+            "genmet": [10.0],
+            "ytarget_track": [[track.tolist()]],
+            "ytarget_cluster": [[cluster.tolist()]],
+            "target_energy_accounting": [[100.0, 0.0, 1.0, 99.0]],
+        }
+    )
     validator.nev_used = 1
 
     validator.gate_truth()

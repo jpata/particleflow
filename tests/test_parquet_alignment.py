@@ -84,11 +84,14 @@ def test_cluster_direction_gate_population(tmp_path, detector, status, group):
     assert v.alignment_metrics["cluster"]["pt_ge_1"]["fraction_aligned"] == 1
 
 
-@pytest.mark.parametrize(("position", "membership", "status"), [
-    (1150.005, [0, 0, -1], "PASS"),
-    (1150.02, [0, 0, -1], "FAIL"),
-    (1150.0, [0, 1, -1], "FAIL"),
-])
+@pytest.mark.parametrize(
+    ("position", "membership", "status"),
+    [
+        (1150.005, [0, 0, -1], "PASS"),
+        (1150.02, [0, 0, -1], "FAIL"),
+        (1150.0, [0, 1, -1], "FAIL"),
+    ],
+)
 def test_colliderml_centroid_uses_energy_and_cluster_membership(tmp_path, position, membership, status):
     v = make_validator(tmp_path, "cluster", angles=(0.0,))
     data = ak.to_list(v.data)

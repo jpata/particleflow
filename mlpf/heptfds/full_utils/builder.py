@@ -123,9 +123,7 @@ class FullBuilder(tfds.core.GeneratorBasedBuilder, skip_registration=True):
         return {name: self._generate_examples(files) for name, files in split_files(dl_manager.manual_dir, self.builder_config.name).items()}
 
     def _generate_examples(self, files):
-        yield from generate_examples(
-            files, self.DETECTOR, include_candidates=self.has_candidates, event_candidates=self.EVENT_CANDIDATES
-        )
+        yield from generate_examples(files, self.DETECTOR, include_candidates=self.has_candidates, event_candidates=self.EVENT_CANDIDATES)
 
     @property
     def has_candidates(self):

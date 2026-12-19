@@ -94,9 +94,7 @@ def prepare_events(fn: Path, *, event_candidates: bool = False):
         y_track = ak.to_numpy(ret["ytarget_track"][iev])
         y_cluster = ak.to_numpy(ret["ytarget_cluster"][iev])
 
-        if not event_candidates and (
-            (X_track.shape[0] == 0 and X_cluster.shape[0] == 0) or (y_track.shape[0] == 0 and y_cluster.shape[0] == 0)
-        ):
+        if not event_candidates and ((X_track.shape[0] == 0 and X_cluster.shape[0] == 0) or (y_track.shape[0] == 0 and y_cluster.shape[0] == 0)):
             continue
 
         X_track = _normalize_matrix(X_track, N_X_FEATURES)

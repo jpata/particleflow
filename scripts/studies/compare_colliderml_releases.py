@@ -19,8 +19,19 @@ HF_REPO = "CERN/ColliderML-Release-1"
 LEGACY_TABLES = ("particles", "tracks", "calo_hits", "tracker_hits")
 SHARD = "train-00000-of-01000.parquet"
 COLS = (
-    "event_id", "X_track", "X_cluster", "X_hit_calo", "ylabel_hit_calo", "ylabel_cluster",
-    "target_particles", "ytarget_cluster", "ytarget_track", "genmet", "genjet", "targetjet", "target_energy_accounting",
+    "event_id",
+    "X_track",
+    "X_cluster",
+    "X_hit_calo",
+    "ylabel_hit_calo",
+    "ylabel_cluster",
+    "target_particles",
+    "ytarget_cluster",
+    "ytarget_track",
+    "genmet",
+    "genjet",
+    "targetjet",
+    "target_energy_accounting",
 )
 
 
@@ -34,10 +45,7 @@ def release1_source_ok(path):
 
 def prepare_release1(workspace, revision):
     directory = workspace / "release1" / revision
-    urls = {
-        name: f"https://huggingface.co/datasets/{HF_REPO}/resolve/{revision}/data/ttbar_pu0_{name}/{SHARD}"
-        for name in LEGACY_TABLES
-    }
+    urls = {name: f"https://huggingface.co/datasets/{HF_REPO}/resolve/{revision}/data/ttbar_pu0_{name}/{SHARD}" for name in LEGACY_TABLES}
     paths = {name: directory / name / SHARD for name in urls}
     for name, path in paths.items():
         path.parent.mkdir(parents=True, exist_ok=True)
@@ -80,9 +88,7 @@ def position_residuals(cells, cell_pn, hit_counts, clusters, cluster_labels):
         if pn > 0 and pn < len(hit_counts) and hit_counts[pn] >= 5:
             representative[pn] = index
     pns = list(representative)
-    positions = np.column_stack([
-        np.bincount(cell_pn, weights=cells[:, col], minlength=len(hit_counts)) for col in (6, 7, 8)
-    ])
+    positions = np.column_stack([np.bincount(cell_pn, weights=cells[:, col], minlength=len(hit_counts)) for col in (6, 7, 8)])
     cluster_rows = list(representative.values())
     return np.linalg.norm(positions[pns] / hit_counts[pns, None] - clusters[cluster_rows, 6:9], axis=1)
 
@@ -94,8 +100,17 @@ def collect_metrics(path):
         for event in ak.from_arrow(batch):
             event_ids.append(int(event["event_id"]))
             tracks, clusters, calo, hit_labels, cluster_labels, truth, track_y, cluster_y = (
-                ak.to_numpy(event[name]) for name in
-                ("X_track", "X_cluster", "X_hit_calo", "ylabel_hit_calo", "ylabel_cluster", "target_particles", "ytarget_track", "ytarget_cluster")
+                ak.to_numpy(event[name])
+                for name in (
+                    "X_track",
+                    "X_cluster",
+                    "X_hit_calo",
+                    "ylabel_hit_calo",
+                    "ylabel_cluster",
+                    "target_particles",
+                    "ytarget_track",
+                    "ytarget_cluster",
+                )
             )
             calo_pn = hit_labels[:, 0].astype(np.int64)
             truth_pn = truth[:, 13].astype(np.int64)
@@ -115,15 +130,25 @@ def collect_metrics(path):
             jet = np.asarray(ak.to_numpy(event["genjet"]))
             target_jet = np.asarray(ak.to_numpy(event["targetjet"]))
             values = {
-                "tracks": len(tracks), "cells": len(calo), "clusters": len(clusters),
-                "track_pt": tracks[:, 1], "cell_energy": calo[:, 5], "cluster_energy": clusters[:, 5],
-                "truth_particles": len(truth), "assigned_particles": int(assigned.sum() + np.count_nonzero(track_y[:, 0])),
+                "tracks": len(tracks),
+                "cells": len(calo),
+                "clusters": len(clusters),
+                "track_pt": tracks[:, 1],
+                "cell_energy": calo[:, 5],
+                "cluster_energy": clusters[:, 5],
+                "truth_particles": len(truth),
+                "assigned_particles": int(assigned.sum() + np.count_nonzero(track_y[:, 0])),
                 "target_pt": np.concatenate((track_y[track_y[:, 0] > 0, 2], target[:, 2])),
-                "genmet": float(event["genmet"]), "leading_gen_jet": jet[:, 0].max(initial=0),
+                "genmet": float(event["genmet"]),
+                "leading_gen_jet": jet[:, 0].max(initial=0),
                 "leading_target_jet": target_jet[:, 0].max(initial=0),
-                "response": response, "response_em": response[np.isin(pdg, [11, 22])],
-                "response_charged": response[pdg == 211], "response_neutral": response[pdg == 130],
-                "dr": dr, "dr_pt1": dr[target[:, 2] >= 1], "dr_pt5": dr[target[:, 2] >= 5],
+                "response": response,
+                "response_em": response[np.isin(pdg, [11, 22])],
+                "response_charged": response[pdg == 211],
+                "response_neutral": response[pdg == 130],
+                "dr": dr,
+                "dr_pt1": dr[target[:, 2] >= 1],
+                "dr_pt5": dr[target[:, 2] >= 5],
                 "hit_cluster_distance": position_residuals(calo, calo_pn, count, clusters, cluster_labels),
                 "event_energy_deviation": abs(assigned_energy - source_energy) / source_energy if source_energy > 0 else np.nan,
             }
@@ -153,32 +178,47 @@ def write_plots(releases, output_dir):
     response_bins = log_bins(0.04, 4)
     direction_bins = log_bins(0.001, 5)
     figures = [
-        ("detector_inputs", "Detector inputs", 3, (
-            ("tracks", "Reconstructed tracks per event", linear_bins(0, 240), ()),
-            ("cells", "Calorimeter cells per event", log_bins(2000, 120000), ()),
-            ("clusters", "CLUE clusters per event", log_bins(60, 12000), ()),
-            ("track_pt", "Track transverse momentum [GeV]", log_bins(0.02, 200), ()),
-            ("cell_energy", "Reconstructed cell energy [GeV]", log_bins(0.00001, 50), ()),
-            ("cluster_energy", "CLUE cluster energy [GeV]", log_bins(0.001, 300), ()),
-        )),
-        ("targets_jets_met", "Targets, jets and MET", 3, (
-            ("truth_particles", "Full-view truth particles per event", linear_bins(0, 650), ()),
-            ("assigned_particles", "Assigned PF targets per event", linear_bins(0, 650), ()),
-            ("target_pt", "Assigned target transverse momentum [GeV]", log_bins(0.02, 200), ()),
-            ("genmet", "Generator-reference MET [GeV]", log_bins(1, 600), ()),
-            ("leading_gen_jet", "Leading generator jet transverse momentum [GeV]", log_bins(5, 1000), ()),
-            ("leading_target_jet", "Leading target jet transverse momentum [GeV]", log_bins(5, 1000), ()),
-        )),
-        ("validation_distributions", "Validation distributions", 4, (
-            ("response", "All particles · hit energy / truth energy", response_bins, (0.5, 2.0)),
-            ("response_em", "Electrons and photons · hit energy / truth energy", response_bins, (0.5, 2.0)),
-            ("response_charged", "Charged hadrons · hit energy / truth energy", response_bins, (0.5, 2.0)),
-            ("response_neutral", "Neutral hadrons · hit energy / truth energy", response_bins, (0.5, 2.0)),
-            ("dr", r"All PF targets · cluster-to-target $\Delta R$", direction_bins, (0.3,)),
-            ("dr_pt1", r"PF targets with $p_T\geq1$ GeV · cluster-to-target $\Delta R$", direction_bins, (0.3,)),
-            ("hit_cluster_distance", "Mean truth-owned hits to leading cluster [mm]", log_bins(1, 9000), (500.0,)),
-            ("event_energy_deviation", "Absolute PF energy difference / measurable truth", log_bins(0.0001, 0.8), (0.1,)),
-        )),
+        (
+            "detector_inputs",
+            "Detector inputs",
+            3,
+            (
+                ("tracks", "Reconstructed tracks per event", linear_bins(0, 240), ()),
+                ("cells", "Calorimeter cells per event", log_bins(2000, 120000), ()),
+                ("clusters", "CLUE clusters per event", log_bins(60, 12000), ()),
+                ("track_pt", "Track transverse momentum [GeV]", log_bins(0.02, 200), ()),
+                ("cell_energy", "Reconstructed cell energy [GeV]", log_bins(0.00001, 50), ()),
+                ("cluster_energy", "CLUE cluster energy [GeV]", log_bins(0.001, 300), ()),
+            ),
+        ),
+        (
+            "targets_jets_met",
+            "Targets, jets and MET",
+            3,
+            (
+                ("truth_particles", "Full-view truth particles per event", linear_bins(0, 650), ()),
+                ("assigned_particles", "Assigned PF targets per event", linear_bins(0, 650), ()),
+                ("target_pt", "Assigned target transverse momentum [GeV]", log_bins(0.02, 200), ()),
+                ("genmet", "Generator-reference MET [GeV]", log_bins(1, 600), ()),
+                ("leading_gen_jet", "Leading generator jet transverse momentum [GeV]", log_bins(5, 1000), ()),
+                ("leading_target_jet", "Leading target jet transverse momentum [GeV]", log_bins(5, 1000), ()),
+            ),
+        ),
+        (
+            "validation_distributions",
+            "Validation distributions",
+            4,
+            (
+                ("response", "All particles · hit energy / truth energy", response_bins, (0.5, 2.0)),
+                ("response_em", "Electrons and photons · hit energy / truth energy", response_bins, (0.5, 2.0)),
+                ("response_charged", "Charged hadrons · hit energy / truth energy", response_bins, (0.5, 2.0)),
+                ("response_neutral", "Neutral hadrons · hit energy / truth energy", response_bins, (0.5, 2.0)),
+                ("dr", r"All PF targets · cluster-to-target $\Delta R$", direction_bins, (0.3,)),
+                ("dr_pt1", r"PF targets with $p_T\geq1$ GeV · cluster-to-target $\Delta R$", direction_bins, (0.3,)),
+                ("hit_cluster_distance", "Mean truth-owned hits to leading cluster [mm]", log_bins(1, 9000), (500.0,)),
+                ("event_energy_deviation", "Absolute PF energy difference / measurable truth", log_bins(0.0001, 0.8), (0.1,)),
+            ),
+        ),
     ]
     palette = (("#126782", "-"), ("#bd5425", "--"))
     output_dir.mkdir(parents=True, exist_ok=True)
@@ -190,8 +230,14 @@ def write_plots(releases, output_dir):
                 for (release, (series, provenance)), (color, style) in zip(releases.items(), palette, strict=True):
                     values = series.get(name, np.empty(0))
                     counts = np.histogram(np.clip(values, bins[0], bins[-1]), bins=bins)[0]
-                    ax.stairs(counts / counts.sum() if counts.sum() else counts, bins,
-                              color=color, linestyle=style, linewidth=1.8, label=f"{release} ({provenance['events']:,} events)")
+                    ax.stairs(
+                        counts / counts.sum() if counts.sum() else counts,
+                        bins,
+                        color=color,
+                        linestyle=style,
+                        linewidth=1.8,
+                        label=f"{release} ({provenance['events']:,} events)",
+                    )
                 if bins[0] > 0 and np.allclose(bins[1:] / bins[:-1], bins[1] / bins[0]):
                     ax.set_xscale("log")
                 for cut in cuts:
@@ -208,14 +254,17 @@ def write_plots(releases, output_dir):
 
 
 def summarize(metrics):
-    summary = {name: {"entries": len(values), "median": float(np.median(values)), "p90": float(np.quantile(values, .9))}
-               for name, values in metrics.items() if len(values)}
+    summary = {
+        name: {"entries": len(values), "median": float(np.median(values)), "p90": float(np.quantile(values, 0.9))}
+        for name, values in metrics.items()
+        if len(values)
+    }
     for name in summary:
         values = metrics[name]
         if name.startswith("response"):
-            summary[name]["fraction_in_0.5_to_2"] = float(np.mean((values >= .5) & (values <= 2)))
+            summary[name]["fraction_in_0.5_to_2"] = float(np.mean((values >= 0.5) & (values <= 2)))
         if name.startswith("dr"):
-            summary[name]["fraction_below_0.3"] = float(np.mean(values < .3))
+            summary[name]["fraction_below_0.3"] = float(np.mean(values < 0.3))
     if "hit_cluster_distance" in summary:
         summary["hit_cluster_distance"]["fraction_below_500_mm"] = float(np.mean(metrics["hit_cluster_distance"] < 500))
     return summary
@@ -231,9 +280,7 @@ def main():
     if not re.fullmatch(r"[0-9a-f]{40}", args.revision):
         parser.error("--revision must be a 40-character Hugging Face commit")
     releases = {}
-    for label, prepare, source in (
-        ("Release 1", prepare_release1, args.revision), ("v23", prepare_v23, args.v23_manifest)
-    ):
+    for label, prepare, source in (("Release 1", prepare_release1, args.revision), ("v23", prepare_v23, args.v23_manifest)):
         print(f"Preparing {label}", flush=True)
         path, provenance = prepare(args.workspace, source)
         metrics, counts = collect_metrics(path)

@@ -38,9 +38,7 @@ def pfo_candidates(pfos: ak.Record) -> np.ndarray:
     phi = np.arctan2(py, px)
     eta = np.arcsinh(pz.astype(np.float64) / np.maximum(pt, 1e-12))
     candidates = np.zeros((len(ids), len(Y_FEATURES)), dtype=np.float32)
-    candidates[:, 0] = [
-        CLASS_LABELS.index(map_pdgid_to_candid(abs(int(code)) or 211, q)) for code, q in zip(pdg, charge, strict=True)
-    ]
+    candidates[:, 0] = [CLASS_LABELS.index(map_pdgid_to_candid(abs(int(code)) or 211, q)) for code, q in zip(pdg, charge, strict=True)]
     candidates[:, 1:7] = np.column_stack((charge, pt, eta, np.sin(phi), np.cos(phi), energy))
     candidates[:, Y_FEATURES.index("jet_idx")] = -1
     candidates[:, Y_FEATURES.index("particle_number")] = np.arange(1, len(ids) + 1)

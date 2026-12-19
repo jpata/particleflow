@@ -62,7 +62,5 @@ class CollidermlTtbarNopuPfV23(V23Inputs, CollidermlTtbarNopuPf):
 class CollidermlTtbarFullV23(V23Inputs, CollidermlTtbarFull):
     VERSION = tfds.core.Version(TFDS_VERSION)
     RELEASE_NOTES = V23_RELEASE_NOTES
-    DESCRIPTION = (
-        "ColliderML v23 ttbar with no pileup. Tracks, CLUE clusters, raw hits, per-element truth labels and the NERSC PFO baseline."
-    )
+    DESCRIPTION = "ColliderML v23 ttbar with no pileup. Tracks, CLUE clusters, raw hits, per-element truth labels and the NERSC PFO baseline."
     EVENT_CANDIDATES = True

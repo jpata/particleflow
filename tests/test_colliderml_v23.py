@@ -74,8 +74,16 @@ def test_corrected_stage_uses_its_own_receipt(tmp_path, monkeypatch):
     old_receipt = pilot / "config-1.json"
     old_receipt.write_text("{}")
     args = SimpleNamespace(
-        workspace=tmp_path, pilot=True, config=1, pilot_events=2, batch_ranges=3, workers=1,
-        dry_run=False, validate_pilot=False, prune_parquet=False, tfds_scratch=None,
+        workspace=tmp_path,
+        pilot=True,
+        config=1,
+        pilot_events=2,
+        batch_ranges=3,
+        workers=1,
+        dry_run=False,
+        validate_pilot=False,
+        prune_parquet=False,
+        tfds_scratch=None,
     )
     manifest = {"ranges": [range_name(index) for index in range(N_RANGES)]}
     converted_dirs = []

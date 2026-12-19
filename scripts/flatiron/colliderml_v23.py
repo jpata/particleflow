@@ -45,22 +45,23 @@ def remote_manifest():
                 "--location",
                 "--silent",
                 "--show-error",
-                "--connect-timeout", "15",
-                "--max-time", "45",
-                "--retry", "4",
-                "--retry-max-time", "180",
-                "--max-filesize", "2000000",
+                "--connect-timeout",
+                "15",
+                "--max-time",
+                "45",
+                "--retry",
+                "4",
+                "--retry-max-time",
+                "180",
+                "--max-filesize",
+                "2000000",
                 url,
             ],
             text=True,
         )
         prefix = f"hard_scatter.ttbar.v23.{table.replace('/', '.')}.events"
         pattern = re.compile(rf"{re.escape(prefix)}(\d{{7}}-\d{{7}})\.parquet")
-        files = [
-            (match[1], link)
-            for link in re.findall(r'href="([^"]+)"', listing)
-            if (match := pattern.fullmatch(link))
-        ]
+        files = [(match[1], link) for link in re.findall(r'href="([^"]+)"', listing) if (match := pattern.fullmatch(link))]
         if len(files) != N_RANGES or {key for key, _ in files} != ranges.keys():
             raise ValueError(f"{url}: expected exactly the {N_RANGES} v23 event ranges")
         for key, filename in files:
@@ -102,11 +103,7 @@ def usable_input(path, table):
     except (FileNotFoundError, OSError, ValueError):
         return False
     tags = metadata.metadata or {}
-    return (
-        metadata.num_rows == EVENTS_PER_RANGE
-        and tags.get(b"schema_version") == SOURCE_SCHEMA
-        and tags.get(b"table") == table.encode()
-    )
+    return metadata.num_rows == EVENTS_PER_RANGE and tags.get(b"schema_version") == SOURCE_SCHEMA and tags.get(b"table") == table.encode()
 
 
 def download(url, destination, table):
@@ -123,13 +120,20 @@ def download_parquet(url, destination, is_usable):
         "--location",
         "--silent",
         "--show-error",
-        "--connect-timeout", "20",
-        "--speed-limit", "1024",
-        "--speed-time", "90",
-        "--limit-rate", "110M",
-        "--continue-at", "-",
-        "--output", str(partial),
-        "--write-out", "%{http_code}",
+        "--connect-timeout",
+        "20",
+        "--speed-limit",
+        "1024",
+        "--speed-time",
+        "90",
+        "--limit-rate",
+        "110M",
+        "--continue-at",
+        "-",
+        "--output",
+        str(partial),
+        "--write-out",
+        "%{http_code}",
         url,
     ]
     delay = 5
@@ -265,11 +269,7 @@ def build_views(root, output_dir, config, selected, event_limit, metadata, tfds_
 
     from mlpf.heptfds.colliderml_utils.v23 import SPLIT_MANIFEST, CollidermlTtbarFullV23, CollidermlTtbarNopuPfV23
 
-    if not all(
-        converted_ok(converted_path(output_dir, key), key, event_limit, metadata)
-        for keys in selected.values()
-        for key in keys
-    ):
+    if not all(converted_ok(converted_path(output_dir, key), key, event_limit, metadata) for keys in selected.values() for key in keys):
         raise ValueError("Converted Parquet does not cover the complete config manifest")
     split_files = {split: [converted_path(output_dir, key).name for key in keys] for split, keys in selected.items()}
     write_json(output_dir / SPLIT_MANIFEST, split_files)
@@ -354,9 +354,12 @@ def run_stage(args, manifest):
             [
                 sys.executable,
                 "tests/validate_parquet.py",
-                "--input", str(output_dir),
-                "--detector", "colliderml",
-                "--plots-dir", str(build_dir / "validation"),
+                "--input",
+                str(output_dir),
+                "--detector",
+                "colliderml",
+                "--plots-dir",
+                str(build_dir / "validation"),
             ],
             check=True,
         )

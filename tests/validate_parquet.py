@@ -1827,10 +1827,7 @@ class ParquetValidator:
             )
         else:
             status = "PASS" if ok else "FAIL"
-            expectation = (
-                f"Per-event {xlabel} median < "
-                f"{THRESHOLDS['g3_median']} and 90th percentile < {THRESHOLDS['g3_p90']}."
-            )
+            expectation = f"Per-event {xlabel} median < " f"{THRESHOLDS['g3_median']} and 90th percentile < {THRESHOLDS['g3_p90']}."
         observed = f"median={np.median(rel):.4f}, p90={np.percentile(rel, 90):.4f}" if len(rel) else "no positive truth-energy measurements"
         gate = self.add_gate(
             "target_truth_energy",
