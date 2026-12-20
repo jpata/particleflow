@@ -28,6 +28,7 @@ PLATFORM_OVERRIDE_KEYS = {
     "dtype",
     "max_open_readers",
     "model.attention.use_flash_attn_varlen",
+    "model.attention_backend",
     "num_workers",
     "prefetch_factor",
 }

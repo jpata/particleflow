@@ -9,23 +9,13 @@ from torch import nn
 from torch.nn.attention import SDPBackend, sdpa_kernel
 from torch.nn import functional as F
 
+from mlpf.model import varlen_attention
 from mlpf.model.quantization import Int8Linear, int8_linear
 from mlpf.model.tracker_group_readout import SUMMARY_DIM, tracker_group_geometry
 from mlpf.model.tracker_momentum_readout import (
     TrackerMomentumReadout,
     pool_hit_associations,
 )
-
-try:
-    from torch.nn.attention.varlen import varlen_attn as torch_varlen_attn
-except ImportError:
-    torch_varlen_attn = None
-
-try:
-    from flash_attn import flash_attn_varlen_func
-except (ImportError, OSError):
-    flash_attn_varlen_func = None
-
 
 PredictionTensors = tuple[torch.Tensor, torch.Tensor, torch.Tensor, torch.Tensor]
 
@@ -85,24 +75,18 @@ def _streaming_attention(query, key, value, dropout_p=0.0, query_chunk_size=128,
     return torch.cat(outputs, dim=-2)
 
 
-@torch.compiler.disable
-def _flash_attn_varlen_eager(*args, **kwargs):
-    # ROCm's custom op has a fake registration incompatible with torch.compile.
-    return flash_attn_varlen_func(*args, **kwargs)
-
-
 @functools.lru_cache(maxsize=None)
 def _supports_flash_attention(device_index):
     """FlashAttention needs an Ampere or newer NVIDIA GPU (compute capability 8.0); ROCm builds bring their own kernel."""
     return torch.version.hip is not None or torch.cuda.get_device_capability(device_index)[0] >= 8
 
 
-def _flash_multihead_attention(module, queries, memory, memory_mask=None, *, use_flash=True):
+def _flash_multihead_attention(module, queries, memory, memory_mask=None, *, use_flash=True, attention_backend="auto"):
     """Global cross/self attention with optional packed FlashAttention.
 
-    GPU execution uses packed variable-length FlashAttention. PyTorch's native
-    kernel handles zero dropout on NVIDIA; the optional external library retains
-    dropout and ROCm support. The streaming fallback
+    GPU execution uses packed variable-length FlashAttention, with the kernel chosen by ``attention_backend`` (see
+    mlpf.model.varlen_attention: by default PyTorch's built-in kernel for zero dropout on NVIDIA, the optional
+    flash-attn library for dropout and ROCm). The streaming fallback
     keeps CPU tests and inference bounded too, and runs on GPUs older than
     Ampere, which FlashAttention does not support; it is not the production kernel.
     """
@@ -159,16 +143,13 @@ def _flash_multihead_attention(module, queries, memory, memory_mask=None, *, use
                 int(lengths.max().item()),
             )
             dropout_p = module.dropout if module.training else 0.0
-            if torch_varlen_attn is not None and torch.version.hip is None and dropout_p == 0.0:
-                attention_output = torch_varlen_attn(*packed_args)
-            else:
-                if flash_attn_varlen_func is None:
-                    raise RuntimeError(
-                        "Set decoder needs PyTorch native varlen attention on NVIDIA with zero dropout, "
-                        "or the optional flash-attn library for dropout/ROCm."
-                    )
-                flash_attn_varlen = _flash_attn_varlen_eager if torch.version.hip is not None else flash_attn_varlen_func
-                attention_output = flash_attn_varlen(*packed_args, dropout_p=dropout_p, causal=False)
+            backend = varlen_attention.select_backend(attention_backend, queries.device, dropout_p)
+            if backend is None:
+                raise RuntimeError(
+                    "Set decoder needs PyTorch native varlen attention on NVIDIA with zero dropout, "
+                    "or the optional flash-attn library for dropout/ROCm."
+                )
+            attention_output = varlen_attention.varlen_attention(backend, *packed_args, dropout_p=dropout_p)
             attention_output = attention_output.reshape(batch_size, num_queries, num_heads, head_dim)
             attention_output = attention_output.masked_fill(empty_events[:, None, None, None], 0)
     else:
@@ -190,9 +171,10 @@ def _flash_multihead_attention(module, queries, memory, memory_mask=None, *, use
 class ParticleSetDecoderLayer(nn.Module):
     """Pre-norm particle-query decoder layer using global attention."""
 
-    def __init__(self, embedding_dim, num_heads, ffn_dim, dropout=0.0, *, use_flash=True):
+    def __init__(self, embedding_dim, num_heads, ffn_dim, dropout=0.0, *, use_flash=True, attention_backend="auto"):
         super().__init__()
         self.use_flash = use_flash
+        self.attention_backend = attention_backend
         self.query_norm = nn.LayerNorm(embedding_dim)
         self.memory_norm = nn.LayerNorm(embedding_dim)
         # Keep the standard parameter layout so existing decoder checkpoints load.
@@ -217,10 +199,14 @@ class ParticleSetDecoderLayer(nn.Module):
     ):
         cross_queries = self.query_norm(slots)
         normalized_memory = self.memory_norm(memory)
-        slots = slots + _flash_multihead_attention(self.cross_attention, cross_queries, normalized_memory, memory_mask, use_flash=self.use_flash)
+        slots = slots + _flash_multihead_attention(
+            self.cross_attention, cross_queries, normalized_memory, memory_mask, use_flash=self.use_flash, attention_backend=self.attention_backend
+        )
 
         normalized_slots = self.self_norm(slots)
-        slots = slots + _flash_multihead_attention(self.self_attention, normalized_slots, normalized_slots, use_flash=self.use_flash)
+        slots = slots + _flash_multihead_attention(
+            self.self_attention, normalized_slots, normalized_slots, use_flash=self.use_flash, attention_backend=self.attention_backend
+        )
         return slots + self.ffn(self.ffn_norm(slots))
 
 
@@ -270,7 +256,9 @@ class SectorizedParticleSetDecoderLayer(ParticleSetDecoderLayer):
                     hit_indices = valid_hits[nearest : nearest + 1]
                 event_queries = cross_queries[event_idx : event_idx + 1, slot_indices]
                 event_memory = normalized_memory[event_idx : event_idx + 1, hit_indices]
-                sector_output = _flash_multihead_attention(self.cross_attention, event_queries, event_memory)
+                sector_output = _flash_multihead_attention(
+                    self.cross_attention, event_queries, event_memory, attention_backend=self.attention_backend
+                )
                 sector_indices.append(slot_indices)
                 sector_outputs.append(sector_output.squeeze(0))
             if sector_outputs:
@@ -289,7 +277,7 @@ class SectorizedParticleSetDecoderLayer(ParticleSetDecoderLayer):
                 if slot_indices.numel() == 0:
                     continue
                 sector_slots = normalized_slots[event_idx : event_idx + 1, slot_indices]
-                sector_output = _flash_multihead_attention(self.self_attention, sector_slots, sector_slots)
+                sector_output = _flash_multihead_attention(self.self_attention, sector_slots, sector_slots, attention_backend=self.attention_backend)
                 sector_indices.append(slot_indices)
                 sector_outputs.append(sector_output.squeeze(0))
             self_outputs.append(torch.cat(sector_outputs)[torch.argsort(torch.cat(sector_indices))])
@@ -302,8 +290,10 @@ class ParticleSetDecoder(nn.Module):
 
     AGGREGATE_FEATURE_DIM = 8
 
-    def __init__(self, embedding_dim, num_classes, config):
+    def __init__(self, embedding_dim, num_classes, config, attention_backend="auto"):
+        """``attention_backend``: packed attention kernel (mlpf.model.varlen_attention), shared with the backbone."""
         super().__init__()
+        varlen_attention.check_backend(attention_backend)
         if embedding_dim % config.num_heads != 0:
             raise ValueError(f"Set decoder embedding_dim={embedding_dim} must be divisible by num_heads={config.num_heads}")
 
@@ -341,7 +331,14 @@ class ParticleSetDecoder(nn.Module):
             "sectorized": SectorizedParticleSetDecoderLayer,
         }[self.attention_mode]
         self.layers = nn.ModuleList(
-            layer_type(embedding_dim, config.num_heads, ffn_dim, config.dropout, use_flash=self.attention_mode != "global-sdpa")
+            layer_type(
+                embedding_dim,
+                config.num_heads,
+                ffn_dim,
+                config.dropout,
+                use_flash=self.attention_mode != "global-sdpa",
+                attention_backend=attention_backend,
+            )
             for _ in range(config.num_layers)
         )
         self.output_norm = nn.LayerNorm(embedding_dim)

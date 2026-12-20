@@ -2,6 +2,7 @@ import pytest
 import torch
 
 import mlpf.model.mlpf as mlpf_module
+import mlpf.model.varlen_attention as varlen_attention
 from mlpf.conf import MLPFConfig
 from mlpf.model.mlpf import MLPF, is_jagged_tensor
 
@@ -176,21 +177,49 @@ def test_shared_jagged_backbone_packs_and_unpacks_once(monkeypatch):
 
 
 def test_flash_attn_varlen_flag_propagates_to_backbone(monkeypatch):
-    monkeypatch.setattr(mlpf_module, "_flash_attn_varlen_func", lambda *args, **kwargs: args[0])
+    # Legacy flag: model.attention.use_flash_attn_varlen=true selects the flash_attn backend.
+    monkeypatch.setattr(varlen_attention, "flash_attn_varlen_func", lambda *args, **kwargs: args[0])
     config = make_config(use_jagged_attention=True, use_flash_attn_varlen=True)
     model = MLPF(config)
 
-    assert model.use_flash_attn_varlen
-    assert all(layer.mha.use_flash_attn_varlen for layer in model.backbone)
+    assert model.attention_backend == "flash_attn"
+    assert all(layer.mha.attention_backend == "flash_attn" for layer in model.backbone)
 
 
 def test_flash_attn_varlen_automatically_enables_jagged_backbone(monkeypatch):
-    monkeypatch.setattr(mlpf_module, "_flash_attn_varlen_func", lambda *args, **kwargs: args[0])
+    monkeypatch.setattr(varlen_attention, "flash_attn_varlen_func", lambda *args, **kwargs: args[0])
     config = make_config(use_jagged_attention=False, use_flash_attn_varlen=True)
     model = MLPF(config)
 
     assert model.use_jagged_attention
-    assert all(layer.mha.use_flash_attn_varlen for layer in model.backbone)
+    assert all(layer.mha.attention_backend == "flash_attn" for layer in model.backbone)
+
+
+@pytest.mark.parametrize("backend", ["auto", "torch", "flash_attn"])
+def test_attention_backend_propagates_to_backbone(monkeypatch, backend):
+    monkeypatch.setattr(varlen_attention, "torch_varlen_attn", lambda *args, **kwargs: args[0])
+    monkeypatch.setattr(varlen_attention, "flash_attn_varlen_func", lambda *args, **kwargs: args[0])
+    config = make_config(use_jagged_attention=True, use_flash_attn_varlen=True)
+    config.model.attention.use_flash_attn_varlen = False
+    config.model.attention_backend = backend
+    model = MLPF(config)
+
+    assert model.attention_backend == backend
+    assert all(layer.mha.attention_backend == backend for layer in model.backbone)
+
+
+def test_attention_backend_defaults_to_auto():
+    assert make_config().model.attention_backend == "auto"
+    assert MLPF(make_config()).attention_backend == "auto"
+
+
+def test_legacy_flash_attn_flag_conflicts_with_torch_backend(monkeypatch):
+    monkeypatch.setattr(varlen_attention, "torch_varlen_attn", lambda *args, **kwargs: args[0])
+    monkeypatch.setattr(varlen_attention, "flash_attn_varlen_func", lambda *args, **kwargs: args[0])
+    config = make_config(use_jagged_attention=True, use_flash_attn_varlen=True)
+    config.model.attention_backend = "torch"
+    with pytest.raises(ValueError, match="conflicts"):
+        MLPF(config)
 
 
 def test_detector_specific_backbone_preserves_layer_budget_and_shapes():

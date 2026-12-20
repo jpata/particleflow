@@ -139,7 +139,17 @@ Hit inputs use the dedicated `*-hits-*` recipes and need substantially more memo
 
 ## Attention and padding
 
-Native Flash attention automatically packs valid elements into a jagged representation so padding does not enter attention. It requires a compatible GPU and a head dimension divisible by 8, between 8 and 256. Use `--model.attention.attention_type math` for CPU runs; dense math attention applies a key-padding mask. `model.attention.use_flash_attn_varlen` optionally selects the external FlashAttention variable-length kernel and requires the matching package.
+Native Flash attention automatically packs valid elements into a jagged representation so padding does not enter attention. It requires a compatible GPU and a head dimension divisible by 8, between 8 and 256. Use `--model.attention.attention_type math` for CPU runs; dense math attention applies a key-padding mask.
+
+`model.attention_backend` picks the packed attention kernel for the attention backbone and the set decoder:
+
+| value | kernel |
+|---|---|
+| `auto` (default) | `torch` where it can run, otherwise `flash_attn` if installed |
+| `torch` | PyTorch's built-in FlashAttention (`torch.nn.attention.varlen`); NVIDIA GPUs, no attention dropout |
+| `flash_attn` | the optional flash-attn package; NVIDIA or AMD (ROCm) GPUs, supports attention dropout |
+
+With `auto`, NVIDIA runs without attention dropout use `torch`, and ROCm runs or runs with attention dropout use `flash_attn`. If neither can run, the backbone falls back to nested-tensor SDPA. The training log reports the selected kernel. The older `model.attention.use_flash_attn_varlen: true` is still accepted and means `flash_attn`.
 
 Keep the configured padding multiple for HEPTv2 and other block-based models. HEPTv2 uses deterministic integer hashing by default (`model.heptv2.deterministic_hashing: true`) and stable tie ordering. Its coordinates and bucket assignments can differ from older floating-point hashing, so validate older checkpoints before resuming or comparing predictions.
 

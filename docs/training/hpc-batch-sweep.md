@@ -53,7 +53,7 @@ bash scripts/lumi/batch_python.sh -m pip freeze > logs_slurm/lumi-pip-freeze.txt
 bash scripts/lumi/batch_python.sh -c '
 import mlpf.pipeline
 import torch
-from mlpf.model.set_decoder import flash_attn_varlen_func
+from mlpf.model.varlen_attention import flash_attn_varlen_func
 assert torch.version.hip is not None
 assert flash_attn_varlen_func is not None
 print(torch.__version__, torch.version.hip)
