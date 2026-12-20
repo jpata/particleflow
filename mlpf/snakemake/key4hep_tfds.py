@@ -11,6 +11,7 @@ import sys
 import tarfile
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
+from functools import partial
 from hashlib import sha256
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -33,8 +34,6 @@ INDEPENDENT_SEED_SCHEME = "detector-disjoint-v1"
 # below these allocations so fresh campaigns cannot reuse their events.
 DETECTOR_SEED_BASES = {"cld": 10_000_000, "clic": 20_000_000, "ild": 30_000_000, "idea": 40_000_000}
 SAMPLE_SEED_OFFSETS = {"ttbar": 0, "ww_fullhad": 100_000, "qq": 200_000, "z_qq": 300_000, "z_tautau": 400_000}
-CLIC_365_SEED_OFFSET = 500_000
-CLIC_365_SAMPLES = ("ttbar", "ww_fullhad", "qq")
 VERSIONS = {
     "cld": "3.5.0",
     "clic": "3.5.0",
@@ -64,9 +63,8 @@ def campaign_lock(work_root):
         yield
 
 
-def seed_start(detector, sample, cms_energy_gev=None):
-    energy_offset = CLIC_365_SEED_OFFSET if detector == "clic" and cms_energy_gev == 365 else 0
-    return DETECTOR_SEED_BASES[detector] + energy_offset + SAMPLE_SEED_OFFSETS[sample]
+def seed_start(detector, sample):
+    return DETECTOR_SEED_BASES[detector] + SAMPLE_SEED_OFFSETS[sample]
 
 
 def make_plan(args, spec):
@@ -75,13 +73,7 @@ def make_plan(args, spec):
     sample = production["samples"][args.sample]
     workspace = Path(resolve_path(production["workspace_dir"], spec))
     tag = "100k" if args.events == 100_000 else f"events_{args.events}"
-    clic_365 = getattr(args, "clic_365", False)
     process = sample["process_name"]
-    gen_script = sample["gen_script"]
-    if clic_365:
-        process = process.removesuffix("_ecm380") + "_ecm365"
-        gen_script = "scripts/tallinn/key4hep_clic_365.sh"
-        tag += "_ecm365"
     datasets = {}
     for view, key in (("pf", "tfds_mapping"), ("full", "tfds_full_mapping")):
         mapping = production[key][args.sample]
@@ -91,8 +83,6 @@ def make_plan(args, spec):
             "version": VERSIONS[args.detector] if view == "pf" else CANDIDATE_FULL_VERSION,
             "config_ids": configs[: args.configs] if args.configs else configs,
         }
-        if clic_365:
-            datasets[view]["builder_path"] += "_365"
     plan = {
         "detector": args.detector,
         "sample": args.sample,
@@ -116,7 +106,7 @@ def make_plan(args, spec):
         "gen_image": str(args.generation_image.resolve() if args.generation_image else resolve_path(production["gen_container"], spec)),
         "mlpf_image": resolve_path(project["container"], spec),
         "mounts": project["bind_mounts"],
-        "gen_script": gen_script,
+        "gen_script": sample["gen_script"],
         "gen_environment": {**production["gen_environment"], "CONFIG_DIR": resolve_path(production["config_dir"], spec)},
         "slurm_account": project.get("slurm_account"),
         "slurm_partition": production["slurm_partition"],
@@ -126,10 +116,8 @@ def make_plan(args, spec):
         "seeds_per_job": args.seeds_per_job or (2 if args.detector == "idea" else 10),
         "local_python": str(Path(args.local_python).absolute()) if args.local_python else None,
     }
-    if clic_365:
-        plan["cms_energy_gev"] = 365
     if not (args.legacy_only or args.legacy_dir or getattr(args, "reuse_legacy_seeds", False)):
-        start = seed_start(args.detector, args.sample, plan.get("cms_energy_gev"))
+        start = seed_start(args.detector, args.sample)
         # seed_range spans reusable ROOT inputs. An empty interval starts the
         # generator at the first new seed and leaves no legacy split members.
         plan.update(seed_range=[start, start], legacy_post={}, seed_scheme=INDEPENDENT_SEED_SCHEME)
@@ -209,7 +197,7 @@ def lumi_container(action, cwd, binds, *extra_env):
         "TF_NUM_INTEROP_THREADS=1",
     ]
     return [
-        "singularity",
+        os.environ.get("KEY4HEP_CONTAINER_RUNTIME", "singularity"),
         action,
         "--cleanenv",
         "--containall",
@@ -304,7 +292,7 @@ def generate_chunk(plan, plan_path, start, stop, output):
 def check_chunk_seeds(plan, start, stop):
     if plan.get("seed_scheme") != INDEPENDENT_SEED_SCHEME:
         return
-    primary = seed_start(plan["detector"], plan["sample"], plan.get("cms_energy_gev"))
+    primary = seed_start(plan["detector"], plan["sample"])
     reserve = primary + RESERVE_SEED_OFFSET
     canary = primary + CANARY_SEED_OFFSET
     blocks = ((primary, primary + SEEDS_PER_BLOCK), (reserve, reserve + SEEDS_PER_BLOCK), (canary, canary + 1))
@@ -312,10 +300,12 @@ def check_chunk_seeds(plan, start, stop):
         raise ValueError(f"Chunk [{start}, {stop}) is outside the seed allocation for {plan['detector']}/{plan['sample']}")
 
 
-def run_chunk(plan_path, start, stop, output):
+def run_chunk(plan_path, start, stop, output, *, mode="inline"):
     plan = json.loads(plan_path.read_text())
     check_chunk_seeds(plan, start, stop)
     if "webdav" not in plan:
+        if mode != "inline":
+            raise ValueError("Buffering requires WebDAV chunk output")
         generate_chunk(plan, plan_path, start, stop, output)
         return
 
@@ -333,18 +323,27 @@ def run_chunk(plan_path, start, stop, output):
         fcntl.flock(lock, fcntl.LOCK_EX)
         if (output / "receipt.json").is_file():
             return
-        check_uploads(workspace)
+        if mode == "inline":
+            check_uploads(workspace)
         pending = workspace / "webdav-pending" / str(start)
         receipt_path = pending / "receipt.json"
         if not receipt_path.is_file():
+            if mode == "stageout":
+                return
             generate_chunk(plan, plan_path, start, stop, pending)
+        if mode == "buffer":
+            return
         receipt = json.loads(receipt_path.read_text())
         if "webdav_records" not in receipt:
             try:
-                receipt["webdav_records"] = upload_chunk(plan, workspace, pending, start)
+                if mode == "stageout":
+                    receipt["webdav_records"] = upload_chunk(plan, workspace, pending, start, ignore_pause=True)
+                else:
+                    receipt["webdav_records"] = upload_chunk(plan, workspace, pending, start)
                 write_json(receipt_path, receipt)
             except (OSError, RuntimeError, ValueError):
-                upload_failure(workspace)
+                if mode == "inline":
+                    upload_failure(workspace)
                 raise
         for view in RECORD_VIEWS:
             (pending / f"{view}.array_record").unlink(missing_ok=True)
@@ -353,15 +352,16 @@ def run_chunk(plan_path, start, stop, output):
         print(f"Chunk {start}:{stop} uploaded and verified; local ArrayRecords released", flush=True)
 
 
-def run_pack(plan_path, chunks, output, workers):
+def run_pack(plan_path, chunks, output, workers, *, mode="inline"):
     """Use the cores of a single Slurm job step for independent chunk workers."""
     workspace = plan_path.parent
     pending = [
         (int(start), stop, workspace / "chunks" / start) for start, stop in chunks if not (workspace / "chunks" / start / "receipt.json").is_file()
     ]
     failed = []
+    chunk_worker = run_chunk if mode == "inline" else partial(run_chunk, mode=mode)
     with ThreadPoolExecutor(max_workers=workers) as pool:
-        tasks = [pool.submit(run_chunk, plan_path, start, stop, path) for start, stop, path in pending]
+        tasks = [pool.submit(chunk_worker, plan_path, start, stop, path) for start, stop, path in pending]
         for (start, _, _), task in zip(pending, tasks):
             try:
                 task.result()
@@ -723,15 +723,6 @@ def job_limit(value):
     return "unlimited" if value == "unlimited" else int(value)
 
 
-def validate_clic_365(parser, args):
-    if not args.clic_365:
-        return
-    if args.detector != "clic" or args.sample not in CLIC_365_SAMPLES or args.lumi:
-        parser.error("--clic-365 requires the local-site CLIC ttbar, ww_fullhad or qq sample")
-    if args.legacy_only or args.legacy_dir or args.reuse_legacy_seeds:
-        parser.error("--clic-365 uses new 365 GeV generation, not historical CLIC inputs")
-
-
 def main(argv=None):
     argv = list(sys.argv[1:] if argv is None else argv)
     if argv and argv[0] == "chunk":
@@ -769,7 +760,6 @@ def main(argv=None):
     parser.add_argument("--legacy-dir", type=Path, help="Override the original ROOT directory")
     parser.add_argument("--legacy-only", action="store_true", help="Use only existing ROOT files")
     parser.add_argument("--reuse-legacy-seeds", action="store_true", help="Opt in to the historical shared seed ranges and reuse original ROOT")
-    parser.add_argument("--clic-365", action="store_true", help="Generate CLIC at 365 GeV with its own seeds and TFDS names")
     parser.add_argument("--local-python", help="Run the TFDS worker in this Python environment instead of Apptainer")
     parser.add_argument("--executor", choices=("slurm", "local"), default="slurm")
     parser.add_argument("--snakemake", default="snakemake")
@@ -784,7 +774,6 @@ def main(argv=None):
     parser.add_argument("--import-grid-run", help="Import complete pairs from an earlier Grid ArrayRecord run before local generation")
     args = parser.parse_args(argv)
     validate_grid_options(parser, args)
-    validate_clic_365(parser, args)
     for option in ("events", "jobs", "seeds_per_job", "wave_seeds", "configs", "chunk_runtime"):
         value = getattr(args, option)
         if value is not None and value != "unlimited" and value < 1:
@@ -835,8 +824,7 @@ def main(argv=None):
     storage = Path(resolve_path(spec["project"]["paths"]["storage_root"], spec))
     work_root = (args.work_root or storage / ".key4hep_tfds").resolve()
     with campaign_lock(work_root):
-        campaign = "clic_365" if args.clic_365 else args.detector
-        work = work_root / campaign / args.sample / str(args.events)
+        work = work_root / args.detector / args.sample / str(args.events)
         active = work_root / "active.json"
         if active.exists() and json.loads(active.read_text()) != str(work):
             raise RuntimeError(f"Resume the unfinished sample in {json.loads(active.read_text())} first")

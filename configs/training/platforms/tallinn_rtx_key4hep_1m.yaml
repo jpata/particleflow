@@ -5,7 +5,7 @@ gpus: 1
 # The 1M-event Key4hep datasets (docs/datasets/key4hep-1m.md): track/cluster and general views share each root.
 data_dir:
   cld: /local/joosep/mlpf/cld/v1.4.0/events_1000000/tfds
-  clic: /local/joosep/mlpf/clic/v1.4.0/events_1000000_ecm365/tfds
+  clic: /local/joosep/mlpf/clic/v1.4.0/events_1000000/tfds
   ild: /local/joosep/mlpf/ild/v1.4.0/events_1000000/tfds
   idea: /local/joosep/mlpf/idea/v1.4.0/events_200000/tfds_599860_events
 experiments_dir: /home/${USER}/particleflow/experiments

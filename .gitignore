@@ -76,6 +76,9 @@ data/empireai-smoke/
 tmp/
 experiments.tar
 experiments.tgz
+/clic-380-1m-handoff/
+/clic-380-1m-handoff.tar.gz
+/clic-380-1m-handoff.tar.gz.sha256
 log_*.err
 *.log
 **/tensorboard/
