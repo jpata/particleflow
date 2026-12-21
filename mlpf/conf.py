@@ -1198,7 +1198,8 @@ class AttentionConfig(BaseModel):
     dropout_conv_id_ff: float = 0.0
     use_pre_layernorm: bool = True
     use_jagged_attention: bool = False  # automatically enabled for native Flash; math attention can use a dense padding mask
-    use_flash_attn_varlen: bool = False  # bypass PyTorch jagged SDPA and use flash_attn_varlen_func
+    # Legacy alias: true means model.attention_backend="flash_attn".
+    use_flash_attn_varlen: bool = False
     export_onnx_fused: bool = False
     save_attention: bool = False
 
@@ -1449,6 +1450,11 @@ class ModelArchitectureConfig(BaseModel):
     # Keep the legacy layout when reading a saved config that predates this field.
     hit_type_encoding: Literal["raw", "categorical"] = "raw"
     quantization: Literal["none", "int8"] = "none"
+    # Packed attention kernel for the attention backbone and the set decoder: "torch" = PyTorch's built-in
+    # FlashAttention (torch.nn.attention.varlen; NVIDIA, no attention dropout), "flash_attn" = the flash-attn package
+    # (NVIDIA or ROCm, dropout), "auto" = "torch" where it can run, else "flash_attn" if installed, else the unpacked
+    # fallback.
+    attention_backend: Literal["auto", "torch", "flash_attn"] = "auto"
 
     # Nested configs
     gnnlsh: Optional[GNNLSHConfig] = None

@@ -39,6 +39,7 @@ Where to find each part of the code. Run Python entry points from the repository
 | `mlpf/model/input_normalization.py`, `feature_bag.py` | Per-dataset feature standardization and the shared cross-detector feature vocabulary |
 | `mlpf/model/calo_entry.py` | Track extrapolation to the calorimeter and cluster centroid directions for HEPTv2 hashing |
 | `mlpf/model/set_decoder.py`, `set_losses.py` | Particle-set decoder, Hungarian matching, hit grouping |
+| `mlpf/model/varlen_attention.py` | Packed attention kernel choice (`model.attention_backend`) for the attention backbone and the set decoder |
 | `mlpf/model/tracker_*.py` | Optional tracker features, momentum readout, circle-fit readout, and fit losses for hit models |
 | `mlpf/model/PFDataset.py` | TFDS loading, padding, samplers, and weighted mixing of dataset groups |
 | `mlpf/model/full_view.py` | Selection of element kinds (`full_elements`) from the general datasets at load time |

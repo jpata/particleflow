@@ -150,7 +150,7 @@ def _export_settings(model, attention_format, attention_dtype):
     for module in model.modules():
         values = {}
         if isinstance(module, SimpleMultiheadAttention):
-            values.update(onnx_attention_format=attention_format, onnx_attention_dtype=attention_dtype, use_flash_attn_varlen=False)
+            values.update(onnx_attention_format=attention_format, onnx_attention_dtype=attention_dtype, attention_backend="auto")
         if isinstance(module, HEPTv2Attention) and (attention_dtype is not None or attention_format == "attention24"):
             values.update(onnx_attention_format=attention_format, onnx_attention_dtype=attention_dtype)
         if hasattr(module, "use_jagged_attention"):

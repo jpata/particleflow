@@ -321,9 +321,11 @@ def test_gpu_set_attention_matches_dense_outputs_and_gradients(monkeypatch, drop
 
     import mlpf.model.set_decoder as decoder
 
-    if use_flash and decoder.torch_varlen_attn is None:
+    import mlpf.model.varlen_attention as varlen_attention
+
+    if use_flash and varlen_attention.torch_varlen_attn is None:
         pytest.skip("requires PyTorch native varlen attention")
-    monkeypatch.setattr(decoder, "flash_attn_varlen_func", None)
+    monkeypatch.setattr(varlen_attention, "flash_attn_varlen_func", None)
     torch.manual_seed(12345)
     module = torch.nn.MultiheadAttention(64, 2, batch_first=True, dropout=dropout).cuda()
     module.train(training)

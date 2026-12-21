@@ -6,7 +6,7 @@ import torch
 import pytest
 from torch.nn.attention import SDPBackend
 
-import mlpf.model.mlpf as mlpf_module
+import mlpf.model.varlen_attention as varlen_attention
 from mlpf.conf import AttentionType
 from mlpf.model.mlpf import SimpleMultiheadAttention, dense_to_jagged, jagged_to_dense
 
@@ -84,11 +84,14 @@ def test_simple_mha_onnx_fused_masking(device):
     assert torch.allclose(out1, out2, atol=1e-5), "Masked elements affected the output (ONNX fused path)"
 
 
-def test_flash_mha_processes_jagged_batch_without_padding(device):
+def test_flash_mha_fallback_processes_jagged_batch_without_padding(device, monkeypatch):
+    # Exercise the nested SDPA fallback even when packed kernels are installed.
+    monkeypatch.setattr(varlen_attention, "torch_varlen_attn", None)
+    monkeypatch.setattr(varlen_attention, "flash_attn_varlen_func", None)
     torch.manual_seed(7)
     embed_dim = 32
     module = SimpleMultiheadAttention(embed_dim, 4, attention_type="flash").to(device).eval()
-    # Exercise the flash-specific variable-length branch on hosts without CUDA.
+    # Use math attention for the dense and jagged paths in full precision.
     module.attn_params[AttentionType.FLASH] = [SDPBackend.MATH]
 
     short = torch.randn(1, 4, embed_dim, device=device)
@@ -123,8 +126,8 @@ def test_flash_attn_varlen_uses_packed_values_and_offsets(monkeypatch):
             outputs.append(output.squeeze(0).transpose(0, 1))
         return torch.cat(outputs)
 
-    monkeypatch.setattr(mlpf_module, "_flash_attn_varlen_func", fake_flash_attn_varlen)
-    module = SimpleMultiheadAttention(32, 4, attention_type="flash", use_flash_attn_varlen=True).eval()
+    monkeypatch.setattr(varlen_attention, "flash_attn_varlen_func", fake_flash_attn_varlen)
+    module = SimpleMultiheadAttention(32, 4, attention_type="flash", attention_backend="flash_attn").eval()
     reference = SimpleMultiheadAttention(32, 4, attention_type="math").eval()
     reference.load_state_dict(module.state_dict())
 
@@ -154,8 +157,8 @@ def test_flash_attn_varlen_autocast_keeps_projection_dtypes_consistent(monkeypat
         assert q.dtype == torch.bfloat16
         return q
 
-    monkeypatch.setattr(mlpf_module, "_flash_attn_varlen_func", fake_flash_attn_varlen)
-    module = SimpleMultiheadAttention(32, 4, attention_type="flash", use_flash_attn_varlen=True).eval()
+    monkeypatch.setattr(varlen_attention, "flash_attn_varlen_func", fake_flash_attn_varlen)
+    module = SimpleMultiheadAttention(32, 4, attention_type="flash", attention_backend="flash_attn").eval()
     mask = torch.tensor([[True, True, False], [True, True, True]])
     packed = dense_to_jagged(torch.randn(2, 3, 32), mask)
 
@@ -175,9 +178,9 @@ def test_flash_attn_varlen_uses_eager_custom_op_on_rocm(monkeypatch):
         return q
 
     monkeypatch.setattr(torch.version, "hip", "test-rocm")
-    monkeypatch.setattr(mlpf_module, "_flash_attn_varlen_eager", fake_eager)
-    monkeypatch.setattr(mlpf_module, "_flash_attn_varlen_func", lambda *_args, **_kwargs: pytest.fail("compiled op used"))
-    module = SimpleMultiheadAttention(32, 4, attention_type="flash", use_flash_attn_varlen=True).eval()
+    monkeypatch.setattr(varlen_attention, "_flash_attn_varlen_eager", fake_eager)
+    monkeypatch.setattr(varlen_attention, "flash_attn_varlen_func", lambda *_args, **_kwargs: pytest.fail("compiled op used"))
+    module = SimpleMultiheadAttention(32, 4, attention_type="flash", attention_backend="flash_attn").eval()
     mask = torch.tensor([[True, True, False], [True, True, True]])
     packed = dense_to_jagged(torch.randn(2, 3, 32), mask)
 
