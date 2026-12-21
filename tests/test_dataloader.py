@@ -151,6 +151,27 @@ def test_group_train_fraction_is_rejected_on_validation_groups(monkeypatch):
         MLPFConfig.model_validate(config)
 
 
+@pytest.mark.parametrize(
+    "groups, num_workers_total, expected",
+    [
+        (["cld"], None, 0),
+        (["cld", "clic"], None, 0),
+        (["cld"], 3, 3),
+        (["cld", "clic"], 4, 2),
+        (["cld", "clic", "ild"], 4, 1),
+        (["cld", "clic"], 1, 1),
+    ],
+)
+def test_num_workers_total_is_split_across_train_groups(monkeypatch, groups, num_workers_total, expected):
+    """num_workers_total is a per-rank budget shared by the train groups' loaders (at least one worker each); unset, every
+    train loader gets num_workers. Validation loaders always use num_workers."""
+    config = _group_fraction_config({name: None for name in groups}, monkeypatch)
+    config.num_workers_total = num_workers_total
+    loaders, _ = get_interleaved_dataloaders(1, "cpu", config, use_cuda=False, use_ray=False)
+    assert [loader.num_workers for loader in loaders["train"].data_loaders] == [expected] * len(groups)
+    assert [loader.num_workers for loader in loaders["valid"].data_loaders] == [config.num_workers]
+
+
 class TestDataloaderRestoration(unittest.TestCase):
     def setUp(self):
         self.tempdir = tempfile.mkdtemp()

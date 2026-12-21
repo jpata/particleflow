@@ -1794,6 +1794,12 @@ class MLPFConfig(BaseModel):
         default=None, gt=0, description="Steps between periodic test inference and plots in all mode. Defaults to every validation cycle."
     )
     num_workers: int = 8
+    num_workers_total: Optional[int] = Field(
+        default=None,
+        ge=1,
+        description="Per-rank worker budget of the training loaders, split across the train groups (each gets max(1, total // groups)); "
+        "unset: num_workers per group",
+    )
     prefetch_factor: int = 2
     max_open_readers: Optional[int] = 64  # cap on open array_record shard readers per worker; excess are closed to bound FD usage
     gpu_batch_multiplier: int = 1

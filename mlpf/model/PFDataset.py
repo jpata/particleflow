@@ -873,7 +873,7 @@ def _train_subset_indices(num_events, fraction, seed, sample_name, split_config)
     return np.sort(rng.permutation(num_events)[:size]).tolist()
 
 
-def _stream_training_loader(physical_ds, world_size, rank, config):
+def _stream_training_loader(physical_ds, world_size, rank, config, num_workers):
     from mlpf.model.tfds_stream import ArrayRecordStreamDataset, StreamShard
 
     if config.ntrain is not None or _group_train_fraction(physical_ds, config) != 1.0:
@@ -907,7 +907,7 @@ def _stream_training_loader(physical_ds, world_size, rank, config):
         decoders,
         rank=rank_index,
         world_size=world_size,
-        num_workers=config.num_workers,
+        num_workers=num_workers,
         batch_size=batch_size,
         seed=config.seed,
         webdav_url=config.train_webdav_url,
@@ -918,16 +918,24 @@ def _stream_training_loader(physical_ds, world_size, rank, config):
     if any(sample_name.endswith("_full") for sample_name in physical_ds.samples):
         per_particle_keys.append("ylabel")
     _logger.info(f"Sequential training stream: {len(shards)} whole shards, {len(dataset)} events per rank, WebDAV={bool(config.train_webdav_url)}")
-    worker_kwargs = dict(prefetch_factor=config.prefetch_factor, worker_init_fn=set_worker_sharing_strategy) if config.num_workers else {}
+    worker_kwargs = dict(prefetch_factor=config.prefetch_factor, worker_init_fn=set_worker_sharing_strategy) if num_workers else {}
     return torch.utils.data.DataLoader(
         dataset,
         batch_size=batch_size,
         collate_fn=Collater(per_particle_keys, ["genmet", "source_id", "input_type_id"], max_targets=set_max_targets(config)),
-        num_workers=config.num_workers,
+        num_workers=num_workers,
         drop_last=True,
         generator=torch.Generator().manual_seed(config.seed + 10_000 * rank_index),
         **worker_kwargs,
     )
+
+
+def train_loader_workers(config: MLPFConfig, num_groups):
+    """Workers of each training DataLoader. Every train group has its own loader, so num_workers_total, when set, is
+    split across the groups; otherwise each group gets num_workers."""
+    if config.num_workers_total is None:
+        return config.num_workers
+    return max(1, config.num_workers_total // max(1, num_groups))
 
 
 def get_interleaved_dataloaders(world_size, rank, config: MLPFConfig, use_cuda, use_ray, shuffle_train=True):
@@ -943,11 +951,13 @@ def get_interleaved_dataloaders(world_size, rank, config: MLPFConfig, use_cuda, 
         if dataset_config is None:
             continue
 
-        for type_ in dataset_config[config.dataset.value]:
+        groups = dataset_config[config.dataset.value]
+        num_workers = train_loader_workers(config, len(groups)) if split == "train" else config.num_workers
+        for type_ in groups:
             dataset = []
-            physical_ds = dataset_config[config.dataset.value][type_]
+            physical_ds = groups[type_]
             if split == "train" and config.sampler_mode == DatasetSamplerMode.SEQUENTIAL_STREAM:
-                loader = _stream_training_loader(physical_ds, world_size, rank, config)
+                loader = _stream_training_loader(physical_ds, world_size, rank, config, num_workers)
                 loaders[split].append(loader)
                 samplers[split].append(loader.dataset)
                 continue
@@ -1027,7 +1037,7 @@ def get_interleaved_dataloaders(world_size, rank, config: MLPFConfig, use_cuda, 
             loader_generator.manual_seed(config.seed + 10_000 * rank_index + split_offset + len(loaders[split]))
 
             worker_kwargs = {}
-            if config.num_workers > 0:
+            if num_workers > 0:
                 worker_kwargs = {
                     "prefetch_factor": config.prefetch_factor,
                     "worker_init_fn": set_worker_sharing_strategy,
@@ -1044,7 +1054,7 @@ def get_interleaved_dataloaders(world_size, rank, config: MLPFConfig, use_cuda, 
                     max_targets=set_max_targets(config),
                 ),
                 sampler=sampler,
-                num_workers=config.num_workers,
+                num_workers=num_workers,
                 # Training uses fixed-size batches, but a bounded validation
                 # sample can be smaller than one per-rank batch (for example,
                 # nvalid=100 with 8 ranks and batch_size=64). Keep that partial

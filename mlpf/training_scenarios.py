@@ -30,6 +30,7 @@ PLATFORM_OVERRIDE_KEYS = {
     "model.attention.use_flash_attn_varlen",
     "model.attention_backend",
     "num_workers",
+    "num_workers_total",
     "prefetch_factor",
 }
 DERIVED_KEYS = {

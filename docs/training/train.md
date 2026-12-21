@@ -119,7 +119,7 @@ uv run python3 mlpf/pipeline.py \
   --checkpoint_freq 1000
 ```
 
-Memory use depends on event size, attention implementation, precision, and per-rank batch size. Lower `--gpu_batch_multiplier` first if the process runs out of GPU memory. Assess physics quality with the held-out checks in the [validation overview](../validation/overview.md).
+Memory use depends on event size, attention implementation, precision, and per-rank batch size. Lower `--gpu_batch_multiplier` first if the process runs out of GPU memory. Each training dataset group has its own loader with `--num_workers` workers, so a joint training over N groups runs N times as many workers per rank as a single-group one. To give every training the same per-rank budget, set `--num_workers_total` (each group gets `max(1, total // N)`; validation loaders keep `--num_workers`). Assess physics quality with the held-out checks in the [validation overview](../validation/overview.md).
 
 ## Other detectors
 
