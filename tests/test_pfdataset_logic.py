@@ -6,7 +6,7 @@ import unittest
 import torch
 import numpy as np
 from tests.mock_data import MockTFDS
-from mlpf.model.PFDataset import PFBatch, Collater, TFDSDataSource
+from mlpf.model.PFDataset import PFBatch, Collater, TFDSDataSource, parse_float_features
 
 
 class TestPFBatch(unittest.TestCase):
@@ -161,6 +161,33 @@ def test_collater_drops_events_with_more_targets_than_slots():
     batch = collater(items)
     assert batch.X.shape[0] == 2
     torch.testing.assert_close(batch.target_mask.sum(dim=1), torch.tensor([2, 1]))
+
+
+def test_parse_float_features_matches_tfds():
+    import tensorflow_datasets as tfds
+
+    shapes = {"X_track": (None, 3), "X_hit_calo": (None, 2), "empty": (None, 4), "genmet": ()}
+    features = tfds.features.FeaturesDict({key: tfds.features.Tensor(shape=shape, dtype=np.float32) for key, shape in shapes.items()})
+    rng = np.random.default_rng(0)
+    example = {
+        "X_track": rng.normal(size=(5, 3)).astype(np.float32),
+        "X_hit_calo": rng.normal(size=(1000, 2)).astype(np.float32),
+        "empty": np.zeros((0, 4), dtype=np.float32),
+        "genmet": np.float32(1.5),
+    }
+    record = features.serialize_example(example)
+    expected = features.deserialize_example_np(record)
+
+    specs = {key: shapes[key] for key in ("X_track", "empty", "genmet")}
+    parsed = parse_float_features(record, specs)
+    assert set(parsed) == set(specs)
+    for key in ("X_track", "empty"):
+        assert parsed[key].dtype == expected[key].dtype and parsed[key].flags.writeable
+        np.testing.assert_array_equal(parsed[key], expected[key])
+    assert parsed["genmet"] == expected["genmet"] and type(parsed["genmet"]) is type(expected["genmet"])
+
+    with np.testing.assert_raises(KeyError):
+        parse_float_features(record, {"missing": (None, 3)})
 
 
 if __name__ == "__main__":
