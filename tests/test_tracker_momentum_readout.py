@@ -183,3 +183,40 @@ def test_all_slot_pooling_matches_dense_reference_and_memory_gradients():
     ref = torch.autograd.grad(expected.square().sum(), (m, h, q, bg))
     for a, b in zip(grad, ref):
         torch.testing.assert_close(a, b, atol=2e-4, rtol=2e-4)
+
+
+def test_tracker_readout_runs_once_per_forward_with_per_layer_values(monkeypatch):
+    """The readout depends only on the tracker summary, so the decoder computes it once for all layer readouts.
+    Outputs match computing it in every layer readout; gradients match up to summation order."""
+    m, mask, x = inputs()
+    torch.manual_seed(5)
+    d = decoder(tracker_momentum_readout=True, auxiliary_loss_weight=0.1)
+    with torch.no_grad():
+        for param in d.tracker_momentum_head.parameters():
+            param.normal_(0, 0.5)  # nonzero correction (the output layer starts at zero)
+        d.pid_head.bias[1] = 10  # charged hadron: the correction applies
+    calls = []
+    head_forward = d.tracker_momentum_head.forward
+    monkeypatch.setattr(d.tracker_momentum_head, "forward", lambda summary: calls.append(summary) or head_forward(summary))
+
+    def run():
+        out = d(m, mask, x)
+        # retain the graph: the per-layer reference below reuses the first run's tracker summary
+        grads = torch.autograd.grad(sum(t.float().square().mean() for t in out), [m, *d.parameters()], allow_unused=True, retain_graph=True)
+        return out, grads
+
+    shared, shared_grads = run()
+    assert len(calls) == 1 and len(shared.auxiliary_predictions) == 1
+    summary = calls[0]
+    predict = d._predict
+    monkeypatch.setattr(d, "_predict", lambda *args, tracker_correction=None, **kwargs: predict(*args, tracker_summary=summary, **kwargs))
+    per_layer, per_layer_grads = run()
+    assert len(calls) == 1 + 1 + 2  # the forward's own call plus one per layer readout
+    assert (shared.predictions[2][0, :, 0] != 0).any()
+    for a, b in zip(shared, per_layer):
+        torch.testing.assert_close(a, b, rtol=0, atol=0)
+    for a, b in zip(shared_grads, per_layer_grads):
+        if a is None:
+            assert b is None
+        else:
+            torch.testing.assert_close(a, b, rtol=1e-5, atol=1e-6)
