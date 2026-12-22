@@ -133,11 +133,10 @@ select the 50,000-event datasets of the
    there for all versions on this page: `<detector>_<version>.yaml` for
    tracks and clusters and `<detector>_full_1.2.0.yaml` for the general
    view, which also lists the statistics of the tracker and calorimeter hit
-   columns. The CLICdet files were computed from 365 GeV events. To recompute
-   them from the 380 GeV datasets on Tallinn:
+   columns. To recompute them on Tallinn:
 
    ```bash
-   bash scripts/tallinn/input_normalization_stats_key4hep_1m.sh clic
+   bash scripts/tallinn/input_normalization_stats_key4hep_1m.sh
    ```
 
 Do not mix CLD events from the two releases: their seeds overlap.
