@@ -23,8 +23,7 @@ Two releases exist:
 | Earlier production | all five | 10,000 | **0.5.0** | 1 (8,000 train / 2,000 test) | [Hub](catalog.md#published-availability) |
 
 The inputs and targets are the same in both. The `pyg-idea-pipeline-v1`
-recipe trains on ttbar, WW and qq, and `pyg-idea-key4hep-v140` on all five
-samples; both select version 0.5.0. The same events with hits are in the
+recipe trains on ttbar, WW and qq of version 0.6.0. The same events with hits are in the
 [general datasets](full.md) (`idea_edm_<sample>_full`).
 
 ## Event view
@@ -167,7 +166,7 @@ and computes shower widths from the cells instead.
 | 0.2.1 | Cluster shower widths from the associated calorimeter cells |
 | 0.2.0 | Muon-system cluster features; input width 17 → 19 |
 
-Versions are not interchangeable: rebuild rather than relabel an older dataset directory. Input-normalization statistics exist for 0.1.0, 0.2.1, 0.3.0, and 0.5.0.
+Versions are not interchangeable: rebuild rather than relabel an older dataset directory. Input-normalization statistics exist for 0.1.0, 0.2.1, 0.3.0, 0.5.0 and 0.6.0.
 
 ## Limitations
 

@@ -85,8 +85,6 @@ def main(argv=None, *, spec=None):  # noqa: C901
     parser.add_argument("--production", type=str, default="cms_2025_main", help="Production name from spec file")
     parser.add_argument("--ignore-failures", action="store_true", help="Ignore failures in gen/post steps")
     parser.add_argument("--allow-partial", action="store_true", help="Allow partial production by only post-processing successful gen jobs")
-    parser.add_argument("--jobs-root", default=LOCAL_JOBS_DIR, help="Root for generated scripts and completion markers")
-    parser.add_argument("--steps", nargs="+", choices=["gen", "post", "tfds", "tfds_full", "train"], help="Stages to include")
     args = parser.parse_args(argv)
 
     if spec is None:
@@ -115,9 +113,6 @@ def main(argv=None, *, spec=None):  # noqa: C901
         req_steps = ["post", "tfds", "tfds_full"]
     if prod_config.get("tfds_full_mapping") and "tfds_full" not in req_steps:
         req_steps.append("tfds_full")
-
-    if args.steps is not None:
-        req_steps = args.steps
 
     # Determine models to train
     models_to_train = []
@@ -186,7 +181,7 @@ def main(argv=None, *, spec=None):  # noqa: C901
     tfds_full_mappings = prod_config.get("tfds_full_mapping", {})
 
     # Update jobs dir to include production name to avoid conflicts
-    jobs_dir = f"{args.jobs_root}/{args.production}"
+    jobs_dir = f"{LOCAL_JOBS_DIR}/{args.production}"
 
     ensure_dir(f"{jobs_dir}/gen")
     ensure_dir(f"{jobs_dir}/post")
@@ -296,20 +291,11 @@ def main(argv=None, *, spec=None):  # noqa: C901
             else ""
         )
         validate_key4hep = validate_events and prod_type == "key4hep"
-        stage_log_setup = ""
-        if prod_config.get("save_stage_logs", False):
-            log_root = shlex.quote(os.path.join(workspace_dir, "logs", process_name))
-            stage_log_setup = (
-                f'export LOGDIR={log_root}/"$seed/${{SLURM_JOB_ID:-manual-$$}}-${{SLURM_RESTART_COUNT:-0}}"\n'
-                '    mkdir -p -- "$LOGDIR"\n'
-                '    printf "Stage logs: %s\\n" "$LOGDIR"'
-            )
         gen_proto_content = f"""
 start_seed=$1
 for (( i=0; i<{CHUNK_SIZE}; i++ )); do
     seed=$((start_seed + i))
     {exports if validate_key4hep else ""}
-    {stage_log_setup}
     if [ ! -f {root_file_proto} ]; then
         echo "Generating {root_file_proto}"
         {"" if validate_key4hep else exports}
@@ -720,7 +706,8 @@ rule tfds_full:
             train_script_path = f"{jobs_dir}/train/train_{exp_name}.sh"
             train_sentinel = f"{jobs_dir}/train/train_{exp_name}.done"
             train_cmd = (
-                f"python3 mlpf/pipeline.py --spec-file {SPEC_FILE} --model-name {mname} --production-name {args.production} train --gpus {gpu_count}"
+                f"python3 mlpf/pipeline.py --spec-file {SPEC_FILE} --model-name {mname} --production-name {args.production}"
+                f" --data-dir {shlex.quote(tfds_root_dir)} train --gpus {gpu_count}"
             )
 
             cmd = f"""

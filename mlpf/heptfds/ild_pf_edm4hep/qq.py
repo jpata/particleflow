@@ -28,8 +28,8 @@ _CITATION = ""
 class IldEdmQqPf(tfds.core.GeneratorBasedBuilder):
     DESCRIPTION = describe("qq at 365 GeV")
     PROCESS_NAME = "p8_ee_qq_ecm365"
-    VERSION = tfds.core.Version(os.environ.get("TFDS_VERSION", "0.2.0"))
-    SUPPORTED_VERSIONS = [tfds.core.Version(v) for v in ("0.2.0", "0.3.0", PAIRED_VERSION)]
+    VERSION = tfds.core.Version(os.environ.get("TFDS_VERSION", PAIRED_VERSION))
+    SUPPORTED_VERSIONS = [tfds.core.Version(v) for v in ("0.2.0", "0.3.0")]
     RELEASE_NOTES = {
         PAIRED_VERSION: "Ten configurations for paired ILD production.",
         "0.3.0": "Direct Key4hep production in one configuration.",

@@ -1,5 +1,5 @@
 #!/bin/bash
-# Multi-node DDP training of MLPF (pyg-colliderml-pu200-v1) on ColliderML ttbar PU200 1.2.0 on CINECA Leonardo Booster.
+# Multi-node DDP training of MLPF (pyg-colliderml-v1) on ColliderML ttbar PU0 on CINECA Leonardo Booster.
 #
 # One torchrun per node (srun --ntasks-per-node=1) spawns one process per GPU (4x A100 64GB per node);
 # the ranks rendezvous over c10d on the first node of the allocation and talk NCCL over InfiniBand.
@@ -36,7 +36,7 @@ module --force purge
 module load python/3.11.7 cuda
 
 GPUS_PER_NODE=4
-MODEL=${MODEL:-pyg-colliderml-pu200-v1}
+MODEL=${MODEL:-pyg-colliderml-v1}
 PYTHON=${PYTHON:-$PWD/envs/ort-gpu/.venv/bin/python}
 EXPERIMENTS_DIR=${EXPERIMENTS_DIR:-$SCRATCH/mlpf_experiments}
 EXPERIMENT_DIR=$EXPERIMENTS_DIR/${MODEL}_${SLURM_JOB_ID}
@@ -44,8 +44,8 @@ EXPERIMENT_DIR=$EXPERIMENTS_DIR/${MODEL}_${SLURM_JOB_ID}
 DATA_DIR=${DATA_DIR:-$FAST}
 mkdir -p "$EXPERIMENT_DIR"
 
-DATA_VERSION=${DATA_VERSION:-1.2.0}
-SAMPLE=colliderml_ttbar_pu200_pf
+DATA_VERSION=${DATA_VERSION:-1.5.0}
+SAMPLE=colliderml_ttbar_nopu_pf
 
 # Rendezvous on the first node of the allocation
 export MASTER_ADDR=$(scontrol show hostnames "$SLURM_JOB_NODELIST" | head -n 1)

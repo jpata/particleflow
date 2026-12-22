@@ -2,9 +2,11 @@
 
 import argparse
 import getpass
+import hashlib
 import json
 import math
 import os
+import re
 import shlex
 import shutil
 import subprocess
@@ -13,8 +15,6 @@ from pathlib import Path
 from time import monotonic, sleep
 from types import SimpleNamespace
 from uuid import uuid4
-
-from lumi_key4hep import digest_file, read_image_checksum
 
 from mlpf.heptfds.key4hep_webdav import RECORD_VIEWS, put_verified, upload_failure
 from mlpf.snakemake.key4hep_tfds import (
@@ -41,6 +41,23 @@ CHUNKS_PER_PACK = 64
 GIB = 1024**3
 ACCOUNT = "project_465001293"
 DEFAULT_ENDPOINT = "https://xrootd.hep.kbfi.ee:1094/store/user/jpata/mlpf/key4hep-chunks/clic-380-1m"
+
+
+def digest_file(path):
+    digest = hashlib.sha256()
+    size = 0
+    with path.open("rb") as stream:
+        while block := stream.read(1024 * 1024):
+            size += len(block)
+            digest.update(block)
+    return size, digest.hexdigest()
+
+
+def read_image_checksum(image):
+    checksum, name = Path(f"{image}.sha256").read_text().strip().split(maxsplit=1)
+    if not re.fullmatch(r"[0-9a-fA-F]{64}", checksum) or name.lstrip(" *") != image.name:
+        raise ValueError(f"invalid SHA-256 sidecar for {image}")
+    return checksum.lower()
 
 
 def read(path):

@@ -13,17 +13,17 @@ performance or coverage of every configuration combination.
 | Detector | Collision setting | Inputs | Data version in recipe | Status |
 |---|---|---|---|---|
 | CMS Run 3 | Proton-proton, with and without pileup | Tracks and calorimeter clusters | 3.2.0 (scenarios: 2.8.0) | **Supported** |
-| CLD | Electron-positron, 365 GeV | Tracks and calorimeter clusters | 3.4.0 | **Supported** |
-| CLICdet | Electron-positron, 380 GeV | Tracks and calorimeter clusters | 3.4.0 | **Supported** |
+| CLD | Electron-positron, 365 GeV | Tracks and calorimeter clusters | 3.5.0 | **Supported** |
+| CLICdet | Electron-positron, 380 GeV | Tracks and calorimeter clusters | 3.5.0 | **Supported** |
 | CLD | Electron-positron | Tracker and calorimeter hits | 3.3.0 | **Research workflow** |
 | CLICdet | Electron-positron | Tracker and calorimeter hits | 3.3.0 | **Research workflow** |
 | ColliderML Release 1 | Proton-proton ttbar, no pileup or ~200 | Tracks and CLUE calorimeter clusters | 1.5.0 | **Research workflow** |
 | ColliderML Release 1 | Proton-proton ttbar, no pileup | Tracker and calorimeter hits | 1.3.0 | **Research workflow** |
 | MAIA | Muon-collider detector study | Tracks and calorimeter clusters | 1.2.0 | **Partial**: conversion, TFDS, local CPU training; failed validation gates |
-| IDEA | Electron-positron detector concept | Fitted GGTF/GenFit tracks and dual-readout calorimeter clusters | 0.5.0 | **Partial**: pipeline validation with an oracle reference |
-| ILD@FCC-ee | Electron-positron, 91 and 365 GeV | Fitted tracks and Pandora calorimeter clusters | 0.2.0 | **Experimental**: reconstruction not yet validated for physics |
+| IDEA | Electron-positron detector concept | Fitted GGTF/GenFit tracks and dual-readout calorimeter clusters | 0.6.0 | **Partial**: pipeline validation with an oracle reference |
+| ILD@FCC-ee | Electron-positron, 91 and 365 GeV | Fitted tracks and Pandora calorimeter clusters | 0.4.0 | **Experimental**: reconstruction not yet validated for physics |
 
-Versions come from `particleflow_spec.yaml`. The [catalog](../datasets/catalog.md#published-availability) lists which of them are published on the Hub. The CLD, CLIC, IDEA and ILD versions are published on the Hub; larger ones are in the [1M-event datasets](../datasets/key4hep-1m.md). The older IDEA 0.3.0 data, also on the Hub, use truth-seeded proxy tracks and cannot replace 0.5.0.
+Versions come from `particleflow_spec.yaml`. The [catalog](../datasets/catalog.md#published-availability) lists which of them are published on the Hub. The CLD, CLIC, IDEA and ILD versions are the [1M-event datasets](../datasets/key4hep-1m.md); of these, the Hub has only CLD. The older IDEA 0.3.0 data on the Hub use truth-seeded proxy tracks and cannot replace 0.6.0.
 
 CLD calorimeter granularity scans (six ECAL and six HCAL cell sizes) have their own productions (`cld_ecal_pitch_*`, `cld_hcal_pitch_*`) built from shared geometry; see the [granularity scan runbook](https://github.com/jpata/particleflow/blob/main/scripts/cld_ecal_readout/GRANULARITY_SCAN.md). ColliderML has builders for the other Release-1 samples, and a pileup-200 hit builder, without training recipes.
 

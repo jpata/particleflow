@@ -1,8 +1,8 @@
-# PF foundation-model transfer study on the Key4hep v1.4.0 datasets with ColliderML pu0. Attention model:
+# PF foundation-model transfer study on the 1M-event Key4hep v1.4.0 datasets with ColliderML pu0. Attention model:
 # 6 layers x 16 heads, head dim 32 (width 512), peak lr 3.5e-4 (LAMB, OneCycle), 16 events per step,
 # feature bag and input normalization on everywhere, no early stopping.
 # High-energy e+e- samples only: ttbar, WW -> hadrons and qq at 365 GeV (CLD, ILD, IDEA) or 380 GeV (CLIC);
-# the 91 GeV Z -> qq and Z -> tautau samples are excluded. ColliderML: the six hard-scatter pu0 samples
+# there are no 91 GeV Z samples. ColliderML: the six hard-scatter pu0 samples
 # (ttbar, dihiggs, ggf, hidden_valley, higgs_portal, zprime; not pileup_only), mixed in proportion to their sizes.
 #
 # Stage 1 (array 0-8, independent):
@@ -18,13 +18,13 @@ name: pf_fm_v140_mid
 spec_file: particleflow_spec.yaml
 production_name: cld
 variants:
-  # --- stage 1: experts (the detector models' sample lists restricted to the high-energy samples) ---
+  # --- stage 1: experts ---
   cld:
     model_name: pyg-cld-key4hep-v140
     production_name: cld
     overrides: &cld_data
       train_dataset.cld.physical.samples: &cld_samples
-        cld_edm_ttbar_pf: &ten_configs {version: "3.4.0", splits: ["1", "2", "3", "4", "5", "6", "7", "8", "9", "10"]}
+        cld_edm_ttbar_pf: &ten_configs {version: "3.5.0", splits: ["1", "2", "3", "4", "5", "6", "7", "8", "9", "10"]}
         cld_edm_ww_fullhad_pf: *ten_configs
         cld_edm_qq_pf: *ten_configs
       valid_dataset.cld.physical.samples: *cld_samples
@@ -44,7 +44,7 @@ variants:
     production_name: ild
     overrides: &ild_data
       train_dataset.ild.physical.samples: &ild_samples
-        ild_edm_ttbar_pf: &ild_config {version: "0.2.0", splits: ["1"]}
+        ild_edm_ttbar_pf: &ild_config {version: "0.4.0", splits: ["1", "2", "3", "4", "5", "6", "7", "8", "9", "10"]}
         ild_edm_ww_fullhad_pf: *ild_config
         ild_edm_qq_pf: *ild_config
       valid_dataset.ild.physical.samples: *ild_samples
@@ -55,12 +55,12 @@ variants:
     overrides:
       <<: &idea_data
         train_dataset.idea.physical.samples: &idea_samples
-          idea_edm_ttbar_pf: &idea_config {version: "0.5.0", splits: ["1"]}
+          idea_edm_ttbar_pf: &idea_config {version: "0.6.0", splits: ["1"]}
           idea_edm_ww_fullhad_pf: *idea_config
           idea_edm_qq_pf: *idea_config
         valid_dataset.idea.physical.samples: *idea_samples
         test_dataset: *idea_samples
-      num_steps: 100000  # IDEA: 100k steps (~65 epochs of its ~24k training events)
+      num_steps: 100000  # IDEA: 100k steps (~3 epochs of its ~480k training events)
   colliderml:
     model_name: pyg-colliderml-v1
     production_name: colliderml

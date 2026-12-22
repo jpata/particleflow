@@ -78,14 +78,8 @@ project:
 #   $workspace_dir/post - Postprocessed intermediate files (parquet/pkl)
 #   $workspace_dir/tfds - Final TensorFlow Datasets
 # -----------------------------------------------------------------------------
-# All dataset stages, without model training, in one SLURM graph.
-campaigns:
-  key4hep_50k:
-    productions: [cld, clic, idea, ild]
-    jobs_dir: "snakemake_jobs/key4hep_v1.4.0_50k"
-    expected_events_per_sample: 50000
-    expected_events_per_sample_overrides: {idea: 10000}
-
+# workspace_dir: where a production writes gen/, post/ and tfds/. tfds_dir: the datasets that training reads by default
+# (<workspace_dir>/tfds if not set).
 productions:
   # MAIA has no generator in this repository: dataset_only converts existing EDM4hep files.
   # Place or link them as <workspace_dir>/gen/ttbar/root/reco_ttbar_<seed>.root and set seed_range
@@ -390,7 +384,8 @@ productions:
     type: "key4hep"
     model: "pyg-cld-v1"
     comment: "CLD production with Key4Hep"
-    workspace_dir: "${project.paths.storage_root}/cld/v1.4.0/50k"
+    workspace_dir: "${project.paths.storage_root}/cld/v1.4.0/custom"
+    tfds_dir: "${project.paths.storage_root}/cld/v1.4.0/events_1000000/tfds"
     config_dir: "${project.paths.project_root}/mlpf/data/key4hep/gen/cld/CLDConfig"
     gen_container: "${project.paths.project_root}/mlpf/data/key4hep/gen/.local/key4hep-dev.sif"
     gen_environment:
@@ -442,52 +437,53 @@ productions:
     tfds_mapping:
       ttbar:
         builder_path: "mlpf/heptfds/cld_pf_edm4hep/ttbar"
-        version: "3.4.0"
+        version: "3.5.0"
         config_ids: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10]
       ww_fullhad:
         builder_path: "mlpf/heptfds/cld_pf_edm4hep/ww_fullhad"
-        version: "3.4.0"
+        version: "3.5.0"
         config_ids: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10]
       qq:
         builder_path: "mlpf/heptfds/cld_pf_edm4hep/qq"
-        version: "3.4.0"
+        version: "3.5.0"
         config_ids: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10]
       z_qq:
         builder_path: "mlpf/heptfds/cld_pf_edm4hep/z_qq"
-        version: "3.4.0"
+        version: "3.5.0"
         config_ids: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10]
       z_tautau:
         builder_path: "mlpf/heptfds/cld_pf_edm4hep/z_tautau"
-        version: "3.4.0"
+        version: "3.5.0"
         config_ids: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10]
 
     tfds_full_mapping:
       ttbar:
         builder_path: "mlpf/heptfds/cld_full/ttbar"
-        version: "1.0.0"
+        version: "1.2.0"
         config_ids: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10]
       ww_fullhad:
         builder_path: "mlpf/heptfds/cld_full/ww_fullhad"
-        version: "1.0.0"
+        version: "1.2.0"
         config_ids: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10]
       qq:
         builder_path: "mlpf/heptfds/cld_full/qq"
-        version: "1.0.0"
+        version: "1.2.0"
         config_ids: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10]
       z_qq:
         builder_path: "mlpf/heptfds/cld_full/z_qq"
-        version: "1.0.0"
+        version: "1.2.0"
         config_ids: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10]
       z_tautau:
         builder_path: "mlpf/heptfds/cld_full/z_tautau"
-        version: "1.0.0"
+        version: "1.2.0"
         config_ids: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10]
 
   clic:
     type: "key4hep"
     model: "pyg-clic-v1"
     comment: "CLIC production with Key4Hep"
-    workspace_dir: "${project.paths.storage_root}/clic/v1.4.0/50k"
+    workspace_dir: "${project.paths.storage_root}/clic/v1.4.0/custom"
+    tfds_dir: "${project.paths.storage_root}/clic/v1.4.0/events_1000000/tfds"
     config_dir: "${project.paths.project_root}/mlpf/data/key4hep/gen/clic"
     gen_container: "${project.paths.project_root}/mlpf/data/key4hep/gen/.local/key4hep-dev.sif"
     gen_environment:
@@ -539,45 +535,45 @@ productions:
     tfds_mapping:
       ttbar:
         builder_path: "mlpf/heptfds/clic_pf_edm4hep/ttbar"
-        version: "3.4.0"
+        version: "3.5.0"
         config_ids: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10]
       ww_fullhad:
         builder_path: "mlpf/heptfds/clic_pf_edm4hep/ww_fullhad"
-        version: "3.4.0"
+        version: "3.5.0"
         config_ids: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10]
       qq:
         builder_path: "mlpf/heptfds/clic_pf_edm4hep/qq"
-        version: "3.4.0"
+        version: "3.5.0"
         config_ids: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10]
       z_qq:
         builder_path: "mlpf/heptfds/clic_pf_edm4hep/z_qq"
-        version: "3.4.0"
+        version: "3.5.0"
         config_ids: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10]
       z_tautau:
         builder_path: "mlpf/heptfds/clic_pf_edm4hep/z_tautau"
-        version: "3.4.0"
+        version: "3.5.0"
         config_ids: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10]
 
     tfds_full_mapping:
       ttbar:
         builder_path: "mlpf/heptfds/clic_full/ttbar"
-        version: "1.0.0"
+        version: "1.2.0"
         config_ids: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10]
       ww_fullhad:
         builder_path: "mlpf/heptfds/clic_full/ww_fullhad"
-        version: "1.0.0"
+        version: "1.2.0"
         config_ids: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10]
       qq:
         builder_path: "mlpf/heptfds/clic_full/qq"
-        version: "1.0.0"
+        version: "1.2.0"
         config_ids: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10]
       z_qq:
         builder_path: "mlpf/heptfds/clic_full/z_qq"
-        version: "1.0.0"
+        version: "1.2.0"
         config_ids: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10]
       z_tautau:
         builder_path: "mlpf/heptfds/clic_full/z_tautau"
-        version: "1.0.0"
+        version: "1.2.0"
         config_ids: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10]
 
   colliderml:
@@ -643,7 +639,8 @@ productions:
     type: "key4hep"
     model: "pyg-ild-v1"
     comment: "ILD_FCCee_v02 qualification; Clupatra/DDKalTest tracking and Pandora PF"
-    workspace_dir: "${project.paths.storage_root}/ild/v1.4.0/50k"
+    workspace_dir: "${project.paths.storage_root}/ild/v1.4.0/custom"
+    tfds_dir: "${project.paths.storage_root}/ild/v1.4.0/events_1000000/tfds"
     config_dir: "${project.paths.project_root}/mlpf/data/key4hep/gen/ild"
     gen_container: "${project.paths.project_root}/mlpf/data/key4hep/gen/.local/key4hep-dev.sif"
     # Never build TFDS from an incomplete set of generation jobs.
@@ -688,52 +685,53 @@ productions:
     tfds_mapping:
       ttbar:
         builder_path: "mlpf/heptfds/ild_pf_edm4hep/ttbar"
-        version: "0.2.0"
-        config_ids: [1]
+        version: "0.4.0"
+        config_ids: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10]
       ww_fullhad:
         builder_path: "mlpf/heptfds/ild_pf_edm4hep/ww_fullhad"
-        version: "0.2.0"
-        config_ids: [1]
+        version: "0.4.0"
+        config_ids: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10]
       qq:
         builder_path: "mlpf/heptfds/ild_pf_edm4hep/qq"
-        version: "0.2.0"
-        config_ids: [1]
+        version: "0.4.0"
+        config_ids: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10]
       z_qq:
         builder_path: "mlpf/heptfds/ild_pf_edm4hep/z_qq"
-        version: "0.2.0"
-        config_ids: [1]
+        version: "0.4.0"
+        config_ids: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10]
       z_tautau:
         builder_path: "mlpf/heptfds/ild_pf_edm4hep/z_tautau"
-        version: "0.2.0"
-        config_ids: [1]
+        version: "0.4.0"
+        config_ids: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10]
 
     tfds_full_mapping:
       ttbar:
         builder_path: "mlpf/heptfds/ild_full/ttbar"
-        version: "1.0.0"
+        version: "1.2.0"
         config_ids: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10]
       ww_fullhad:
         builder_path: "mlpf/heptfds/ild_full/ww_fullhad"
-        version: "1.0.0"
+        version: "1.2.0"
         config_ids: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10]
       qq:
         builder_path: "mlpf/heptfds/ild_full/qq"
-        version: "1.0.0"
+        version: "1.2.0"
         config_ids: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10]
       z_qq:
         builder_path: "mlpf/heptfds/ild_full/z_qq"
-        version: "1.0.0"
+        version: "1.2.0"
         config_ids: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10]
       z_tautau:
         builder_path: "mlpf/heptfds/ild_full/z_tautau"
-        version: "1.0.0"
+        version: "1.2.0"
         config_ids: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10]
 
   idea:
     type: "key4hep"
     model: "pyg-idea-pipeline-v1"
     comment: "IDEA_o1_v03 pipeline validation with quality-selected GGTF/GenFit tracks"
-    workspace_dir: "${project.paths.storage_root}/idea/v1.4.0/50k"
+    workspace_dir: "${project.paths.storage_root}/idea/v1.4.0/custom"
+    tfds_dir: "${project.paths.storage_root}/idea/v1.4.0/events_200000/tfds_599860_events"
     config_dir: "${project.paths.project_root}/mlpf/data/key4hep/gen/idea"
     gen_container: "${project.paths.project_root}/mlpf/data/key4hep/gen/.local/key4hep-dev.sif"
     gen_environment:
@@ -794,45 +792,45 @@ productions:
     tfds_mapping:
       ttbar:
         builder_path: "mlpf/heptfds/idea_pf_edm4hep/ttbar"
-        version: "0.5.0"
+        version: "0.6.0"
         config_ids: [1]
       ww_fullhad:
         builder_path: "mlpf/heptfds/idea_pf_edm4hep/ww_fullhad"
-        version: "0.5.0"
+        version: "0.6.0"
         config_ids: [1]
       qq:
         builder_path: "mlpf/heptfds/idea_pf_edm4hep/qq"
-        version: "0.5.0"
+        version: "0.6.0"
         config_ids: [1]
       z_qq:
         builder_path: "mlpf/heptfds/idea_pf_edm4hep/z_qq"
-        version: "0.5.0"
+        version: "0.6.0"
         config_ids: [1]
       z_tautau:
         builder_path: "mlpf/heptfds/idea_pf_edm4hep/z_tautau"
-        version: "0.5.0"
+        version: "0.6.0"
         config_ids: [1]
 
     tfds_full_mapping:
       ttbar:
         builder_path: "mlpf/heptfds/idea_full/ttbar"
-        version: "1.0.0"
+        version: "1.2.0"
         config_ids: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10]
       ww_fullhad:
         builder_path: "mlpf/heptfds/idea_full/ww_fullhad"
-        version: "1.0.0"
+        version: "1.2.0"
         config_ids: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10]
       qq:
         builder_path: "mlpf/heptfds/idea_full/qq"
-        version: "1.0.0"
+        version: "1.2.0"
         config_ids: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10]
       z_qq:
         builder_path: "mlpf/heptfds/idea_full/z_qq"
-        version: "1.0.0"
+        version: "1.2.0"
         config_ids: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10]
       z_tautau:
         builder_path: "mlpf/heptfds/idea_full/z_tautau"
-        version: "1.0.0"
+        version: "1.2.0"
         config_ids: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10]
 
 # -----------------------------------------------------------------------------
@@ -900,14 +898,14 @@ models:
       physical:
         batch_size: 1
         samples:
-          - {name: "ild_edm_qq_pf", version: "0.2.0", splits: ["1"]}
+          - {name: "ild_edm_qq_pf", version: "0.4.0", splits: ["1", "2", "3", "4", "5", "6", "7", "8", "9", "10"]}
     validation_datasets:
       physical:
         batch_size: 1
         samples:
-          - {name: "ild_edm_qq_pf", version: "0.2.0", splits: ["1"]}
+          - {name: "ild_edm_qq_pf", version: "0.4.0", splits: ["1", "2", "3", "4", "5", "6", "7", "8", "9", "10"]}
     test_datasets:
-      - {name: "ild_edm_qq_pf", version: "0.2.0", splits: ["1"]}
+      - {name: "ild_edm_qq_pf", version: "0.4.0", splits: ["1", "2", "3", "4", "5", "6", "7", "8", "9", "10"]}
 
   pyg-idea-pipeline-v1: &pyg_idea_pipeline_v1
     <<: *defaults
@@ -937,13 +935,13 @@ models:
         batch_size: 1
         samples:
           - name: "idea_edm_qq_pf"
-            version: "0.5.0"
+            version: "0.6.0"
             splits: ["1"]
           - name: "idea_edm_ttbar_pf"
-            version: "0.5.0"
+            version: "0.6.0"
             splits: ["1"]
           - name: "idea_edm_ww_fullhad_pf"
-            version: "0.5.0"
+            version: "0.6.0"
             splits: ["1"]
 
     validation_datasets:
@@ -951,24 +949,24 @@ models:
         batch_size: 1
         samples:
           - name: "idea_edm_qq_pf"
-            version: "0.5.0"
+            version: "0.6.0"
             splits: ["1"]
           - name: "idea_edm_ttbar_pf"
-            version: "0.5.0"
+            version: "0.6.0"
             splits: ["1"]
           - name: "idea_edm_ww_fullhad_pf"
-            version: "0.5.0"
+            version: "0.6.0"
             splits: ["1"]
 
     test_datasets:
       - name: "idea_edm_qq_pf"
-        version: "0.5.0"
+        version: "0.6.0"
         splits: ["1"]
       - name: "idea_edm_ttbar_pf"
-        version: "0.5.0"
+        version: "0.6.0"
         splits: ["1"]
       - name: "idea_edm_ww_fullhad_pf"
-        version: "0.5.0"
+        version: "0.6.0"
         splits: ["1"]
 
   pyg-cms-v1:
@@ -1085,13 +1083,13 @@ models:
         batch_size: 1
         samples:
           - name: "cld_edm_ttbar_pf"
-            version: "3.4.0"
+            version: "3.5.0"
             splits: ["1", "2", "3", "4", "5", "6", "7", "8", "9", "10"]
           - name: "cld_edm_ww_fullhad_pf"
-            version: "3.4.0"
+            version: "3.5.0"
             splits: ["1", "2", "3", "4", "5", "6", "7", "8", "9", "10"]
           - name: "cld_edm_qq_pf"
-            version: "3.4.0"
+            version: "3.5.0"
             splits: ["1", "2", "3", "4", "5", "6", "7", "8", "9", "10"]
 
     validation_datasets:
@@ -1099,24 +1097,24 @@ models:
         batch_size: 1
         samples:
           - name: "cld_edm_ttbar_pf"
-            version: "3.4.0"
+            version: "3.5.0"
             splits: ["1", "2", "3", "4", "5", "6", "7", "8", "9", "10"]
           - name: "cld_edm_ww_fullhad_pf"
-            version: "3.4.0"
+            version: "3.5.0"
             splits: ["1", "2", "3", "4", "5", "6", "7", "8", "9", "10"]
           - name: "cld_edm_qq_pf"
-            version: "3.4.0"
+            version: "3.5.0"
             splits: ["1", "2", "3", "4", "5", "6", "7", "8", "9", "10"]
 
     test_datasets:
       - name: "cld_edm_ttbar_pf"
-        version: "3.4.0"
+        version: "3.5.0"
         splits: ["1", "2", "3", "4", "5", "6", "7", "8", "9", "10"]
       - name: "cld_edm_ww_fullhad_pf"
-        version: "3.4.0"
+        version: "3.5.0"
         splits: ["1", "2", "3", "4", "5", "6", "7", "8", "9", "10"]
       - name: "cld_edm_qq_pf"
-        version: "3.4.0"
+        version: "3.5.0"
         splits: ["1", "2", "3", "4", "5", "6", "7", "8", "9", "10"]
 
   # Recommended CLD hit model: grouped HEPTv2 with tracker-neighborhood features. Every hit
@@ -1523,13 +1521,13 @@ models:
         batch_size: 1
         samples:
           - name: "clic_edm_ttbar_pf"
-            version: "3.4.0"
+            version: "3.5.0"
             splits: ["1", "2", "3", "4", "5", "6", "7", "8", "9", "10"]
           - name: "clic_edm_ww_fullhad_pf"
-            version: "3.4.0"
+            version: "3.5.0"
             splits: ["1", "2", "3", "4", "5", "6", "7", "8", "9", "10"]
           - name: "clic_edm_qq_pf"
-            version: "3.4.0"
+            version: "3.5.0"
             splits: ["1", "2", "3", "4", "5", "6", "7", "8", "9", "10"]
 
     validation_datasets:
@@ -1537,24 +1535,24 @@ models:
         batch_size: 1
         samples:
           - name: "clic_edm_ttbar_pf"
-            version: "3.4.0"
+            version: "3.5.0"
             splits: ["1", "2", "3", "4", "5", "6", "7", "8", "9", "10"]
           - name: "clic_edm_ww_fullhad_pf"
-            version: "3.4.0"
+            version: "3.5.0"
             splits: ["1", "2", "3", "4", "5", "6", "7", "8", "9", "10"]
           - name: "clic_edm_qq_pf"
-            version: "3.4.0"
+            version: "3.5.0"
             splits: ["1", "2", "3", "4", "5", "6", "7", "8", "9", "10"]
 
     test_datasets:
       - name: "clic_edm_ttbar_pf"
-        version: "3.4.0"
+        version: "3.5.0"
         splits: ["1", "2", "3", "4", "5", "6", "7", "8", "9", "10"]
       - name: "clic_edm_ww_fullhad_pf"
-        version: "3.4.0"
+        version: "3.5.0"
         splits: ["1", "2", "3", "4", "5", "6", "7", "8", "9", "10"]
       - name: "clic_edm_qq_pf"
-        version: "3.4.0"
+        version: "3.5.0"
         splits: ["1", "2", "3", "4", "5", "6", "7", "8", "9", "10"]
 
   pyg-maia-v1:
@@ -1599,12 +1597,10 @@ models:
         batch_size: 1
         samples: &key4hep_v140_cld_samples
           - name: cld_edm_ttbar_pf
-            version: &key4hep_v140_cld_clic_version "3.4.0"
+            version: &key4hep_v140_cld_clic_version "3.5.0"
             splits: &key4hep_v140_ten_configs ["1", "2", "3", "4", "5", "6", "7", "8", "9", "10"]
           - {name: cld_edm_ww_fullhad_pf, version: *key4hep_v140_cld_clic_version, splits: *key4hep_v140_ten_configs}
           - {name: cld_edm_qq_pf, version: *key4hep_v140_cld_clic_version, splits: *key4hep_v140_ten_configs}
-          - {name: cld_edm_z_qq_pf, version: *key4hep_v140_cld_clic_version, splits: *key4hep_v140_ten_configs}
-          - {name: cld_edm_z_tautau_pf, version: *key4hep_v140_cld_clic_version, splits: *key4hep_v140_ten_configs}
     validation_datasets: *key4hep_v140_cld_groups
     test_datasets: *key4hep_v140_cld_samples
 
@@ -1617,8 +1613,6 @@ models:
           - {name: clic_edm_ttbar_pf, version: *key4hep_v140_cld_clic_version, splits: *key4hep_v140_ten_configs}
           - {name: clic_edm_ww_fullhad_pf, version: *key4hep_v140_cld_clic_version, splits: *key4hep_v140_ten_configs}
           - {name: clic_edm_qq_pf, version: *key4hep_v140_cld_clic_version, splits: *key4hep_v140_ten_configs}
-          - {name: clic_edm_z_qq_pf, version: *key4hep_v140_cld_clic_version, splits: *key4hep_v140_ten_configs}
-          - {name: clic_edm_z_tautau_pf, version: *key4hep_v140_cld_clic_version, splits: *key4hep_v140_ten_configs}
     validation_datasets: *key4hep_v140_clic_groups
     test_datasets: *key4hep_v140_clic_samples
 
@@ -1628,11 +1622,9 @@ models:
       physical:
         batch_size: 1
         samples: &key4hep_v140_ild_samples
-          - {name: ild_edm_ttbar_pf, version: &key4hep_v140_ild_version "0.2.0", splits: &key4hep_v140_one_config ["1"]}
-          - {name: ild_edm_ww_fullhad_pf, version: *key4hep_v140_ild_version, splits: *key4hep_v140_one_config}
-          - {name: ild_edm_qq_pf, version: *key4hep_v140_ild_version, splits: *key4hep_v140_one_config}
-          - {name: ild_edm_z_qq_pf, version: *key4hep_v140_ild_version, splits: *key4hep_v140_one_config}
-          - {name: ild_edm_z_tautau_pf, version: *key4hep_v140_ild_version, splits: *key4hep_v140_one_config}
+          - {name: ild_edm_ttbar_pf, version: &key4hep_v140_ild_version "0.4.0", splits: *key4hep_v140_ten_configs}
+          - {name: ild_edm_ww_fullhad_pf, version: *key4hep_v140_ild_version, splits: *key4hep_v140_ten_configs}
+          - {name: ild_edm_qq_pf, version: *key4hep_v140_ild_version, splits: *key4hep_v140_ten_configs}
     validation_datasets: *key4hep_v140_ild_groups
     test_datasets: *key4hep_v140_ild_samples
 
@@ -1642,11 +1634,9 @@ models:
       physical:
         batch_size: 1
         samples: &key4hep_v140_idea_samples
-          - {name: idea_edm_ttbar_pf, version: &key4hep_v140_idea_version "0.5.0", splits: *key4hep_v140_one_config}
+          - {name: idea_edm_ttbar_pf, version: &key4hep_v140_idea_version "0.6.0", splits: &key4hep_v140_one_config ["1"]}
           - {name: idea_edm_ww_fullhad_pf, version: *key4hep_v140_idea_version, splits: *key4hep_v140_one_config}
           - {name: idea_edm_qq_pf, version: *key4hep_v140_idea_version, splits: *key4hep_v140_one_config}
-          - {name: idea_edm_z_qq_pf, version: *key4hep_v140_idea_version, splits: *key4hep_v140_one_config}
-          - {name: idea_edm_z_tautau_pf, version: *key4hep_v140_idea_version, splits: *key4hep_v140_one_config}
     validation_datasets: *key4hep_v140_idea_groups
     test_datasets: *key4hep_v140_idea_samples
 
@@ -1754,26 +1744,26 @@ models:
         weight: 1.0
         samples:
           - name: "cld_edm_ttbar_pf"
-            version: "3.4.0"
+            version: "3.5.0"
             splits: ["1", "2", "3", "4", "5", "6", "7", "8", "9", "10"]
           - name: "cld_edm_ww_fullhad_pf"
-            version: "3.4.0"
+            version: "3.5.0"
             splits: ["1", "2", "3", "4", "5", "6", "7", "8", "9", "10"]
           - name: "cld_edm_qq_pf"
-            version: "3.4.0"
+            version: "3.5.0"
             splits: ["1", "2", "3", "4", "5", "6", "7", "8", "9", "10"]
       clic:
         batch_size: 1
         weight: 1.0
         samples:
           - name: "clic_edm_ttbar_pf"
-            version: "3.4.0"
+            version: "3.5.0"
             splits: ["1", "2", "3", "4", "5", "6", "7", "8", "9", "10"]
           - name: "clic_edm_ww_fullhad_pf"
-            version: "3.4.0"
+            version: "3.5.0"
             splits: ["1", "2", "3", "4", "5", "6", "7", "8", "9", "10"]
           - name: "clic_edm_qq_pf"
-            version: "3.4.0"
+            version: "3.5.0"
             splits: ["1", "2", "3", "4", "5", "6", "7", "8", "9", "10"]
       colliderml:
         batch_size: 1
@@ -1788,25 +1778,25 @@ models:
         batch_size: 1
         samples:
           - name: "cld_edm_ttbar_pf"
-            version: "3.4.0"
+            version: "3.5.0"
             splits: ["1", "2", "3", "4", "5", "6", "7", "8", "9", "10"]
           - name: "cld_edm_ww_fullhad_pf"
-            version: "3.4.0"
+            version: "3.5.0"
             splits: ["1", "2", "3", "4", "5", "6", "7", "8", "9", "10"]
           - name: "cld_edm_qq_pf"
-            version: "3.4.0"
+            version: "3.5.0"
             splits: ["1", "2", "3", "4", "5", "6", "7", "8", "9", "10"]
       clic:
         batch_size: 1
         samples:
           - name: "clic_edm_ttbar_pf"
-            version: "3.4.0"
+            version: "3.5.0"
             splits: ["1", "2", "3", "4", "5", "6", "7", "8", "9", "10"]
           - name: "clic_edm_ww_fullhad_pf"
-            version: "3.4.0"
+            version: "3.5.0"
             splits: ["1", "2", "3", "4", "5", "6", "7", "8", "9", "10"]
           - name: "clic_edm_qq_pf"
-            version: "3.4.0"
+            version: "3.5.0"
             splits: ["1", "2", "3", "4", "5", "6", "7", "8", "9", "10"]
       colliderml:
         batch_size: 1
@@ -1817,22 +1807,22 @@ models:
 
     test_datasets:
       - name: "cld_edm_ttbar_pf"
-        version: "3.4.0"
+        version: "3.5.0"
         splits: ["1", "2", "3", "4", "5", "6", "7", "8", "9", "10"]
       - name: "cld_edm_ww_fullhad_pf"
-        version: "3.4.0"
+        version: "3.5.0"
         splits: ["1", "2", "3", "4", "5", "6", "7", "8", "9", "10"]
       - name: "cld_edm_qq_pf"
-        version: "3.4.0"
+        version: "3.5.0"
         splits: ["1", "2", "3", "4", "5", "6", "7", "8", "9", "10"]
       - name: "clic_edm_ttbar_pf"
-        version: "3.4.0"
+        version: "3.5.0"
         splits: ["1", "2", "3", "4", "5", "6", "7", "8", "9", "10"]
       - name: "clic_edm_ww_fullhad_pf"
-        version: "3.4.0"
+        version: "3.5.0"
         splits: ["1", "2", "3", "4", "5", "6", "7", "8", "9", "10"]
       - name: "clic_edm_qq_pf"
-        version: "3.4.0"
+        version: "3.5.0"
         splits: ["1", "2", "3", "4", "5", "6", "7", "8", "9", "10"]
       - name: "colliderml_ttbar_nopu_pf"
         version: "1.5.0"
@@ -1855,21 +1845,21 @@ models:
       input_encoding: "split"
     train_datasets:
       clic: {batch_size: 1, weight: 1.0, samples: [{name: clic_edm_ttbar_pf, version: *key4hep_v140_cld_clic_version, splits: *key4hep_v140_ten_configs}, {name: clic_edm_ww_fullhad_pf, version: *key4hep_v140_cld_clic_version, splits: *key4hep_v140_ten_configs}, {name: clic_edm_qq_pf, version: *key4hep_v140_cld_clic_version, splits: *key4hep_v140_ten_configs}]}
-      ild: {batch_size: 1, weight: 1.0, samples: [{name: ild_edm_ttbar_pf, version: *key4hep_v140_ild_version, splits: *key4hep_v140_one_config}, {name: ild_edm_ww_fullhad_pf, version: *key4hep_v140_ild_version, splits: *key4hep_v140_one_config}, {name: ild_edm_qq_pf, version: *key4hep_v140_ild_version, splits: *key4hep_v140_one_config}]}
+      ild: {batch_size: 1, weight: 1.0, samples: [{name: ild_edm_ttbar_pf, version: *key4hep_v140_ild_version, splits: *key4hep_v140_ten_configs}, {name: ild_edm_ww_fullhad_pf, version: *key4hep_v140_ild_version, splits: *key4hep_v140_ten_configs}, {name: ild_edm_qq_pf, version: *key4hep_v140_ild_version, splits: *key4hep_v140_ten_configs}]}
       idea: {batch_size: 1, weight: 1.0, samples: [{name: idea_edm_ttbar_pf, version: *key4hep_v140_idea_version, splits: *key4hep_v140_one_config}, {name: idea_edm_ww_fullhad_pf, version: *key4hep_v140_idea_version, splits: *key4hep_v140_one_config}, {name: idea_edm_qq_pf, version: *key4hep_v140_idea_version, splits: *key4hep_v140_one_config}]}
       colliderml: {batch_size: 1, weight: 1.0, samples: &fm_v140_cml_samples [{name: colliderml_ttbar_nopu_pf, version: "1.5.0", splits: &fm_v140_cml_configs ["1", "2", "3", "4", "5", "6", "7", "8", "9", "10"]}, {name: colliderml_dihiggs_nopu_pf, version: "1.5.0", splits: *fm_v140_cml_configs}, {name: colliderml_ggf_nopu_pf, version: "1.5.0", splits: *fm_v140_cml_configs}, {name: colliderml_hidden_valley_nopu_pf, version: "1.5.0", splits: *fm_v140_cml_configs}, {name: colliderml_higgs_portal_nopu_pf, version: "1.5.0", splits: *fm_v140_cml_configs}, {name: colliderml_zprime_nopu_pf, version: "1.5.0", splits: *fm_v140_cml_configs}]}
     validation_datasets:
       clic: {batch_size: 1, samples: [{name: clic_edm_ttbar_pf, version: *key4hep_v140_cld_clic_version, splits: *key4hep_v140_ten_configs}, {name: clic_edm_ww_fullhad_pf, version: *key4hep_v140_cld_clic_version, splits: *key4hep_v140_ten_configs}, {name: clic_edm_qq_pf, version: *key4hep_v140_cld_clic_version, splits: *key4hep_v140_ten_configs}]}
-      ild: {batch_size: 1, samples: [{name: ild_edm_ttbar_pf, version: *key4hep_v140_ild_version, splits: *key4hep_v140_one_config}, {name: ild_edm_ww_fullhad_pf, version: *key4hep_v140_ild_version, splits: *key4hep_v140_one_config}, {name: ild_edm_qq_pf, version: *key4hep_v140_ild_version, splits: *key4hep_v140_one_config}]}
+      ild: {batch_size: 1, samples: [{name: ild_edm_ttbar_pf, version: *key4hep_v140_ild_version, splits: *key4hep_v140_ten_configs}, {name: ild_edm_ww_fullhad_pf, version: *key4hep_v140_ild_version, splits: *key4hep_v140_ten_configs}, {name: ild_edm_qq_pf, version: *key4hep_v140_ild_version, splits: *key4hep_v140_ten_configs}]}
       idea: {batch_size: 1, samples: [{name: idea_edm_ttbar_pf, version: *key4hep_v140_idea_version, splits: *key4hep_v140_one_config}, {name: idea_edm_ww_fullhad_pf, version: *key4hep_v140_idea_version, splits: *key4hep_v140_one_config}, {name: idea_edm_qq_pf, version: *key4hep_v140_idea_version, splits: *key4hep_v140_one_config}]}
       colliderml: {batch_size: 1, samples: *fm_v140_cml_samples}
     test_datasets:
       - {name: clic_edm_ttbar_pf, version: *key4hep_v140_cld_clic_version, splits: *key4hep_v140_ten_configs}
       - {name: clic_edm_ww_fullhad_pf, version: *key4hep_v140_cld_clic_version, splits: *key4hep_v140_ten_configs}
       - {name: clic_edm_qq_pf, version: *key4hep_v140_cld_clic_version, splits: *key4hep_v140_ten_configs}
-      - {name: ild_edm_ttbar_pf, version: *key4hep_v140_ild_version, splits: *key4hep_v140_one_config}
-      - {name: ild_edm_ww_fullhad_pf, version: *key4hep_v140_ild_version, splits: *key4hep_v140_one_config}
-      - {name: ild_edm_qq_pf, version: *key4hep_v140_ild_version, splits: *key4hep_v140_one_config}
+      - {name: ild_edm_ttbar_pf, version: *key4hep_v140_ild_version, splits: *key4hep_v140_ten_configs}
+      - {name: ild_edm_ww_fullhad_pf, version: *key4hep_v140_ild_version, splits: *key4hep_v140_ten_configs}
+      - {name: ild_edm_qq_pf, version: *key4hep_v140_ild_version, splits: *key4hep_v140_ten_configs}
       - {name: idea_edm_ttbar_pf, version: *key4hep_v140_idea_version, splits: *key4hep_v140_one_config}
       - {name: idea_edm_ww_fullhad_pf, version: *key4hep_v140_idea_version, splits: *key4hep_v140_one_config}
       - {name: idea_edm_qq_pf, version: *key4hep_v140_idea_version, splits: *key4hep_v140_one_config}
@@ -1884,21 +1874,21 @@ models:
     <<: *pyg_fm_v140_joint
     train_datasets:
       cld: {batch_size: 1, weight: 1.0, samples: [{name: cld_edm_ttbar_pf, version: *key4hep_v140_cld_clic_version, splits: *key4hep_v140_ten_configs}, {name: cld_edm_ww_fullhad_pf, version: *key4hep_v140_cld_clic_version, splits: *key4hep_v140_ten_configs}, {name: cld_edm_qq_pf, version: *key4hep_v140_cld_clic_version, splits: *key4hep_v140_ten_configs}]}
-      ild: {batch_size: 1, weight: 1.0, samples: [{name: ild_edm_ttbar_pf, version: *key4hep_v140_ild_version, splits: *key4hep_v140_one_config}, {name: ild_edm_ww_fullhad_pf, version: *key4hep_v140_ild_version, splits: *key4hep_v140_one_config}, {name: ild_edm_qq_pf, version: *key4hep_v140_ild_version, splits: *key4hep_v140_one_config}]}
+      ild: {batch_size: 1, weight: 1.0, samples: [{name: ild_edm_ttbar_pf, version: *key4hep_v140_ild_version, splits: *key4hep_v140_ten_configs}, {name: ild_edm_ww_fullhad_pf, version: *key4hep_v140_ild_version, splits: *key4hep_v140_ten_configs}, {name: ild_edm_qq_pf, version: *key4hep_v140_ild_version, splits: *key4hep_v140_ten_configs}]}
       idea: {batch_size: 1, weight: 1.0, samples: [{name: idea_edm_ttbar_pf, version: *key4hep_v140_idea_version, splits: *key4hep_v140_one_config}, {name: idea_edm_ww_fullhad_pf, version: *key4hep_v140_idea_version, splits: *key4hep_v140_one_config}, {name: idea_edm_qq_pf, version: *key4hep_v140_idea_version, splits: *key4hep_v140_one_config}]}
       colliderml: {batch_size: 1, weight: 1.0, samples: *fm_v140_cml_samples}
     validation_datasets:
       cld: {batch_size: 1, samples: [{name: cld_edm_ttbar_pf, version: *key4hep_v140_cld_clic_version, splits: *key4hep_v140_ten_configs}, {name: cld_edm_ww_fullhad_pf, version: *key4hep_v140_cld_clic_version, splits: *key4hep_v140_ten_configs}, {name: cld_edm_qq_pf, version: *key4hep_v140_cld_clic_version, splits: *key4hep_v140_ten_configs}]}
-      ild: {batch_size: 1, samples: [{name: ild_edm_ttbar_pf, version: *key4hep_v140_ild_version, splits: *key4hep_v140_one_config}, {name: ild_edm_ww_fullhad_pf, version: *key4hep_v140_ild_version, splits: *key4hep_v140_one_config}, {name: ild_edm_qq_pf, version: *key4hep_v140_ild_version, splits: *key4hep_v140_one_config}]}
+      ild: {batch_size: 1, samples: [{name: ild_edm_ttbar_pf, version: *key4hep_v140_ild_version, splits: *key4hep_v140_ten_configs}, {name: ild_edm_ww_fullhad_pf, version: *key4hep_v140_ild_version, splits: *key4hep_v140_ten_configs}, {name: ild_edm_qq_pf, version: *key4hep_v140_ild_version, splits: *key4hep_v140_ten_configs}]}
       idea: {batch_size: 1, samples: [{name: idea_edm_ttbar_pf, version: *key4hep_v140_idea_version, splits: *key4hep_v140_one_config}, {name: idea_edm_ww_fullhad_pf, version: *key4hep_v140_idea_version, splits: *key4hep_v140_one_config}, {name: idea_edm_qq_pf, version: *key4hep_v140_idea_version, splits: *key4hep_v140_one_config}]}
       colliderml: {batch_size: 1, samples: *fm_v140_cml_samples}
     test_datasets:
       - {name: cld_edm_ttbar_pf, version: *key4hep_v140_cld_clic_version, splits: *key4hep_v140_ten_configs}
       - {name: cld_edm_ww_fullhad_pf, version: *key4hep_v140_cld_clic_version, splits: *key4hep_v140_ten_configs}
       - {name: cld_edm_qq_pf, version: *key4hep_v140_cld_clic_version, splits: *key4hep_v140_ten_configs}
-      - {name: ild_edm_ttbar_pf, version: *key4hep_v140_ild_version, splits: *key4hep_v140_one_config}
-      - {name: ild_edm_ww_fullhad_pf, version: *key4hep_v140_ild_version, splits: *key4hep_v140_one_config}
-      - {name: ild_edm_qq_pf, version: *key4hep_v140_ild_version, splits: *key4hep_v140_one_config}
+      - {name: ild_edm_ttbar_pf, version: *key4hep_v140_ild_version, splits: *key4hep_v140_ten_configs}
+      - {name: ild_edm_ww_fullhad_pf, version: *key4hep_v140_ild_version, splits: *key4hep_v140_ten_configs}
+      - {name: ild_edm_qq_pf, version: *key4hep_v140_ild_version, splits: *key4hep_v140_ten_configs}
       - {name: idea_edm_ttbar_pf, version: *key4hep_v140_idea_version, splits: *key4hep_v140_one_config}
       - {name: idea_edm_ww_fullhad_pf, version: *key4hep_v140_idea_version, splits: *key4hep_v140_one_config}
       - {name: idea_edm_qq_pf, version: *key4hep_v140_idea_version, splits: *key4hep_v140_one_config}
@@ -1943,12 +1933,12 @@ models:
     train_datasets:
       cld: {batch_size: 1, weight: 1.0, samples: [{name: cld_edm_ttbar_pf, version: *key4hep_v140_cld_clic_version, splits: *key4hep_v140_ten_configs}, {name: cld_edm_ww_fullhad_pf, version: *key4hep_v140_cld_clic_version, splits: *key4hep_v140_ten_configs}, {name: cld_edm_qq_pf, version: *key4hep_v140_cld_clic_version, splits: *key4hep_v140_ten_configs}]}
       clic: {batch_size: 1, weight: 1.0, samples: [{name: clic_edm_ttbar_pf, version: *key4hep_v140_cld_clic_version, splits: *key4hep_v140_ten_configs}, {name: clic_edm_ww_fullhad_pf, version: *key4hep_v140_cld_clic_version, splits: *key4hep_v140_ten_configs}, {name: clic_edm_qq_pf, version: *key4hep_v140_cld_clic_version, splits: *key4hep_v140_ten_configs}]}
-      ild: {batch_size: 1, weight: 1.0, samples: [{name: ild_edm_ttbar_pf, version: *key4hep_v140_ild_version, splits: *key4hep_v140_one_config}, {name: ild_edm_ww_fullhad_pf, version: *key4hep_v140_ild_version, splits: *key4hep_v140_one_config}, {name: ild_edm_qq_pf, version: *key4hep_v140_ild_version, splits: *key4hep_v140_one_config}]}
+      ild: {batch_size: 1, weight: 1.0, samples: [{name: ild_edm_ttbar_pf, version: *key4hep_v140_ild_version, splits: *key4hep_v140_ten_configs}, {name: ild_edm_ww_fullhad_pf, version: *key4hep_v140_ild_version, splits: *key4hep_v140_ten_configs}, {name: ild_edm_qq_pf, version: *key4hep_v140_ild_version, splits: *key4hep_v140_ten_configs}]}
       colliderml: {batch_size: 1, weight: 1.0, samples: *fm_v140_cml_samples}
     validation_datasets:
       cld: {batch_size: 1, samples: [{name: cld_edm_ttbar_pf, version: *key4hep_v140_cld_clic_version, splits: *key4hep_v140_ten_configs}, {name: cld_edm_ww_fullhad_pf, version: *key4hep_v140_cld_clic_version, splits: *key4hep_v140_ten_configs}, {name: cld_edm_qq_pf, version: *key4hep_v140_cld_clic_version, splits: *key4hep_v140_ten_configs}]}
       clic: {batch_size: 1, samples: [{name: clic_edm_ttbar_pf, version: *key4hep_v140_cld_clic_version, splits: *key4hep_v140_ten_configs}, {name: clic_edm_ww_fullhad_pf, version: *key4hep_v140_cld_clic_version, splits: *key4hep_v140_ten_configs}, {name: clic_edm_qq_pf, version: *key4hep_v140_cld_clic_version, splits: *key4hep_v140_ten_configs}]}
-      ild: {batch_size: 1, samples: [{name: ild_edm_ttbar_pf, version: *key4hep_v140_ild_version, splits: *key4hep_v140_one_config}, {name: ild_edm_ww_fullhad_pf, version: *key4hep_v140_ild_version, splits: *key4hep_v140_one_config}, {name: ild_edm_qq_pf, version: *key4hep_v140_ild_version, splits: *key4hep_v140_one_config}]}
+      ild: {batch_size: 1, samples: [{name: ild_edm_ttbar_pf, version: *key4hep_v140_ild_version, splits: *key4hep_v140_ten_configs}, {name: ild_edm_ww_fullhad_pf, version: *key4hep_v140_ild_version, splits: *key4hep_v140_ten_configs}, {name: ild_edm_qq_pf, version: *key4hep_v140_ild_version, splits: *key4hep_v140_ten_configs}]}
       colliderml: {batch_size: 1, samples: *fm_v140_cml_samples}
     test_datasets:
       - {name: cld_edm_ttbar_pf, version: *key4hep_v140_cld_clic_version, splits: *key4hep_v140_ten_configs}
@@ -1957,60 +1947,15 @@ models:
       - {name: clic_edm_ttbar_pf, version: *key4hep_v140_cld_clic_version, splits: *key4hep_v140_ten_configs}
       - {name: clic_edm_ww_fullhad_pf, version: *key4hep_v140_cld_clic_version, splits: *key4hep_v140_ten_configs}
       - {name: clic_edm_qq_pf, version: *key4hep_v140_cld_clic_version, splits: *key4hep_v140_ten_configs}
-      - {name: ild_edm_ttbar_pf, version: *key4hep_v140_ild_version, splits: *key4hep_v140_one_config}
-      - {name: ild_edm_ww_fullhad_pf, version: *key4hep_v140_ild_version, splits: *key4hep_v140_one_config}
-      - {name: ild_edm_qq_pf, version: *key4hep_v140_ild_version, splits: *key4hep_v140_one_config}
+      - {name: ild_edm_ttbar_pf, version: *key4hep_v140_ild_version, splits: *key4hep_v140_ten_configs}
+      - {name: ild_edm_ww_fullhad_pf, version: *key4hep_v140_ild_version, splits: *key4hep_v140_ten_configs}
+      - {name: ild_edm_qq_pf, version: *key4hep_v140_ild_version, splits: *key4hep_v140_ten_configs}
       - {name: colliderml_ttbar_nopu_pf, version: "1.5.0", splits: *fm_v140_cml_configs}
       - {name: colliderml_dihiggs_nopu_pf, version: "1.5.0", splits: *fm_v140_cml_configs}
       - {name: colliderml_ggf_nopu_pf, version: "1.5.0", splits: *fm_v140_cml_configs}
       - {name: colliderml_hidden_valley_nopu_pf, version: "1.5.0", splits: *fm_v140_cml_configs}
       - {name: colliderml_higgs_portal_nopu_pf, version: "1.5.0", splits: *fm_v140_cml_configs}
       - {name: colliderml_zprime_nopu_pf, version: "1.5.0", splits: *fm_v140_cml_configs}
-
-  # Same recipe as pyg-colliderml-v1 but on the ~200-pileup dataset (ispu flag carried per
-  # target/gen particle)
-  pyg-colliderml-pu200-v1:
-    <<: *defaults
-    dataset: colliderml
-    gpu_batch_multiplier: 8
-
-    hyperparameters:
-      batch_size: 1
-      lr: 0.0001
-
-    architecture:
-      type: "attention"
-      # used when model.type is heptv2: hash tracks at their calorimeter entry
-      heptv2:
-        track_hash_at_calo: true
-      input_encoding: "split"
-      attention:
-        attention_type: flash
-        num_convs: 3
-        head_dim: 16
-        num_heads: 16
-
-    # Dataset Selection
-    train_datasets:
-      physical:
-        batch_size: 1
-        samples:
-          - name: "colliderml_ttbar_pu200_pf"
-            version: "1.5.0"
-            splits: ["1", "2", "3", "4", "5", "6", "7", "8", "9", "10"]
-
-    validation_datasets:
-      physical:
-        batch_size: 1
-        samples:
-          - name: "colliderml_ttbar_pu200_pf"
-            version: "1.5.0"
-            splits: ["1", "2", "3", "4", "5", "6", "7", "8", "9", "10"]
-
-    test_datasets:
-      - name: "colliderml_ttbar_pu200_pf"
-        version: "1.5.0"
-        splits: ["1", "2", "3", "4", "5", "6", "7", "8", "9", "10"]
 
   pyg-colliderml-pu0pu200-groups-v1:
     <<: *pyg_colliderml_v1

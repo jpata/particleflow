@@ -22,7 +22,7 @@ number of elements per event.
 
 ## Configuration partitions and event splits
 
-CMS, CLD, CLIC, and ColliderML recipes use configuration partitions `1` through `10`; the IDEA and ILD@FCC-ee track/cluster datasets have only configuration `1`. All general datasets have ten, and in the [1M-event Key4hep datasets](key4hep-1m.md) the ILD@FCC-ee track/cluster datasets do too. A configuration partition contains its own `train` and `test` event splits: the number identifies the partition, while `train` or `test` identifies the event split. The standard ten-partition model recipes combine all ten partitions. Configuration `1` provides a one-partition subset for a small experiment; the configured training corpus spans all ten.
+The recipes use configuration partitions `1` through `10`, except for the IDEA track/cluster datasets, which have only configuration `1`. A configuration partition contains its own `train` and `test` event splits: the number identifies the partition, while `train` or `test` identifies the event split. The standard ten-partition model recipes combine all ten partitions. Configuration `1` provides a one-partition subset for a small experiment; the configured training corpus spans all ten.
 
 The on-disk layout is:
 
@@ -33,7 +33,7 @@ The on-disk layout is:
 For example:
 
 ```text
-data/tfds/tensorflow_datasets/cld/cld_edm_ttbar_pf/1/3.4.0/
+data/tfds/tensorflow_datasets/cld/cld_edm_ttbar_pf/1/3.5.0/
 ```
 
 Pass the detector-level directory containing the dataset-name directories as `--data-dir`; for this example it is `data/tfds/tensorflow_datasets/cld`.
@@ -65,11 +65,11 @@ Configuration 1 only, at [revision `a985f51c`](https://huggingface.co/datasets/j
 | MAIA | `maia_edm_ttbar_{pf,full}` | 1.3.0 | 1.0.0 |
 
 Versions 3.5.0 and general 1.2.0 are configuration 1 of the
-[1M-event Key4hep datasets](key4hep-1m.md); the hit recipes train on general
-1.2.0. Versions 3.4.0, 0.5.0, 0.2.0 and general 1.0.0 are earlier, smaller
-datasets with 50,000 events per sample (IDEA: 10,000). The track/cluster
-recipes still select them, and only they have the 91 GeV Z samples. The Hub also keeps older versions
-that no current recipe uses. CMS datasets are not on the Hub.
+[1M-event Key4hep datasets](key4hep-1m.md); the track/cluster and hit recipes
+train on them. Versions 3.4.0, 0.5.0, 0.2.0 and general 1.0.0 are earlier, smaller
+datasets with 50,000 events per sample (IDEA: 10,000). No recipe
+selects them, but only they have the 91 GeV Z samples. The Hub also keeps
+older versions. CMS datasets are not on the Hub.
 
 One configuration holds a tenth of a dataset:
 
@@ -110,7 +110,6 @@ recipes name:
 
 | Selection | Version | How to get it |
 |---|---|---|
-| Configurations 2–10 of the 50,000-event CLD and CLICdet datasets, which the track/cluster recipes use | 3.4.0 | Train with `--data_config 1` on the Hub data, or [switch the recipe](key4hep-1m.md#train) to the 1M-event datasets |
 | ColliderML pileup-200 tracks and clusters | 1.5.0 | [Convert the release](colliderml.md#production); the Hub has 1.4.0 |
 | CMS Run 3 at the production version | 3.2.0 | [CMS production](cms.md) |
 

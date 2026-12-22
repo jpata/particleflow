@@ -175,6 +175,8 @@ def load_production(args, parser):
     if not workspace_value:
         parser.error(f"no workspace directory configured for scenario '{args.scenario}'")
     workspace_dir = Path(workspace_value)
+    if args.command == "tfds" and not (args.tfds_root or args.workspace_dir) and "tfds_dir" in production:
+        args.tfds_root = resolve_variables(production["tfds_dir"], spec)
     explicit_sources = (args.command == "tfds" and args.tfds_root) or (
         args.command == "parquet" and args.parquet_dir and args.selection != "matching-root"
     )
@@ -255,7 +257,7 @@ def choose_files(paths, selection, num_files):
 
 
 def upload_tfds(args, production, workspace_dir, api):
-    tfds_root = Path(args.tfds_root) if args.tfds_root else workspace_dir / "tfds"
+    tfds_root = Path(args.tfds_root or workspace_dir / "tfds")
     if not tfds_root.is_dir():
         raise RuntimeError(f"TFDS root directory not found: {tfds_root}")
 

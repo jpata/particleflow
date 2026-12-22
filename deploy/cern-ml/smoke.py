@@ -15,11 +15,11 @@ from validation_report import write_json, write_kfp_metrics, write_report
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 HF_REPO = "jpata/particleflow"
-HF_REVISION = "b024304b5dd9e47e9d71d7e51ad77029e5002d8d"
+HF_REVISION = "a985f51c2e207ded5b85ab42698b8cb2ca0c7778"
 DATA_SUBDIR = Path("tensorflow_datasets/cld")
 DATASETS = ("cld_edm_ttbar_pf", "cld_edm_ww_fullhad_pf", "cld_edm_qq_pf")
 TFDS_CONFIG = "1"
-TFDS_VERSION = "3.4.0"
+TFDS_VERSION = "3.5.0"
 
 
 def publish_path(output, path):

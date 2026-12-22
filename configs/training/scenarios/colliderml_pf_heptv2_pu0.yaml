@@ -1,13 +1,11 @@
-# Train independent HEPTv2 track-and-cluster models on ColliderML PU0 and PU200.
-name: colliderml_pf_heptv2_pu0_pu200
+# Train an HEPTv2 track-and-cluster model on ColliderML PU0.
+name: colliderml_pf_heptv2_pu0
 spec_file: particleflow_spec.yaml
 production_name: colliderml
 
 variants:
   pu0:
     model_name: pyg-colliderml-v1
-  pu200:
-    model_name: pyg-colliderml-pu200-v1
 
 seeds: [12345]
 
@@ -36,9 +34,3 @@ common_overrides:
   model.heptv2.block_size: 128
   model.heptv2.deterministic_hashing: true
   model.heptv2.activation_checkpointing: true
-
-allowed_variant_differences:
-  - enabled_test_datasets
-  - train_dataset
-  - valid_dataset
-  - test_dataset

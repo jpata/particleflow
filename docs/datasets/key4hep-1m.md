@@ -9,9 +9,11 @@ simulated and reconstructed with key4hep-sim v1.4.0. Every event is stored in tw
 - `*_full`: the [general view](full.md) with tracks, clusters, tracker hits
   and calorimeter hits.
 
-Both views of a sample hold the same events with the same configuration and
-`train`/`test` assignment, so a model trained on one view can be compared
-event by event with a model trained on the other.
+Both views of a sample hold the same events. For CLD, CLICdet and ILD they also
+have the same configuration and `train`/`test` assignment, so a model trained on
+one view can be compared event by event with a model trained on the other. The
+two IDEA views are split differently: a test event of one can be a training
+event of the other.
 
 ## Datasets
 
@@ -121,23 +123,21 @@ datasets of this page, version 1.2.0. Pass the directory above the dataset
 names as `--data-dir`. On Tallinn, the platform profiles `tallinn_l40_key4hep_1m` and
 `tallinn_rtx_key4hep_1m` point at them.
 
-The track/cluster recipes (`pyg-cld-v1`, `pyg-clic-v1` and the others) still
-select the earlier, smaller datasets, which also have the 91 GeV Z samples
-and whose configuration 1 is on the
-[Hub](catalog.md#published-availability). To train them on the datasets of this page instead:
+The track/cluster recipes (`pyg-cld-v1`, `pyg-clic-v1`, `pyg-ild-v1`,
+`pyg-idea-pipeline-v1` and the joint recipes) train on the `*_pf` datasets of
+this page. They select all configurations; pass `--data_config 1` to train on
+configuration 1 only.
 
-1. Set the names and versions in the `train_datasets`,
-   `validation_datasets` and `test_datasets` entries of the recipe.
-2. With `model.input_normalization`, the model reads the statistics of the
-   selected versions from `mlpf/model/input_normalization_stats/`. They are
-   there for all versions on this page: `<detector>_<version>.yaml` for
-   tracks and clusters and `<detector>_full_1.2.0.yaml` for the general
-   view, which also lists the statistics of the tracker and calorimeter hit
-   columns. To recompute them on Tallinn:
+With `model.input_normalization`, the model reads the statistics of the
+selected versions from `mlpf/model/input_normalization_stats/`:
+`<detector>_<version>.yaml` for tracks and clusters and
+`<detector>_full_1.2.0.yaml` for the general view, which also lists the
+statistics of the tracker and calorimeter hit columns. To recompute them on
+Tallinn:
 
-   ```bash
-   bash scripts/tallinn/input_normalization_stats_key4hep_1m.sh
-   ```
+```bash
+bash scripts/tallinn/input_normalization_stats_key4hep_1m.sh
+```
 
 Do not mix CLD events from the two releases: their seeds overlap.
 
