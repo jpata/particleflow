@@ -20,6 +20,7 @@ Where to find each part of the code. Run Python entry points from the repository
 | `mlpf/snakemake/` | Generates Snakemake workflows for simulation, postprocessing, TFDS, training, and validation |
 | `mlpf/data/cms/` | CMSSW generation jobs and `postprocessing2.py` (ROOT ntuple → pickle) |
 | `mlpf/data/key4hep/` | Key4HEP generation configurations (`gen/`) and `postprocessing.py` (EDM4hep → Parquet) for CLD, CLIC, IDEA, and MAIA |
+| `lumi-gen/` | [Offline Key4hep generation on LUMI and ROOT staging to Grid WebDAV](../lumi-gen/README.md#generate-and-stage-root-files-on-lumi) |
 | `mlpf/data/colliderml/` | ColliderML reader, track features, truth, calorimeter clustering (`clue.py`, `radius_graph.py`), and `postprocessing.py` |
 | `mlpf/data/target_building.py` | Shared target allocator: assignment rules (greedy, `majority_energy`), merging, and energy accounting |
 | `mlpf/data/full_targets.py` | Cluster-independent target table and per-element particle, instance, and origin labels of the [general datasets](datasets/full.md) |

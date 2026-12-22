@@ -23,7 +23,7 @@ performance or coverage of every configuration combination.
 | IDEA | Electron-positron detector concept | Fitted GGTF/GenFit tracks and dual-readout calorimeter clusters | 0.5.0 | **Partial**: pipeline validation with an oracle reference |
 | ILD@FCC-ee | Electron-positron, 91 and 365 GeV | Fitted tracks and Pandora calorimeter clusters | 0.2.0 | **Experimental**: reconstruction not yet validated for physics |
 
-Versions come from `particleflow_spec.yaml`. The [catalog](../datasets/catalog.md#published-availability) lists which of them are published on the Hub. The CLD, CLIC, IDEA and ILD versions come from the [Key4hep v1.4.0 production](../datasets/key4hep-50k.md); all four are published on the Hub. The older IDEA 0.3.0 data, also on the Hub, use truth-seeded proxy tracks and cannot replace 0.5.0.
+Versions come from `particleflow_spec.yaml`. The [catalog](../datasets/catalog.md#published-availability) lists which of them are published on the Hub. The CLD, CLIC, IDEA and ILD versions are published on the Hub; larger ones are in the [1M-event datasets](../datasets/key4hep-1m.md). The older IDEA 0.3.0 data, also on the Hub, use truth-seeded proxy tracks and cannot replace 0.5.0.
 
 CLD calorimeter granularity scans (six ECAL and six HCAL cell sizes) have their own productions (`cld_ecal_pitch_*`, `cld_hcal_pitch_*`) built from shared geometry; see the [granularity scan runbook](https://github.com/jpata/particleflow/blob/main/scripts/cld_ecal_readout/GRANULARITY_SCAN.md). ColliderML has builders for the other Release-1 samples, and a pileup-200 hit builder, without training recipes.
 

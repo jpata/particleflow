@@ -4,16 +4,18 @@
 
 ## Physics samples
 
-| Physics sample | Pileup | TFDS dataset | Model recipe |
+| Physics sample | Pileup | TFDS dataset | Used by |
 |---|---|---|---|
-| Top-quark pairs | None | `colliderml_ttbar_nopu_pf` | `pyg-colliderml-v1` |
+| Top-quark pairs | None | `colliderml_ttbar_nopu_pf` | `pyg-colliderml-v1` and the joint multi-detector recipes |
+| Di-Higgs, gluon-fusion Higgs, Z′, hidden valley, Higgs portal | None | `colliderml_{dihiggs,ggf,zprime,hidden_valley,higgs_portal}_nopu_pf` | Test samples of the joint multi-detector recipes |
+| Pileup only | None | `colliderml_pileup_only_nopu_pf` | No recipe |
 | Top-quark pairs | Approximately 200 interactions | `colliderml_ttbar_pu200_pf` | `pyg-colliderml-pu200-v1` |
 
-`pyg-colliderml-pu0pu200-groups-v1` combines both in separate groups with independent batch sizes and step weights; see [dataset mixing](../training/data-mixing.md).
+`pyg-colliderml-pu0pu200-groups-v1` combines the two ttbar samples in separate groups with independent batch sizes and step weights; see [dataset mixing](../training/data-mixing.md).
 
-Builders also exist for the other Release-1 samples, with the same schema: `dihiggs`, `ggf`, `zprime`, `hidden_valley`, `higgs_portal` (no pileup), `dihiggs_pu200`, `ggf_pu200`, `zee_pu200`, `zmumu_pu200`, and `pileup_only`. They are not in the production mapping or any training recipe.
+Builders also exist for `dihiggs_pu200`, `ggf_pu200`, `zee_pu200` and `zmumu_pu200`, with the same schema. They have not been produced and no recipe uses them.
 
-The Hub has configuration 1 of the no-pileup samples (`ttbar`, `dihiggs`, `ggf`, `zprime`, `hidden_valley`, `higgs_portal`, `pileup_only`) at version 1.5.0. The pileup-200 ttbar sample is there only at version 1.4.0; the recipes expect 1.5.0, which must be produced locally (see the [catalog](catalog.md#published-availability)).
+The recipes name version 1.5.0. All ten configurations of the no-pileup samples are on the Grid at that version, and configuration 1 is on the Hub. The pileup-200 ttbar sample is on the Hub only at 1.4.0, so 1.5.0 must be produced locally (see the [catalog](catalog.md#published-availability)).
 
 ## Event view
 
@@ -36,7 +38,7 @@ At Flatiron, `scripts/flatiron/colliderml_process_samples.sh` submits the whole 
 
 The standard Flatiron conversion writes version 1.6.0 inputs under `mlpf_parquet/clue_majority_deposit_same_origin/<sample>`. To reproduce the 1.5.0 inputs, pass `majority_energy any` as arguments five and six to the conversion job and `1.5.0` as argument four to `colliderml_tfds.sh`. This uses the original `mlpf_parquet/clue/<sample>` directory. The full view can use the new Parquet to build version 1.1.0. Its targets and truth jets are independent of the clustered assignment and merge options.
 
-For a local check, `scripts/local_test_colliderml.sh` converts an offline synthetic fixture and trains two CPU steps, and `scripts/local_test_colliderml_real.sh` converts and trains on 1,000 real events; see the [detector-comparison runbook](../validation/detector-comparison.md). The [general ColliderML datasets](full.md#colliderml) store the same events in four element kinds: tracks, clusters, tracker hits and calorimeter hits, with per-element truth labels.
+For a local check, `scripts/local_test_colliderml.sh` converts an offline synthetic fixture and trains two CPU steps, and `scripts/local_test_colliderml_real.sh` converts and trains on 1,000 real events; see the [detector-comparison runbook](../validation/detector-comparison.md). The [general ColliderML datasets](full.md#colliderml) store the events of the six no-pileup physics samples in four element kinds: tracks, clusters, tracker hits and calorimeter hits, with per-element truth labels.
 
 ### Flatiron v23 ttbar without pileup
 
@@ -185,23 +187,17 @@ mixed-origin legacy targets at `>= 0.5`.
 
 ## Version history
 
-TFDS **2.0.0** identifies the NERSC v23 ttbar PU0 inputs in both the clustered
-and full views. Only the previously built `*_v23` 1.1.0 datasets contain the
-same inputs and targets and can be migrated without rebuilding.
-
-The following table covers Release 1 and its legacy hits view.
-
-| Clustered | Hits | Change |
-|---|---|---|
-| 1.6.0 | | Deposit-greedy cluster assignment, same-origin merging, release event IDs as example keys |
-| 1.5.0 | 1.3.0 | Particles beyond \|eta\| = 3.5 are no longer targets |
-| 1.4.0 | 1.2.0 | Pileup truth: fractional `ispu`; clustered adds `pufrac`, `genjets_withpu`, `genmet_withpu` |
-| 1.3.0 | 1.1.0 | `majority_energy` target assignment |
-| 1.2.0 | | Surrogate ancestors in the truth, as for Key4HEP |
-| 1.1.0 | | CLUE clustering |
+| Version | Change |
+|---|---|
+| 1.6.0 | Deposit-greedy cluster assignment, same-origin merging, release event IDs as example keys |
+| 1.5.0 | Particles beyond \|eta\| = 3.5 are no longer targets |
+| 1.4.0 | Pileup truth: fractional `ispu`, `pufrac`, `genjets_withpu`, `genmet_withpu` |
+| 1.3.0 | `majority_energy` target assignment |
+| 1.2.0 | Surrogate ancestors in the truth, as for Key4HEP |
+| 1.1.0 | CLUE clustering |
 
 Regenerate the targets when changing between Release 1 versions.
 
 ## Comparing assignment rules
 
-`scripts/studies/compare_colliderml_matching.py` rebuilds targets for the same events with the former greedy rule, majority-owned tracks with greedy clusters, and `majority_energy`, and reports track and cluster direction tails, cluster purity, merged and dropped energy, and target-jet recall against the truth jets. `scripts/studies/plot_colliderml_matching.py` makes the plots and paired event-bootstrap intervals. On the first 100 events of shard 0, `majority_energy` reduced the PU200 high-pT cluster direction tail (ΔR > 0.3) from 60% to 16% and the merged hard-scatter energy by half relative to greedy, and raised PU200 truth-jet recall from 27% to 33%. These numbers describe target construction, not a trained model.
+`scripts/studies/compare_colliderml_matching.py` rebuilds targets for the same events with the former greedy rule, majority-owned tracks with greedy clusters, and `majority_energy`, and reports track and cluster direction tails, cluster purity, merged and dropped energy, and target-jet recall against the truth jets. `scripts/studies/plot_colliderml_matching.py` makes the plots and paired event-bootstrap intervals. The comparison describes target construction, not a trained model. The [ColliderML target studies](../studies/index.md#colliderml-targets) record the results that led to the current rules.

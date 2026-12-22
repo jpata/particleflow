@@ -1,10 +1,10 @@
 # ColliderML merge rules: event-level MET
 
 These measurements precede the |η|>3.5 truth-acceptance update. The
-[updated-branch jet/MET chain audit](colliderml-updated-chain.md) reruns the
+[updated-branch jet/MET chain audit](colliderml_updated_chain.md) reruns the
 current chain on 1,000 PU0 and 1,000 PU200 events and separates reference changes.
 
-This extends the [1,100-event jet-response study](colliderml-merge-jet-response.md)
+This extends the [1,100-event jet-response study](colliderml_merge_jet_response.md)
 to event-level missing transverse momentum, using the same PU200 events,
 CLUE PU200 clustering, exclusive assignment and three target definitions.
 Production code is unchanged.

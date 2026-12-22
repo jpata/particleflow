@@ -336,6 +336,6 @@ Checks: 21 tests passed across the new audit, acceptance-cut tests, and producti
 postprocessing tests. Independent accounting verifies per-jet scalar closure and
 event-level exact-merge MET conservation. Ruff and diff checks are also run.
 
-Earlier context: [pre-update jet decomposition](colliderml-jet-spread-causes.md),
-[merge-rule comparison](colliderml-merge-jet-response.md), and
-[merge-rule MET comparison](colliderml-merge-met.md).
+Earlier context: [pre-update jet decomposition](colliderml_jet_spread_causes.md),
+[merge-rule comparison](colliderml_merge_jet_response.md), and
+[merge-rule MET comparison](colliderml_merge_met.md).
