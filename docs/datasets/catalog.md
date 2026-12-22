@@ -48,14 +48,14 @@ storage holds all configurations and needs a Grid certificate; see
 
 ### On the Hub
 
-Configuration 1 only, at [revision `8e2fe55f`](https://huggingface.co/datasets/jpata/particleflow/tree/8e2fe55f9bc40c5d66c469e673ca3f31722f4366/tensorflow_datasets):
+Configuration 1 only, at [revision `a985f51c`](https://huggingface.co/datasets/jpata/particleflow/tree/a985f51c2e207ded5b85ab42698b8cb2ca0c7778/tensorflow_datasets):
 
 | Detector | Datasets | Tracks and clusters | General |
 |---|---|---|---|
 | CLD | `cld_edm_{ttbar,ww_fullhad,qq}_{pf,full}` | 3.4.0, 3.5.0 | 1.0.0, 1.2.0 |
 | CLD | `cld_edm_{z_qq,z_tautau}_{pf,full}` | 3.4.0 | 1.0.0 |
-| CLICdet, 380 GeV | `clic_edm_{ttbar,ww_fullhad,qq,z_qq,z_tautau}_{pf,full}` | 3.4.0 | 1.0.0 |
-| CLICdet, 365 GeV | `clic_edm_{ttbar,ww_fullhad,qq}365_full` | Not published | 1.2.0 |
+| CLICdet | `clic_edm_{ttbar,ww_fullhad,qq}_{pf,full}` | 3.4.0 | 1.0.0, 1.2.0 |
+| CLICdet | `clic_edm_{z_qq,z_tautau}_{pf,full}` | 3.4.0 | 1.0.0 |
 | IDEA | `idea_edm_{ttbar,ww_fullhad,qq}_{pf,full}` | 0.5.0 | 1.0.0, 1.2.0 |
 | IDEA | `idea_edm_{z_qq,z_tautau}_{pf,full}` | 0.5.0 | 1.0.0 |
 | ILD@FCC-ee | `ild_edm_{ttbar,ww_fullhad,qq}_{pf,full}` | 0.2.0 | 1.0.0, 1.2.0 |
@@ -91,7 +91,7 @@ All configurations, under the Grid TFDS root:
 | Detector | Datasets | Version (tracks and clusters / general) | Events per sample | Directory |
 |---|---|---|---:|---|
 | CLD | `cld_edm_{ttbar,ww_fullhad,qq}_{pf,full}` | 3.5.0 / 1.2.0 | 1,000,000 | `cld/v1.4.0_1m` |
-| CLICdet, 365 GeV | `clic_edm_{ttbar,ww_fullhad,qq}365_{pf,full}` | 3.5.0 / 1.2.0 | 1,000,000 | `clic/v1.4.0_1m` |
+| CLICdet | `clic_edm_{ttbar,ww_fullhad,qq}_{pf,full}` | 3.5.0 / 1.2.0 | 1,000,000 | `clic/v1.4.0_1m` |
 | ILD@FCC-ee | `ild_edm_{ttbar,ww_fullhad,qq}_{pf,full}` | 0.4.0 / 1.2.0 | 1,000,000 | `ild/v1.4.0_1m` |
 | IDEA | `idea_edm_{ttbar,ww_fullhad,qq}_{pf,full}` | 0.6.0 / 1.2.0 | about 200,000 | `idea/v1.4.0_200k` |
 | ILD@FCC-ee | `ild_edm_{ttbar,ww_fullhad,qq,z_qq,z_tautau}_{pf,full}` | 0.2.0 / 1.0.0 | 50,000 | `ild/v1.4.0_50k`, `ild/v1.4.0_50k_full` |

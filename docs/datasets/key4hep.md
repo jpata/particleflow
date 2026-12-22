@@ -18,11 +18,10 @@ CLD uses the detector configuration under `mlpf/data/key4hep/gen/cld/CLDConfig`.
 |---|---:|---|
 | CLD | 365 GeV; 91 GeV for Z samples | `ttbar`, fully hadronic `WW`, inclusive `qq`, `Z→qq`, and `Z→tautau` |
 | CLICdet | 380 GeV; 91 GeV for Z samples | `ttbar`, fully hadronic `WW`, inclusive `qq`, `Z→qq`, and `Z→tautau` |
-| CLICdet, [1M-event datasets](key4hep-1m.md) | 365 GeV | `ttbar`, fully hadronic `WW`, and inclusive `qq`, as `clic_edm_<sample>365_pf` |
 
 CLD also configures particle-gun and additional 91/240/365 GeV samples for detector studies. The `tfds_mapping` and `tfds_full_mapping` entries restrict training-data production to the samples in the table.
 
-In the productions of `particleflow_spec.yaml`, track/cluster datasets have version 3.4.0 and the [general datasets](full.md) version 1.0.0, both with configuration partitions 1--10. The [1M-event datasets](key4hep-1m.md) have versions 3.5.0 and 1.2.0. The default model recipes (`pyg-cld-v1`, `pyg-clic-v1` and the hit recipes) select `ttbar`, `WW`, and `qq`; the `pyg-cld-key4hep-v140` and `pyg-clic-key4hep-v140` recipes use all five samples. CLD also has a `ZZ` builder, which is not produced by default.
+In the productions of `particleflow_spec.yaml`, track/cluster datasets have version 3.4.0 and the [general datasets](full.md) version 1.0.0, both with configuration partitions 1--10. The [1M-event datasets](key4hep-1m.md) of `ttbar`, `WW` and `qq` have versions 3.5.0 and 1.2.0. The default model recipes (`pyg-cld-v1`, `pyg-clic-v1` and the hit recipes) select `ttbar`, `WW`, and `qq`; the `pyg-cld-key4hep-v140` and `pyg-clic-key4hep-v140` recipes use all five samples. CLD also has a `ZZ` builder, which is not produced by default.
 
 ## Detector commands and paths
 

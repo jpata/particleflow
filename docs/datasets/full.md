@@ -54,7 +54,7 @@ PYTHONPATH=. uv run python3 scripts/plot_full_datasets.py \
 | Detector | TFDS names | Events per sample | Version | Energy |
 |---|---|---:|---|---|
 | CLD, ILD@FCC-ee | `<det>_edm_{ttbar,ww_fullhad,qq}_full` | 1,000,000 | 1.2.0 | 365 GeV |
-| CLICdet | `clic_edm_{ttbar,ww_fullhad,qq}365_full` | 1,000,000 | 1.2.0 | 365 GeV |
+| CLICdet | `clic_edm_{ttbar,ww_fullhad,qq}_full` | 1,000,000 | 1.2.0 | 380 GeV |
 | IDEA | `idea_edm_{ttbar,ww_fullhad,qq}_full` | about 200,000 | 1.2.0 | 365 GeV |
 | CLD, ILD@FCC-ee | `<det>_edm_{ttbar,ww_fullhad,qq,z_qq,z_tautau}_full` | 50,000 | 1.0.0 | 365 GeV; Z samples 91 GeV |
 | CLICdet | `clic_edm_{ttbar,ww_fullhad,qq,z_qq,z_tautau}_full` | 50,000 | 1.0.0 | 380 GeV; Z samples 91 GeV |
@@ -180,7 +180,7 @@ Training selection:
 
 ## Training
 
-Every hit recipe uses HEPTv2 with the set output on the latest general datasets: version 1.2.0 for CLD, CLICdet (365 GeV), ILD and IDEA, 1.1.0 for ColliderML and 1.0.0 for MAIA.
+Every hit recipe uses HEPTv2 with the set output on the latest general datasets: version 1.2.0 for CLD, CLICdet, ILD and IDEA, 1.1.0 for ColliderML and 1.0.0 for MAIA.
 
 | Recipe | Model family | Notes |
 |---|---|---|
@@ -257,7 +257,7 @@ The `key4hep_full_inputs_100k` [scenario](../training/scenarios.md) trains the
 HEPTv2 set recipe on three element selections per detector for 100,000 steps
 (seed 12345). The table gives the validation particle F1, averaged over the
 checkpoints from 96,000 to 100,000 steps. These runs used version 1.0.0
-(50,000 events per sample; CLICdet at 380 GeV), before the recipes moved to
+(50,000 events per sample), before the recipes moved to
 1.2.0:
 
 | Detector | Tracker + calorimeter hits | Tracks + calorimeter hits | Tracks + clusters |

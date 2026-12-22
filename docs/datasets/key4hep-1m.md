@@ -1,8 +1,8 @@
 # Key4hep v1.4.0 datasets: 1M events per sample
 
 These are the largest Key4hep datasets: ttbar, fully hadronic WW and inclusive
-qq events at 365 GeV in CLD, CLICdet, ILD@FCC-ee and IDEA, simulated and
-reconstructed with key4hep-sim v1.4.0. Every event is stored in two views:
+qq events in CLD, ILD@FCC-ee and IDEA at 365 GeV and in CLICdet at 380 GeV,
+simulated and reconstructed with key4hep-sim v1.4.0. Every event is stored in two views:
 
 - `*_pf`: [tracks and clusters](track-cluster.md), the input of the standard
   MLPF recipes;
@@ -18,14 +18,14 @@ event by event with a model trained on the other.
 | Detector | Events per sample | `_pf` datasets | `_pf` version | `_full` datasets | `_full` version |
 |---|---:|---|---|---|---|
 | CLD | 1,000,000 | `cld_edm_{ttbar,ww_fullhad,qq}_pf` | 3.5.0 | `cld_edm_{ttbar,ww_fullhad,qq}_full` | 1.2.0 |
-| CLICdet | 1,000,000 | `clic_edm_{ttbar,ww_fullhad,qq}365_pf` | 3.5.0 | `clic_edm_{ttbar,ww_fullhad,qq}365_full` | 1.2.0 |
+| CLICdet | 1,000,000 | `clic_edm_{ttbar,ww_fullhad,qq}_pf` | 3.5.0 | `clic_edm_{ttbar,ww_fullhad,qq}_full` | 1.2.0 |
 | ILD@FCC-ee | 1,000,000 | `ild_edm_{ttbar,ww_fullhad,qq}_pf` | 0.4.0 | `ild_edm_{ttbar,ww_fullhad,qq}_full` | 1.2.0 |
 | IDEA | about 200,000 | `idea_edm_{ttbar,ww_fullhad,qq}_pf` | 0.6.0 | `idea_edm_{ttbar,ww_fullhad,qq}_full` | 1.2.0 |
 
-- **Energy.** All four detectors use the same 365 GeV Pythia cards
-  (`p8_ee_ttbar_ecm365`, `p8_ee_WW_fullhad_ecm365`, `p8_ee_qq_ecm365`). The
-  CLICdet dataset names carry `365` to distinguish them from the 380 GeV
-  CLICdet datasets.
+- **Energy.** CLD, ILD and IDEA use the same 365 GeV Pythia cards
+  (`p8_ee_ttbar_ecm365`, `p8_ee_WW_fullhad_ecm365`, `p8_ee_qq_ecm365`).
+  CLICdet uses its 380 GeV cards (`p8_ee_ttbar_ecm380`,
+  `p8_ee_WW_fullhad_ecm380`, `p8_ee_qq_ecm380`).
 - **Configurations and splits.** Each dataset has configurations 1–10. A
   configuration holds a tenth of the events, split 90/10 into `train` and
   `test`: about 90,000 / 10,000 events for CLD, CLICdet and ILD, and about
@@ -53,9 +53,9 @@ qualified; see the limitations on their pages.
 | CLD | ttbar | 13 GB | 344 GB |
 | CLD | WW | 10 GB | 335 GB |
 | CLD | qq | 7 GB | 221 GB |
-| CLICdet | ttbar | 13 GB | 338 GB |
-| CLICdet | WW | 10 GB | 333 GB |
-| CLICdet | qq | 6 GB | 223 GB |
+| CLICdet | ttbar | 13 GB | 347 GB |
+| CLICdet | WW | 10 GB | 341 GB |
+| CLICdet | qq | 6 GB | 228 GB |
 | ILD@FCC-ee | ttbar | 14 GB | 730 GB |
 | ILD@FCC-ee | WW | 11 GB | 570 GB |
 | ILD@FCC-ee | qq | 7 GB | 378 GB |
@@ -117,9 +117,8 @@ event, `ycand` has as many rows as `X_track` and `X_cluster` together.
 ## Train
 
 The hit recipes (`pyg-<detector>-hits-heptv2-set-v1`) train on the general
-datasets of this page, version 1.2.0; the CLICdet recipe uses the 365 GeV
-`clic_edm_*365_full` names. Pass the directory above the dataset names as
-`--data-dir`. On Tallinn, the platform profiles `tallinn_l40_key4hep_1m` and
+datasets of this page, version 1.2.0. Pass the directory above the dataset
+names as `--data-dir`. On Tallinn, the platform profiles `tallinn_l40_key4hep_1m` and
 `tallinn_rtx_key4hep_1m` point at them.
 
 The track/cluster recipes (`pyg-cld-v1`, `pyg-clic-v1` and the others) still
@@ -134,23 +133,24 @@ select the 50,000-event datasets of the
    there for all versions on this page: `<detector>_<version>.yaml` for
    tracks and clusters and `<detector>_full_1.2.0.yaml` for the general
    view, which also lists the statistics of the tracker and calorimeter hit
-   columns. To recompute them on Tallinn:
+   columns. The CLICdet files were computed from 365 GeV events. To recompute
+   them from the 380 GeV datasets on Tallinn:
 
    ```bash
-   bash scripts/tallinn/input_normalization_stats_key4hep_1m.sh
+   bash scripts/tallinn/input_normalization_stats_key4hep_1m.sh clic
    ```
 
 Do not mix CLD events from the two releases: their seeds overlap.
 
 ## Random seeds
 
-Each generation job simulates 10 events from one seed. Every detector and
-sample has its own block of 100,000 seeds, so no two datasets share a seed.
+Each seed gives 10 events, or 100 events for CLICdet. Every detector and
+sample has its own block of seeds, so no two datasets share a seed.
 
 | Detector | ttbar | WW | qq |
 |---|---|---|---|
 | CLD | 300,000–399,999 | 400,000–499,999 | 500,000–599,999 |
-| CLICdet | 20,500,000–20,599,999 | 20,600,000–20,699,999 | 20,700,000–20,799,999 |
+| CLICdet | 20,000,000–20,009,999 | 20,100,000–20,109,999 | 20,200,000–20,209,999 |
 | ILD@FCC-ee | 30,000,000–30,099,999 | 30,100,000–30,199,999 | 30,200,000–30,299,999 |
 | IDEA | 40,000,000–40,019,999 | 40,100,000–40,119,999 | 40,200,000–40,219,999 |
 
@@ -161,9 +161,9 @@ sample's block. The CLD datasets contain a few hundred such seeds.
 (produce-paired-tfds-directly-on-tallinn)=
 ## Produce a sample
 
-The datasets were made with the direct runner,
-[`mlpf/snakemake/key4hep_tfds.py`](../../mlpf/snakemake/key4hep_tfds.py). It
-handles **one detector and sample at a time**: Slurm workers simulate and
+The CLD, ILD and IDEA datasets were made with the direct runner,
+[`mlpf/snakemake/key4hep_tfds.py`](../../mlpf/snakemake/key4hep_tfds.py). For
+CLICdet, see [below](#clicdet-1m). The runner handles **one detector and sample at a time**: Slurm workers simulate and
 reconstruct events on node-local scratch and encode each event into both
 views, and a final job repacks the result into TFDS configurations. ROOT and
 Parquet files are not kept. The event target counts events that are present in
@@ -171,8 +171,9 @@ both views, so `--events 1000000` gives one million events in `_pf` and the
 same one million in `_full`.
 
 A run you start draws its seeds from the allocation in `key4hep_tfds.py`. For
-CLICdet, ILD and IDEA these are the blocks in the table above, so the run
-regenerates the published events. For CLD the runner starts at seed
+ILD and IDEA these are the blocks in the table above, so the run regenerates
+the published events. For CLICdet the seeds overlap with the published ones,
+so do not combine the two. For CLD the runner starts at seed
 10,000,000 and produces events that are independent of the published ones.
 
 ### Prepare
@@ -189,8 +190,7 @@ The runner writes to `<storage_root>/<detector>/v1.4.0/events_<N>/tfds/`,
 where `storage_root` comes from the active site. Pass `--output-root` to write
 elsewhere, for example to keep a new run apart from an existing one with the
 same versions. Its work directory is
-`<storage_root>/.key4hep_tfds/<detector>/<sample>/<N>/`
-(`clic_365` in place of the detector with `--clic-365`). The encoded chunks
+`<storage_root>/.key4hep_tfds/<detector>/<sample>/<N>/`. The encoded chunks
 stay there until both views are repacked and verified, so budget shared
 storage for the chunks and the final datasets together.
 
@@ -307,22 +307,13 @@ directory: they record the software versions, the split counts and the seed
 and ROOT entry of every published event. To make the datasets available to
 others, [upload them to the Grid](webdav.md#upload-a-campaign).
 
-### CLICdet at 365 GeV
+(clicdet-1m)=
+### CLICdet
 
-Add `--clic-365` to the preview, canary and driver commands. This selects the
-365 GeV cards used for the other detectors, with the CLIC_o3_v14 geometry and
-the standard CLICdet reconstruction, and is available for `ttbar`,
-`ww_fullhad` and `qq`:
-
-```bash
-pixi run python3 -m mlpf.snakemake.key4hep_tfds clic qq \
-  --clic-365 --events 1000000 --jobs unlimited --chunk-runtime 480 --dry-run
-```
-
-The output root is `<storage_root>/clic/v1.4.0/events_1000000_ecm365/tfds/`,
-with datasets such as `clic_edm_qq365_pf/<config>/3.5.0/`. Without
-`--clic-365`, the runner produces the 380 GeV CLICdet samples under their
-usual names.
+The CLICdet events were generated as encoded chunks with 100 events per seed,
+stored on the Grid, and built into TFDS datasets on Tallinn. The
+[LUMI workflow](../../lumi-gen/README.md) describes how to generate the chunks
+and build the datasets from them.
 
 ### IDEA
 
