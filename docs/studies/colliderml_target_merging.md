@@ -111,7 +111,7 @@ configuration concentrates enormous numbers of sources into fewer hosts.
 
 ## Assessment and next experiment
 
-The follow-up [quantitative merge-gate comparison](colliderml-merge-gates.md)
+The follow-up [quantitative merge-gate comparison](colliderml_merge_gates.md)
 tests shared-cell overlap, shared-cluster containment and deposit/momentum
 proximity on all 100 CLUE events, with fixed-cohort rates and energy accounting.
 

@@ -15,7 +15,7 @@ The detector pages use matching input and particle views; the
 | [CMS Run 3](cms.md) | Top pairs, QCD multijets, hadronic tau pairs; with and without pileup | Supported CMSSW track/cluster path |
 | [CLD, 365 GeV](cld.md) | Top pairs, fully hadronic WW, inclusive qq, ZZ; Z→qq and Z→tautau at 91 GeV | Supported Key4HEP track/cluster path |
 | [CLICdet, 380 GeV](clic.md) | Top pairs, fully hadronic WW, inclusive qq; Z→qq and Z→tautau at 91 GeV | Supported Key4HEP track/cluster path |
-| [ColliderML Release 1](colliderml.md) | Top pairs without pileup and with approximately 200 pileup interactions | Research workflow with spatial calorimeter clustering |
+| [ColliderML Release 1](colliderml.md) | Top pairs, di-Higgs, gluon-fusion Higgs, Z′, hidden valley and Higgs portal without pileup; top pairs with approximately 200 pileup interactions | Research workflow with spatial calorimeter clustering |
 | [MAIA](maia.md) | Top pairs | Partial workflow with data-validation limitations |
 | [ILD@FCC-ee](ild.md) | Top pairs, fully hadronic WW, inclusive qq, Z→qq, Z→tautau | Experimental; reconstruction not yet validated for physics |
 | [IDEA](idea.md) | Top pairs, fully hadronic WW, inclusive qq, Z→qq, Z→tautau | Pipeline validation with fitted tracks and an oracle reference |

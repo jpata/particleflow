@@ -6,7 +6,7 @@ jet fidelity depends strongly on the partition. The current visibility and
 allocator cuts introduce a separate energy deficit that repartitioning cannot fix.
 
 I compared eight target definitions on the cached **1,000 PU0 and 1,000 PU200
-events** from the [updated-chain audit](colliderml-updated-chain.md). The reference
+events** from the [updated-chain audit](colliderml_updated_chain.md). The reference
 is held fixed: accepted measurable truth at `f490a6e8`, including pileup and
 excluding neutrinos, after the |η|>3.5 cut. These results evaluate target
 definitions, not trained-model reconstruction or detector-compatible assignments.
@@ -196,7 +196,7 @@ which partitions each cluster's deposited energy among output particles. Its
 normalization conserves the **deposit budget** at that stage; generator energy
 and four-momentum are a separate calibration/label constraint, particularly
 after track substitution or learned energy corrections.
-See [HGPflow, section 2.1](https://link.springer.com/article/10.1140/epjc/s10052-025-14443-z).
+See [HGPflow, section 2.1](https://doi.org/10.1140/epjc/s10052-025-14443-z).
 
 Fractional weights do not, by themselves, solve the one-output/two-directions
 problem if all contributions are still summed into one output per cluster.

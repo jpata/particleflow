@@ -1,6 +1,6 @@
 # CLICdet tracks and clusters
 
-CLICdet track/cluster datasets use Key4HEP/EDM4hep production at 380 GeV. The schema version is **3.4.0**, and the standard model recipe is `pyg-clic-v1`.
+CLICdet track/cluster datasets use Key4HEP/EDM4hep production at 380 GeV. The standard model recipe is `pyg-clic-v1`, which trains on version **3.4.0** (50,000 events per sample). Version **3.5.0** has 1,000,000 events each of ttbar, WW and qq; see the [1M-event datasets](key4hep-1m.md).
 
 ## Physics samples
 
@@ -12,7 +12,7 @@ CLICdet track/cluster datasets use Key4HEP/EDM4hep production at 380 GeV. The sc
 | Z→qq (91 GeV) | `clic_edm_z_qq_pf` | `pyg-clic-key4hep-v140` |
 | Z→tautau (91 GeV) | `clic_edm_z_tautau_pf` | `pyg-clic-key4hep-v140` |
 
-The recipes configure partitions 1--10. The Hub provides configuration 1 of all five samples (see the [catalog](catalog.md#published-availability)); the datasets come from the [Key4hep v1.4.0 production](key4hep-50k.md). Use `--data_config 1` for the download-based training path. The default recipe combines `ttbar`, `WW`, and `qq`; their ordering and relative exposure are described in [Dataset mixing](../training/data-mixing.md).
+The recipes configure partitions 1--10. The Hub provides configuration 1 of all five samples at 3.4.0 (see the [catalog](catalog.md#published-availability)). The 3.5.0 datasets are on the Grid only. Use `--data_config 1` for the download-based training path. The default recipe combines `ttbar`, `WW`, and `qq`; their ordering and relative exposure are described in [Dataset mixing](../training/data-mixing.md).
 
 ## Event view
 

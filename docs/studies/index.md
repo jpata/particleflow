@@ -37,3 +37,17 @@ Start with the [CLD hit-model evidence](cld_hit_results.md), which summarizes th
 |---|---|
 | [Hit instance probe](hit_instance_probe.md) | Linear probes of particle identity in raw features and HEPTv2 embeddings |
 | [Calorimeter continuation probe](calo_continuation_probe.md) | Cross-layer shower continuation in ambiguous neighborhoods |
+
+## ColliderML targets
+
+These notes record how the [ColliderML target assignment](../datasets/colliderml.md#target-assignment) was chosen.
+
+| Note | Topic |
+|---|---|
+| [ColliderML target-merging audit](colliderml_target_merging.md) | Which unmatched particles merge into a host target, and what the merge does to the truth |
+| [Quantitative comparison of ColliderML merge gates](colliderml_merge_gates.md) | Candidate gates on the merge, compared on the same events |
+| [ColliderML merge rules: target-jet response](colliderml_merge_jet_response.md) | Target-jet response under each merge rule |
+| [ColliderML merge rules: event-level MET](colliderml_merge_met.md) | Event-level missing transverse momentum under each merge rule |
+| [Why ColliderML target jets differ from truth jets: PU0 and PU200](colliderml_jet_spread_causes.md) | Why target jets differ from truth jets, without pileup and at pileup 200 |
+| [ColliderML target assignment: jet fidelity and event energy balance](colliderml_target_alternatives.md) | Assignment rules compared on jet fidelity and event energy balance |
+| [ColliderML jet and MET response after the acceptance update](colliderml_updated_chain.md) | Jet and MET response after particles beyond the acceptance stopped being targets |
