@@ -69,33 +69,6 @@ python lumi-gen/lumi_key4hep.py stage "$run_dir" cld-0000
 
 Use a new workspace for `--mode pilot` (one 10-event shard per detector and sample) or `--mode production` (the [80,000-shard campaign](../docs/datasets/key4hep-50k.md)). See `manifest.json` for the available waves. Submit each wave by name on `small`, the default CPU partition. `--concurrency` caps running tasks within each wave. Use `--time` and `--memory-mib` to apply pilot measurements. Staging runs independently and can be retried from a Grid-connected host with access to the checkout and workspace.
 
-## Top up CLD, CLIC, and ILD to 100k events per sample
-
-Use the Python 3.11 environment above. The top-up assumes the old 50k ROOT events per sample are available and creates 5,000 new 10-event shards for each detector/sample. `manifest.json` records the baseline assumption and the new seed plan. The new workspace and its WebDAV prefix have the same run name. The controller stages only the 75,000 new ROOT files.
-
-```bash
-run_dir="/scratch/project_465001293/$USER/key4hep-runs/key4hep-topup-100k-$(date -u +%Y%m%dT%H%M%SZ)"
-controller=(python -u lumi-gen/topup_100k.py)
-"${controller[@]}" plan "$run_dir"
-"${controller[@]}" submit "$run_dir"  # Preview using the live queue and quota.
-"${controller[@]}" drive "$run_dir" --execute --watch
-```
-
-The controller uses LUMI-C `small`, one CPU per task, and the memory configured for each detector. It runs up to five independent shards sequentially in a two-hour allocation. Each cycle can submit one array. The defaults allow at most **20 live tasks in the project’s `small` queue** and **four submitted waves without verified manifests**. A submission also requires **256 GiB and 100,000 file slots** free in the Lustre project quota and filesystem. The default 50-shard wave needs ten task slots when first submitted. Plan a smaller `--wave-size` if the project needs a lower cap.
-
-To watch from a second terminal or advance by hand, use these commands with the same `run_dir` and `controller` values.
-
-```bash
-"${controller[@]}" status "$run_dir" --watch
-"${controller[@]}" submit "$run_dir" --execute
-"${controller[@]}" stage "$run_dir"
-```
-
-- `drive` stages ready files before admitting new work. It polls every 120 seconds by default and exits when all wave manifests are verified. Staging uses the CMS VOMS proxy and Tallinn’s server-side MD5 verification. `--verify-mode sha256-readback` selects a full readback instead. Renew the proxy on the transfer host if it expires.
-- Stop `drive` with Ctrl-C to pause new submissions. Submitted Slurm tasks can finish. Restart the same command to resume. The controller keeps array IDs and submission attempts in `dispatch/`, Slurm logs in `slurm/`, and transfer checkpoints in `staging/`.
-- A retry waits for Slurm to account for every task in the previous array, then submits only groups with missing shards. Task slots stay reserved while accounting catches up. After two attempts the controller stops on an unfinished wave. Inspect the Slurm and physics-stage logs before increasing `--max-attempts`. If `sbatch` loses its acknowledgement, the controller uses the recorded job name to reconcile with Slurm and pauses new admissions while the submission remains unconfirmed.
-- Keep the checkout and SIF accessible from compute nodes. The planner hashes the SIF once and workers check that it has stayed in place. Local ROOT copies, logs, and receipts are retained after WebDAV verification. Budget scratch files as well as bytes and keep the run directory intact when resuming.
-
 ## Direct CLD WW TFDS on LUMI
 
 This is the LUMI variant of the direct runner that produced the
