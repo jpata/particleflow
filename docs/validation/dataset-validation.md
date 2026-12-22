@@ -68,6 +68,15 @@ The checks cover these relationships:
 
 Treat every failed gate as a production error until its cause is understood. Relationship and schema gates determine the result even when a diagnostic plot looks plausible.
 
+### ColliderML thresholds
+
+The Release 1 and v23 ttbar PU0 comparison showed similar calorimeter-response and cluster-direction tails. The validator uses the following checks for ColliderML.
+
+- **Calorimeter energy.** Electrons and photons must have a median hit-to-truth energy ratio of 0.7–1.3, with at least 85% in 0.5–2. Charged hadron, neutral hadron, and muon responses are reported separately.
+- **Cluster direction.** At least 80% of assigned targets with pT ≥ 1 GeV must lie within delta-R < 0.3 of their cluster direction. The report also gives the all-target result and the other momentum slices.
+- **Cluster centroids.** Stored positions must agree with the energy-weighted centroids of their member hits within 0.01 mm. The `truth_hit_cluster_positions` diagnostic tracks the spread of all hits attributed to a truth particle relative to its leading cluster.
+- **Event energy.** Total assigned target energy is compared with the measurable truth energy stored in `target_energy_accounting.source_energy`. The median relative difference must be below 10%, and its 90th percentile must be below 30%.
+
 ## Validation between production stages
 
 | Transition | Check before continuing |

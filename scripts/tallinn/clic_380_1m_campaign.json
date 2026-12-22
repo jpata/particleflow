@@ -1,0 +1,57 @@
+{
+  "campaign_id": "1260bcaed57c",
+  "revision": "3636a145219e6b0647c5f5be7e38e9b4c829c665",
+  "samples": {
+    "ttbar": {
+      "process": "p8_ee_ttbar_ecm380",
+      "events_per_seed": 100,
+      "seeds_per_chunk": 1,
+      "seed_range": [
+        20000000,
+        20010000
+      ],
+      "reserve_range": [
+        21000000,
+        21100000
+      ],
+      "chunks": 10000,
+      "packs": 157,
+      "pilot_pack": 0,
+      "remote": "https://xrootd.hep.kbfi.ee:1094/store/user/jpata/mlpf/key4hep-chunks/clic-380-1m/ttbar/9274ded8-3d14-4bb3-af47-b99888c4dd76"
+    },
+    "ww_fullhad": {
+      "process": "p8_ee_WW_fullhad_ecm380",
+      "events_per_seed": 100,
+      "seeds_per_chunk": 1,
+      "seed_range": [
+        20100000,
+        20110000
+      ],
+      "reserve_range": [
+        21100000,
+        21200000
+      ],
+      "chunks": 10000,
+      "packs": 157,
+      "pilot_pack": 0,
+      "remote": "https://xrootd.hep.kbfi.ee:1094/store/user/jpata/mlpf/key4hep-chunks/clic-380-1m/ww_fullhad/f240442c-e797-42d8-838f-d22f1f09d368"
+    },
+    "qq": {
+      "process": "p8_ee_qq_ecm380",
+      "events_per_seed": 100,
+      "seeds_per_chunk": 1,
+      "seed_range": [
+        20200000,
+        20210000
+      ],
+      "reserve_range": [
+        21200000,
+        21300000
+      ],
+      "chunks": 10000,
+      "packs": 157,
+      "pilot_pack": 0,
+      "remote": "https://xrootd.hep.kbfi.ee:1094/store/user/jpata/mlpf/key4hep-chunks/clic-380-1m/qq/202b983f-5f9d-49fa-b19a-fdfec1700b62"
+    }
+  }
+}

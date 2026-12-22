@@ -26,11 +26,7 @@ from mlpf.model.calo_entry import ClusterCentroid, MultiSourceTrackCaloEntry, Tr
 from mlpf.model.tracker_features import TrackerDoubletFeatures
 from mlpf.model.set_decoder import ParticleSetDecoder
 
-try:
-    from flash_attn import flash_attn_varlen_func as _flash_attn_varlen_func
-except (ImportError, OSError):
-    _flash_attn_varlen_func = None
-
+from mlpf.model import varlen_attention
 from mlpf.conf import (
     MLPFConfig,
     Activation,
@@ -44,13 +40,6 @@ from mlpf.conf import (
     KernelType,
     Dataset,
 )
-
-
-@torch.compiler.disable
-def _flash_attn_varlen_eager(*args, **kwargs):
-    # The ROCm FlashAttention custom op can return an auxiliary softmax_lse
-    # layout that disagrees with its fake registration under torch.compile.
-    return _flash_attn_varlen_func(*args, **kwargs)
 
 
 def get_activation(activation: Activation):
@@ -124,7 +113,7 @@ class SimpleMultiheadAttention(nn.MultiheadAttention):
         dtype=None,
         export_onnx_fused=False,
         attention_type: AttentionType = AttentionType.SIMPLE,
-        use_flash_attn_varlen=False,
+        attention_backend="auto",
     ) -> None:
         factory_kwargs = {"device": device, "dtype": dtype}
         bias = True
@@ -136,14 +125,15 @@ class SimpleMultiheadAttention(nn.MultiheadAttention):
         self.onnx_attention_dtype = None
         self.onnx_attention_format = None
         self.attention_type = AttentionType(attention_type)
-        self.use_flash_attn_varlen = use_flash_attn_varlen
+        # Kernel for jagged flash attention (see mlpf.model.varlen_attention); "auto" falls back to nested-tensor SDPA
+        # where no packed kernel can run.
+        self.attention_backend = attention_backend
         self.int8_projections = False
-        if self.use_flash_attn_varlen and self.attention_type != AttentionType.FLASH:
-            raise ValueError("flash_attn_varlen requires attention_type='flash'")
-        if self.use_flash_attn_varlen and (self.head_dim < 8 or self.head_dim > 256 or self.head_dim % 8 != 0):
-            raise ValueError("flash_attn_varlen requires head_dim to be a multiple of 8 between 8 and 256")
-        if self.use_flash_attn_varlen and _flash_attn_varlen_func is None:
-            raise ImportError("use_flash_attn_varlen=True requires a compatible flash-attn installation " "that provides flash_attn_varlen_func")
+        varlen_attention.check_backend(attention_backend)
+        if attention_backend != "auto" and self.attention_type != AttentionType.FLASH:
+            raise ValueError(f"attention_backend='{attention_backend}' requires attention_type='flash'")
+        if attention_backend != "auto" and (self.head_dim < 8 or self.head_dim > 256 or self.head_dim % 8 != 0):
+            raise ValueError(f"attention_backend='{attention_backend}' requires head_dim to be a multiple of 8 between 8 and 256")
         self.attn_params = {
             AttentionType.SIMPLE: [SDPBackend.MATH, SDPBackend.EFFICIENT_ATTENTION],
             AttentionType.MATH: [SDPBackend.MATH],
@@ -159,8 +149,8 @@ class SimpleMultiheadAttention(nn.MultiheadAttention):
             raise ValueError("q, k, and v must all use the same dense or jagged layout")
         if jagged_input and (key_padding_mask is not None or export_path):
             raise ValueError("Jagged attention does not use padding masks and cannot use the ONNX-fused path")
-        if self.use_flash_attn_varlen and not jagged_input:
-            raise ValueError("flash_attn_varlen_func requires packed jagged q, k, and v")
+        if self.attention_backend != "auto" and not jagged_input:
+            raise ValueError(f"attention_backend='{self.attention_backend}' requires packed jagged q, k, and v")
 
         if jagged_input:
             bs = q.batch_size
@@ -190,8 +180,13 @@ class SimpleMultiheadAttention(nn.MultiheadAttention):
             k_values = k_values + bk.to(k_values.dtype)
             v_values = v_values + bv.to(v_values.dtype)
 
+        dropout_p = self.dropout if self.training else 0.0
+        packed_backend = None
+        if jagged_input and self.attention_type == AttentionType.FLASH:
+            packed_backend = varlen_attention.select_backend(self.attention_backend, q_values.device, dropout_p)
+
         # for pytorch internal scaled dot product attention, we need (bs, num_heads, seq_len, head_dim)
-        if jagged_input and self.use_flash_attn_varlen:
+        if jagged_input and packed_backend is not None:
             q_attn = q_values.reshape(-1, num_heads, head_dim)
             k_attn = k_values.reshape(-1, num_heads, head_dim)
             v_attn = v_values.reshape(-1, num_heads, head_dim)
@@ -221,9 +216,11 @@ class SimpleMultiheadAttention(nn.MultiheadAttention):
             else:
                 attn_mask = ~key_padding_mask.view(bs, 1, 1, k_len)
 
-        if self.use_flash_attn_varlen:
-            flash_attn_varlen = _flash_attn_varlen_eager if torch.version.hip is not None else _flash_attn_varlen_func
-            attn_output = flash_attn_varlen(
+        if packed_backend is not None:
+            # "torch" gets nested-tensor SDPA's arguments (int32 offsets, the padded length as max_seqlen, softmax scale
+            # sqrt(1 / head_dim)), so it gives bit-identical results to that path; flash-attn keeps its default scale.
+            attn_output = varlen_attention.varlen_attention(
+                packed_backend,
                 q_attn,
                 k_attn,
                 v_attn,
@@ -231,8 +228,8 @@ class SimpleMultiheadAttention(nn.MultiheadAttention):
                 k.cu_seqlens,
                 q.max_seqlen,
                 k.max_seqlen,
-                dropout_p=self.dropout if self.training else 0.0,
-                causal=False,
+                dropout_p=dropout_p,
+                scale=math.sqrt(1.0 / head_dim) if packed_backend == "torch" else None,
             )
         elif export_path:
             if self.onnx_attention_dtype is not None:
@@ -258,7 +255,7 @@ class SimpleMultiheadAttention(nn.MultiheadAttention):
 
         # in case running with pytorch internal scaled dot product attention, reshape back to the original shape
         if jagged_input:
-            if self.use_flash_attn_varlen:
+            if packed_backend is not None:
                 attn_output = attn_output.reshape(-1, num_heads * head_dim)
             else:
                 attn_output = attn_output.transpose(1, 2).values().reshape(-1, num_heads * head_dim)
@@ -291,7 +288,7 @@ class PreLnSelfAttentionLayer(nn.Module):
         elems_as_queries=False,
         export_onnx_fused=False,
         save_attention=False,
-        use_flash_attn_varlen=False,
+        attention_backend="auto",
     ):
         super(PreLnSelfAttentionLayer, self).__init__()
         self.name = name
@@ -306,7 +303,7 @@ class PreLnSelfAttentionLayer(nn.Module):
             dropout=dropout_mha,
             export_onnx_fused=export_onnx_fused,
             attention_type=self.attention_type,
-            use_flash_attn_varlen=use_flash_attn_varlen,
+            attention_backend=attention_backend,
         )
 
         self.norm0 = torch.nn.LayerNorm(embedding_dim)
@@ -1326,7 +1323,14 @@ class MLPF(nn.Module):
         self.backbone_mode = BackboneMode(self.config.backbone.mode)
         self.use_split_backbone = self.backbone_mode == BackboneMode.SPLIT
         self.use_jagged_attention = False
-        self.use_flash_attn_varlen = False
+        # One kernel choice for the attention backbone and the set decoder (mlpf.model.varlen_attention);
+        # the legacy model.attention.use_flash_attn_varlen=true means "flash_attn".
+        self.attention_backend = self.config.attention_backend
+        legacy_flash_attn = self.conv_type == ModelType.ATTENTION and self.config.attention.use_flash_attn_varlen
+        if legacy_flash_attn:
+            if self.attention_backend == "torch":
+                raise ValueError("model.attention.use_flash_attn_varlen=true conflicts with model.attention_backend='torch'")
+            self.attention_backend = "flash_attn"
         regression_selector_values = self.elemtypes_nonzero
         pt_mode = RegressionMode(self.config.pt_mode)
         eta_mode = RegressionMode(self.config.eta_mode)
@@ -1375,14 +1379,13 @@ class MLPF(nn.Module):
             self.use_jagged_attention = sub_config.use_jagged_attention or (
                 attention_type == AttentionType.FLASH and not sub_config.export_onnx_fused
             )
-            self.use_flash_attn_varlen = sub_config.use_flash_attn_varlen
             export_onnx_fused = sub_config.export_onnx_fused
             save_attention = sub_config.save_attention
             if self.use_jagged_attention and export_onnx_fused:
                 raise ValueError("Jagged attention is not supported by the ONNX-fused path")
-            if self.use_flash_attn_varlen and not self.use_jagged_attention:
+            if legacy_flash_attn and not self.use_jagged_attention:
                 raise ValueError("flash_attn_varlen requires use_jagged_attention=True to pack the backbone input")
-            if self.use_flash_attn_varlen and attention_type != AttentionType.FLASH:
+            if legacy_flash_attn and attention_type != AttentionType.FLASH:
                 raise ValueError("flash_attn_varlen requires attention_type='flash'")
             if self.use_jagged_attention and attention_type == AttentionType.FLASH and (head_dim < 8 or head_dim > 256 or head_dim % 8 != 0):
                 raise ValueError("Jagged flash attention requires head_dim to be a multiple of 8 between 8 and 256")
@@ -1506,7 +1509,7 @@ class MLPF(nn.Module):
                 "num_heads": num_heads if self.conv_type in [ModelType.ATTENTION, ModelType.HEPT, ModelType.HEPTV2] else None,
                 "attention_type": attention_type if self.conv_type == ModelType.ATTENTION else None,
                 "export_onnx_fused": export_onnx_fused if self.conv_type == ModelType.ATTENTION else False,
-                "use_flash_attn_varlen": self.use_flash_attn_varlen if self.conv_type == ModelType.ATTENTION else False,
+                "attention_backend": self.attention_backend if self.conv_type == ModelType.ATTENTION else "auto",
                 "save_attention": save_attention if self.conv_type == ModelType.ATTENTION else False,
                 "pos": pos if self.conv_type == ModelType.HEPT else False,
                 "layer_params": {
@@ -1613,7 +1616,7 @@ class MLPF(nn.Module):
         self.nn_cos_phi = None
         self.nn_energy = None
         if self.output_mode == OutputMode.SET:
-            self.set_decoder = ParticleSetDecoder(decoding_dim, self.num_classes, self.config.set_decoder)
+            self.set_decoder = ParticleSetDecoder(decoding_dim, self.num_classes, self.config.set_decoder, attention_backend=self.attention_backend)
         else:
             self.nn_binary_particle = ffn(decoding_dim, 2, width, self.act, head_dropout_ff)
             self.nn_pid = ffn(decoding_dim, self.num_classes, width, self.act, head_dropout_ff)
@@ -1644,7 +1647,7 @@ class MLPF(nn.Module):
 
         _logger.info("backbone_mode={}".format(self.backbone_mode))
         _logger.info("jagged_attention enabled={}".format(self.use_jagged_attention))
-        _logger.info("flash_attn_varlen enabled={}".format(self.use_flash_attn_varlen))
+        _logger.info("attention_backend={}".format(self.attention_backend))
         _logger.info("task_queries enabled={}".format(self.task_queries and not self.use_split_backbone))
         _logger.info(
             "classification_norm parameters: {}".format(count_parameters(self.classification_norm) if self.classification_norm is not None else 0)
@@ -1688,7 +1691,7 @@ class MLPF(nn.Module):
         num_heads=None,
         attention_type=None,
         export_onnx_fused=False,
-        use_flash_attn_varlen=False,
+        attention_backend="auto",
         save_attention=False,
         pos=False,
         layer_params=None,
@@ -1709,7 +1712,7 @@ class MLPF(nn.Module):
                     num_heads=num_heads,
                     attention_type=attention_type,
                     export_onnx_fused=export_onnx_fused,
-                    use_flash_attn_varlen=use_flash_attn_varlen,
+                    attention_backend=attention_backend,
                     save_attention=save_attention,
                     pos=pos,
                     layer_params=layer_params,
@@ -1734,7 +1737,7 @@ class MLPF(nn.Module):
         num_heads=None,
         attention_type=None,
         export_onnx_fused=False,
-        use_flash_attn_varlen=False,
+        attention_backend="auto",
         save_attention=False,
         pos=False,
         layer_params=None,
@@ -1752,7 +1755,7 @@ class MLPF(nn.Module):
                 attention_type=attention_type,
                 elems_as_queries=is_last,
                 export_onnx_fused=export_onnx_fused,
-                use_flash_attn_varlen=use_flash_attn_varlen,
+                attention_backend=attention_backend,
                 save_attention=save_attention,
             )
         if self.conv_type == ModelType.GNNLSH:

@@ -43,6 +43,8 @@ class FullBuilder(tfds.core.GeneratorBasedBuilder, skip_registration=True):
     DETECTOR = None
     PROCESS = None
     CMS_ENERGY_GEV = None
+    DESCRIPTION = None
+    EVENT_CANDIDATES = False
 
     @tfds.core.utils.classproperty
     @classmethod
@@ -76,7 +78,10 @@ class FullBuilder(tfds.core.GeneratorBasedBuilder, skip_registration=True):
             else:
                 features[name.replace("genjet_", "genjets_")] = tfds.features.Tensor(shape=(None, 4), dtype=np.float32)
         candidate_metadata = {}
-        if self.has_candidates:
+        if self.EVENT_CANDIDATES:
+            features["event_id"] = tfds.features.Scalar(dtype=np.int64)
+            features["ycand"] = tfds.features.Tensor(shape=(None, len(Y_FEATURES)), dtype=np.float32)
+        elif self.has_candidates:
             features["ycand"] = tfds.features.Tensor(shape=(None, len(CANDIDATE_FEATURES)), dtype=np.float32)
             candidate_metadata = {
                 "ycand_features": CANDIDATE_FEATURES,
@@ -88,8 +93,11 @@ class FullBuilder(tfds.core.GeneratorBasedBuilder, skip_registration=True):
         energy_metadata = {"cms_energy_gev": self.CMS_ENERGY_GEV} if energy else {}
         return tfds.core.DatasetInfo(
             builder=self,
-            description=f"{self.DETECTOR} {self.PROCESS}{energy}: tracks, clusters, tracker hits and calorimeter hits with "
-            "cluster-independent particle targets and per-element truth labels.",
+            description=self.DESCRIPTION
+            or (
+                f"{self.DETECTOR} {self.PROCESS}{energy}: tracks, clusters, tracker hits and calorimeter hits with "
+                "cluster-independent particle targets and per-element truth labels."
+            ),
             features=tfds.features.FeaturesDict(features),
             homepage="https://github.com/jpata/particleflow",
             metadata=tfds.core.MetadataDict(
@@ -115,7 +123,7 @@ class FullBuilder(tfds.core.GeneratorBasedBuilder, skip_registration=True):
         return {name: self._generate_examples(files) for name, files in split_files(dl_manager.manual_dir, self.builder_config.name).items()}
 
     def _generate_examples(self, files):
-        yield from generate_examples(files, self.DETECTOR, include_candidates=self.has_candidates)
+        yield from generate_examples(files, self.DETECTOR, include_candidates=self.has_candidates, event_candidates=self.EVENT_CANDIDATES)
 
     @property
     def has_candidates(self):

@@ -78,7 +78,7 @@ def _normalize_matrix(mat, width):
     return m[:, :width]
 
 
-def prepare_events(fn: Path):
+def prepare_events(fn: Path, *, event_candidates: bool = False):
     ret = ak.from_parquet(fn)
     nev = len(ret["event_id"])
     Xs = []
@@ -94,7 +94,7 @@ def prepare_events(fn: Path):
         y_track = ak.to_numpy(ret["ytarget_track"][iev])
         y_cluster = ak.to_numpy(ret["ytarget_cluster"][iev])
 
-        if (X_track.shape[0] == 0 and X_cluster.shape[0] == 0) or (y_track.shape[0] == 0 and y_cluster.shape[0] == 0):
+        if not event_candidates and ((X_track.shape[0] == 0 and X_cluster.shape[0] == 0) or (y_track.shape[0] == 0 and y_cluster.shape[0] == 0)):
             continue
 
         X_track = _normalize_matrix(X_track, N_X_FEATURES)
@@ -118,7 +118,11 @@ def prepare_events(fn: Path):
 
         X = np.concatenate([X_track, X_cluster], axis=0)
         ytarget = np.concatenate([y_track, y_cluster], axis=0)
-        ycand = np.zeros(ytarget.shape, dtype=np.float32)
+        ycand = (
+            ak.to_numpy(ret["ycand"][iev]).astype(np.float32).reshape(-1, N_Y_FEATURES)
+            if event_candidates
+            else np.zeros(ytarget.shape, dtype=np.float32)
+        )
 
         # class-label index remap; matches existing heptfds convention
         arr = np.array([labels.index(int(p)) if int(p) in labels else 0 for p in ytarget[:, 0]], dtype=np.float32)
@@ -144,9 +148,9 @@ def prepare_events(fn: Path):
     return Xs, ytargets, ycands, genmets, genjets, targetjets, pileup
 
 
-def generate_examples(files: List[Path], *, stable_event_keys: bool = False):
+def generate_examples(files: List[Path], *, stable_event_keys: bool = False, event_candidates: bool = False):
     for fi in files:
-        Xs, ytargets, ycands, genmets, genjets, targetjets, pileup = prepare_events(fi)
+        Xs, ytargets, ycands, genmets, genjets, targetjets, pileup = prepare_events(fi, event_candidates=event_candidates)
         for iev in range(len(Xs)):
             key = str(pileup[iev]["event_id"]) if stable_event_keys else str(fi) + "_" + str(iev)
             yield (

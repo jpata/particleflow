@@ -34,6 +34,63 @@ except Exception as e:
     _logger.warning(f"Could not set RLIMIT_NOFILE: {e}")
 
 
+def _length_delimited_fields(buf, pos, end):
+    """Yield (field number, start, stop) of the length-delimited protobuf fields in buf[pos:end]."""
+    while pos < end:
+        tag = shift = 0
+        while True:
+            byte = buf[pos]
+            pos += 1
+            tag |= (byte & 0x7F) << shift
+            shift += 7
+            if byte < 0x80:
+                break
+        if tag & 7 != 2:
+            raise ValueError(f"unexpected protobuf wire type {tag & 7}")
+        length = shift = 0
+        while True:
+            byte = buf[pos]
+            pos += 1
+            length |= (byte & 0x7F) << shift
+            shift += 7
+            if byte < 0x80:
+                break
+        yield tag >> 3, pos, pos + length
+        pos += length
+
+
+def parse_float_features(record, specs):
+    """Parse only the float32 features named in specs ({name: shape}) from a serialized tf.train.Example.
+
+    Gives the same values as features.deserialize_example_np, which converts every feature through
+    Python lists. Other features (e.g. the hit arrays of the *_full datasets) are skipped by length.
+    """
+    buf = memoryview(record)
+    ret = {}
+    for _, start, stop in _length_delimited_fields(buf, 0, len(buf)):  # Example.features
+        for _, entry_start, entry_stop in _length_delimited_fields(buf, start, stop):  # Features.feature map entries
+            key = value = None
+            for field, field_start, field_stop in _length_delimited_fields(buf, entry_start, entry_stop):
+                if field == 1:
+                    key = bytes(buf[field_start:field_stop]).decode()
+                elif field == 2:
+                    value = (field_start, field_stop)
+            if key not in specs:
+                continue
+            values = np.zeros(0, dtype=np.float32)
+            for kind, kind_start, kind_stop in _length_delimited_fields(buf, *value):  # Feature.kind
+                if kind != 2:
+                    raise ValueError(f"{key} is not a float_list")
+                for _, list_start, list_stop in _length_delimited_fields(buf, kind_start, kind_stop):  # FloatList.value (packed)
+                    values = np.frombuffer(buf[list_start:list_stop], dtype="<f4").astype(np.float32)
+            shape = specs[key]
+            ret[key] = values.reshape((-1,) + tuple(shape[1:])) if shape else values.item()
+    missing = set(specs) - set(ret)
+    if missing:
+        raise KeyError(f"Malformed input: {sorted(missing)} not in the example")
+    return ret
+
+
 class TFDSDataSource:
     def __init__(
         self,
@@ -45,6 +102,7 @@ class TFDSDataSource:
         build_target_set=False,
         full_elements=None,
         include_full_truth=False,
+        slim_decode=False,
     ):
         self.ds = ds
         tmp = self.ds.dataset_info
@@ -52,6 +110,7 @@ class TFDSDataSource:
         self.ds.dataset_info.name = tmp.name
         self.ds.dataset_info.features = tmp.features
         self.ds.dataset_info.config_name = tmp.config_name
+        self.event_candidates = (getattr(tmp, "metadata", None) or {}).get("ycand_layout") == "event_particles"
         self.sort = sort
         self.pad_to_multiple = pad_to_multiple
         self.feature_dim = feature_dim
@@ -59,6 +118,21 @@ class TFDSDataSource:
         self.build_target_set = build_target_set
         self.full_elements = tuple(full_elements) if full_elements is not None else DEFAULT_FULL_ELEMENTS
         self.include_full_truth = include_full_truth
+        # slim_decode: parse from *_full records only the features that the training batches use.
+        self.slim_specs = self._slim_specs(tmp.features) if slim_decode else None
+
+    def _slim_specs(self, features):
+        if getattr(self.ds, "decoders", None) or not is_full_example(features):
+            return None
+        keys = [f"{prefix}_{kind}" for kind in self.full_elements for prefix in ("X", "ylabel")] + ["ytarget_particles"]
+        keys += [key for key in ["genmet"] if key in features]
+        specs = {}
+        for key in keys:
+            feature = features[key]
+            if not isinstance(feature, tfds.features.Tensor) or feature.np_dtype != np.float32 or feature._encoded_to_bytes:
+                return None
+            specs[key] = feature.shape
+        return specs
 
     def _close_extra_readers(self):
         # ArrayRecordDataSource caches one reader per shard file forever, so the
@@ -91,13 +165,18 @@ class TFDSDataSource:
         return self.decode_record(records[0], item)
 
     def decode_record(self, record, item=None):
-        ret = self.ds.dataset_info.features.deserialize_example_np(record, decoders=self.ds.decoders)
+        if self.slim_specs is not None:
+            ret = parse_float_features(record, self.slim_specs)
+        else:
+            ret = self.ds.dataset_info.features.deserialize_example_np(record, decoders=self.ds.decoders)
         ds_name = self.ds.dataset_info.name
         ret["sample_name"] = ds_name
         ret["source_id"] = np.int64(dataset_source_id(ds_name))
         ret["input_type_id"] = np.int64(dataset_input_type_id(ds_name))
+        if self.event_candidates:
+            ret["ycand_event_particles"] = True
 
-        if is_full_example(ret):
+        if self.slim_specs is not None or is_full_example(ret):
             # Training on full datasets uses the set output mode (MLPFConfig rejects other modes);
             # analysis readers without a target set still get X, ytarget and ylabel.
             raw_keys = [key for key in ret if key.startswith(("X_", "ylabel_"))] + ["target_instances"]
@@ -140,7 +219,8 @@ class TFDSDataSource:
         if self.sort:
             sortidx = np.argsort(ret["X"][:, 1])[::-1]
             ret["X"] = ret["X"][sortidx]
-            ret["ycand"] = ret["ycand"][sortidx]
+            if not self.event_candidates:
+                ret["ycand"] = ret["ycand"][sortidx]
             ret["ytarget"] = ret["ytarget"][sortidx]
             if "ylabel" in ret:
                 ret["ylabel"] = ret["ylabel"][sortidx]
@@ -150,7 +230,10 @@ class TFDSDataSource:
             current_len = ret["X"].shape[0]
             if current_len % self.pad_to_multiple != 0:
                 num_to_pad = self.pad_to_multiple - (current_len % self.pad_to_multiple)
-                for key_to_pad in ["X", "ycand", "ytarget", "ylabel"]:
+                element_keys = ["X", "ytarget", "ylabel"]
+                if not self.event_candidates:
+                    element_keys.append("ycand")
+                for key_to_pad in element_keys:
                     if key_to_pad in ret:  # Ensure key exists
                         array_to_pad = ret[key_to_pad]
                         pad_width = ((0, num_to_pad), (0, 0))  # Pad only the first axis
@@ -242,6 +325,7 @@ class PFDataset:
         full_elements=None,
         include_full_truth=False,
         valid_test_split=False,
+        slim_decode=False,
     ):
         """
         Args
@@ -250,6 +334,7 @@ class PFDataset:
             split: "train", "valid" or "test"; "valid" and "test" both read the TFDS "test" split
             valid_test_split: if True, "valid" reads the even-indexed and "test" the odd-indexed events of the TFDS "test" split
             num_samples: keep the first num_samples events (of the selected half)
+            slim_decode: decode from *_full records only what the training batches use (see TFDSDataSource)
         """
         requested_split = split
         if split == "valid":
@@ -274,6 +359,7 @@ class PFDataset:
             build_target_set=build_target_set,
             full_elements=full_elements,
             include_full_truth=include_full_truth,
+            slim_decode=slim_decode,
         )
 
         indices = range(len(self.ds))
@@ -307,6 +393,7 @@ class PFBatch:
         self.ytarget_e_orig = kwargs.get("ytarget_e_orig", None)
         self.pythia = kwargs.get("pythia", None)
         self.ycand = kwargs.get("ycand", None)
+        self.ycand_event_particles = kwargs.get("ycand_event_particles")
         self.genmet = kwargs.get("genmet", None)
         self.genjets = kwargs.get("genjets", None)
         # gen reference including pileup (ColliderML TFDS >= 1.4.0, where genmet/genjets are the hard scatter only)
@@ -361,6 +448,8 @@ class Collater:
             if not all(key_to_get in inp for inp in inputs):
                 continue
             ret[key_to_get] = torch.stack([torch.as_tensor(inp[key_to_get]) for inp in inputs])
+        if "ycand" in ret and any(inp.get("ycand_event_particles", False) for inp in inputs):
+            ret["ycand_event_particles"] = torch.tensor([inp.get("ycand_event_particles", False) for inp in inputs])
         sample_names = tuple(inp["sample_name"] for inp in inputs) if self.include_sample_names else None
         return PFBatch(sample_names=sample_names, **ret)
 
@@ -893,6 +982,7 @@ def _stream_training_loader(physical_ds, world_size, rank, config):
                 feature_dim=config.input_dim,
                 build_target_set=config.model.output_mode == OutputMode.SET,
                 full_elements=config.full_elements,
+                slim_decode=True,
             )
             for instruction in builder.info.splits["train"].file_instructions:
                 if instruction.skip or instruction.take != instruction.examples_in_shard:
@@ -915,7 +1005,7 @@ def _stream_training_loader(physical_ds, world_size, rank, config):
     per_particle_keys = ["X", "ytarget"]
     if config.model.output_mode == OutputMode.SET:
         per_particle_keys.append("ytarget_set")
-    if any(sample_name.endswith("_full") for sample_name in physical_ds.samples):
+    if any(dataset_input_type_id(sample_name) == INPUT_TYPE_IDS["full"] for sample_name in physical_ds.samples):
         per_particle_keys.append("ylabel")
     _logger.info(f"Sequential training stream: {len(shards)} whole shards, {len(dataset)} events per rank, WebDAV={bool(config.train_webdav_url)}")
     worker_kwargs = dict(prefetch_factor=config.prefetch_factor, worker_init_fn=set_worker_sharing_strategy) if config.num_workers else {}
@@ -952,7 +1042,7 @@ def get_interleaved_dataloaders(world_size, rank, config: MLPFConfig, use_cuda, 
                 samplers[split].append(loader.dataset)
                 continue
             train_fraction = _group_train_fraction(physical_ds, config) if split == "train" else 1.0
-            full_samples = {name for name in physical_ds.samples if name.endswith("_full")}
+            full_samples = {name for name in physical_ds.samples if dataset_input_type_id(name) == INPUT_TYPE_IDS["full"]}
             include_full_truth = split == "valid" and config.validation_particle_metrics
             for sample_name, sample in physical_ds.samples.items():
                 version = sample.version
@@ -981,6 +1071,7 @@ def get_interleaved_dataloaders(world_size, rank, config: MLPFConfig, use_cuda, 
                         full_elements=config.full_elements,
                         include_full_truth=include_full_truth and sample_name in full_samples,
                         valid_test_split=config.valid_test_split,
+                        slim_decode=True,
                     ).ds
 
                     if train_fraction < 1.0:
