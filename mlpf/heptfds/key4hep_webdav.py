@@ -33,19 +33,21 @@ def check_uploads(workspace):
 
 
 @contextmanager
-def upload_slot(workspace, limit):
+def upload_slot(workspace, limit, *, ignore_pause=False):
     slots = workspace / "webdav-upload-slots"
     slots.mkdir(exist_ok=True)
     with ExitStack() as stack:
         handles = [stack.enter_context((slots / str(index)).open("a")) for index in range(limit)]
         while True:
-            check_uploads(workspace)
+            if not ignore_pause:
+                check_uploads(workspace)
             for slot in handles:
                 try:
                     fcntl.flock(slot, fcntl.LOCK_EX | fcntl.LOCK_NB)
                 except BlockingIOError:
                     continue
-                check_uploads(workspace)
+                if not ignore_pause:
+                    check_uploads(workspace)
                 yield
                 return
             sleep(3)
@@ -80,10 +82,10 @@ def chunk_url(collection, chunk, view):
     return child_url(collection, f"{chunk}-{view}.array_record")
 
 
-def upload_chunk(plan, workspace, directory, chunk):
+def upload_chunk(plan, workspace, directory, chunk, *, ignore_pause=False):
     settings = plan["webdav"]
     records = {}
-    with upload_slot(workspace, settings["upload_slots"]), WebDAV(settings["chunks"]) as client:
+    with upload_slot(workspace, settings["upload_slots"], ignore_pause=ignore_pause), WebDAV(settings["chunks"]) as client:
         collection = chunk_collection(client, plan, chunk)
         client.ensure_collection(collection)
         for view in RECORD_VIEWS:

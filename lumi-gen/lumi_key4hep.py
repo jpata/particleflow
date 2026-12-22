@@ -141,9 +141,7 @@ def load_wave(workspace, name):
 
 def submit(args):
     workspace = args.workspace
-    manifest, wave, shards = load_wave(workspace, args.wave)
-    if manifest["mode"] == "topup-100k":
-        raise ValueError("submit 100k top-up waves through topup_100k.py so the shared limits are enforced")
+    _, wave, shards = load_wave(workspace, args.wave)
     indices = [str(index) for index, shard in enumerate(shards) if not shard.ready_dir(workspace).is_dir()]
     if not indices:
         print(f"All shards in {args.wave} are ready")

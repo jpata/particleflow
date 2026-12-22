@@ -69,37 +69,10 @@ python lumi-gen/lumi_key4hep.py stage "$run_dir" cld-0000
 
 Use a new workspace for `--mode pilot` (one 10-event shard per detector and sample) or `--mode production` (the [80,000-shard campaign](../docs/datasets/key4hep-50k.md)). See `manifest.json` for the available waves. Submit each wave by name on `small`, the default CPU partition. `--concurrency` caps running tasks within each wave. Use `--time` and `--memory-mib` to apply pilot measurements. Staging runs independently and can be retried from a Grid-connected host with access to the checkout and workspace.
 
-## Top up CLD, CLIC, and ILD to 100k events per sample
-
-Use the Python 3.11 environment above. The top-up assumes the old 50k ROOT events per sample are available and creates 5,000 new 10-event shards for each detector/sample. `manifest.json` records the baseline assumption and the new seed plan. The new workspace and its WebDAV prefix have the same run name. The controller stages only the 75,000 new ROOT files.
-
-```bash
-run_dir="/scratch/project_465001293/$USER/key4hep-runs/key4hep-topup-100k-$(date -u +%Y%m%dT%H%M%SZ)"
-controller=(python -u lumi-gen/topup_100k.py)
-"${controller[@]}" plan "$run_dir"
-"${controller[@]}" submit "$run_dir"  # Preview using the live queue and quota.
-"${controller[@]}" drive "$run_dir" --execute --watch
-```
-
-The controller uses LUMI-C `small`, one CPU per task, and the memory configured for each detector. It runs up to five independent shards sequentially in a two-hour allocation. Each cycle can submit one array. The defaults allow at most **20 live tasks in the project’s `small` queue** and **four submitted waves without verified manifests**. A submission also requires **256 GiB and 100,000 file slots** free in the Lustre project quota and filesystem. The default 50-shard wave needs ten task slots when first submitted. Plan a smaller `--wave-size` if the project needs a lower cap.
-
-To watch from a second terminal or advance by hand, use these commands with the same `run_dir` and `controller` values.
-
-```bash
-"${controller[@]}" status "$run_dir" --watch
-"${controller[@]}" submit "$run_dir" --execute
-"${controller[@]}" stage "$run_dir"
-```
-
-- `drive` stages ready files before admitting new work. It polls every 120 seconds by default and exits when all wave manifests are verified. Staging uses the CMS VOMS proxy and Tallinn’s server-side MD5 verification. `--verify-mode sha256-readback` selects a full readback instead. Renew the proxy on the transfer host if it expires.
-- Stop `drive` with Ctrl-C to pause new submissions. Submitted Slurm tasks can finish. Restart the same command to resume. The controller keeps array IDs and submission attempts in `dispatch/`, Slurm logs in `slurm/`, and transfer checkpoints in `staging/`.
-- A retry waits for Slurm to account for every task in the previous array, then submits only groups with missing shards. Task slots stay reserved while accounting catches up. After two attempts the controller stops on an unfinished wave. Inspect the Slurm and physics-stage logs before increasing `--max-attempts`. If `sbatch` loses its acknowledgement, the controller uses the recorded job name to reconcile with Slurm and pauses new admissions while the submission remains unconfirmed.
-- Keep the checkout and SIF accessible from compute nodes. The planner hashes the SIF once and workers check that it has stayed in place. Local ROOT copies, logs, and receipts are retained after WebDAV verification. Budget scratch files as well as bytes and keep the run directory intact when resuming.
-
 ## Direct CLD WW TFDS on LUMI
 
 This is the LUMI variant of the direct runner that produced the
-1M-event datasets; the example makes CLD
+[1M-event datasets](../docs/datasets/key4hep-1m.md); the example makes CLD
 fully hadronic WW. The direct workflow uses the offline SIF for generation and analysis. Singularity
 binds the branch's Python source read-only for the encoder and publisher. Each
 chunk encodes both PF and full ArrayRecords, then removes its temporary ROOT files.
@@ -196,3 +169,119 @@ plus queueing, transfer and finalization. The estimated 1.0 TB total network
 traffic includes the intermediate upload and readback and the completed TFDS
 upload. A completed local TFDS tree of 340 GB consumes about 8 TB-hours each
 day it remains on LUMI.
+
+## CLIC 1M events at 380 GeV
+
+`clic_380_chunks.py` generates the CLIC `ttbar`, `ww_fullhad` and `qq`
+samples at 380 GeV as PF and full ArrayRecord chunks on WebDAV. The dataset
+builder on Tallinn then turns the chunks into the final TFDS datasets.
+
+| Sample | Primary seeds (exclusive end) | Reserve seeds (exclusive end) |
+| --- | --- | --- |
+| `ttbar` | [20000000, 20010000) | [21000000, 21100000) |
+| `ww_fullhad` | [20100000, 20110000) | [21100000, 21200000) |
+| `qq` | [20200000, 20210000) | [21200000, 21300000) |
+
+Each sample has 10,000 chunks of one 100-event seed. A job runs 16 chunk
+workers on 16 cores and processes a pack of 64 chunks. Set
+`--events-per-seed` when planning to use a smaller value between 10 and 100.
+
+These seeds are used by the existing datasets. A new run with the same
+settings reproduces their events and does not add statistics.
+
+### Plan and submit
+
+Use the direct driver environment from the CLD section. The planner verifies
+the image, snapshots the source, and gives each sample its own WebDAV run ID.
+Keep the run directory and image in place during the campaign.
+
+```bash
+module load cray-python/3.11.7
+driver="$PWD/lumi-gen/.runs/direct-driver-venv/bin/python"
+image="$PWD/lumi-gen/key4hep-v1.4.0-offline.sif"
+run="$PWD/lumi-gen/.runs/clic-380-1m"
+export PYTHONPATH="$PWD"
+"$driver" lumi-gen/clic_380_chunks.py plan "$run" --image "$image"
+```
+
+Use the snapshot for the remaining commands. `submit` prints the Slurm
+commands, and `--execute` submits them. Start with one pilot pack per sample.
+
+```bash
+controller="$run/source/lumi-gen/clic_380_chunks.py"
+export PYTHONPATH="$run/source"
+"$driver" "$controller" submit "$run" --driver "$driver" --pilot
+"$driver" "$controller" submit "$run" --driver "$driver" --pilot --execute
+```
+
+Pilot events count toward the target. Production jobs request 1.5 times the
+pilot's peak memory. If a pilot fails, fix the cause and retry, with a larger
+`--memory-gib` if needed.
+
+Once the pilots succeed, submit production. Repeat the command after each wave
+drains. It submits only packs with unfinished chunks and skips samples with
+active jobs.
+
+```bash
+"$driver" "$controller" submit "$run" --driver "$driver" --execute
+"$driver" "$controller" status "$run"
+```
+
+Use `--sample` to select a sample, and `--concurrent-packs`, `--wave-packs`,
+`--time` and `--memory-gib` to adjust the resources.
+
+### Stage-out and final inventory
+
+Production jobs write finished chunks to `<sample>/webdav-pending/` in the run
+directory. A separate job per sample uploads them, verifies the checksums and
+removes the local copies. Generation continues if the endpoint is unavailable,
+and the upload retries until it succeeds. `submit` starts these jobs
+automatically. To restart only the stage-out jobs, use:
+
+```bash
+"$driver" "$controller" submit "$run" --driver "$driver" --stageout --execute
+```
+
+Upload errors are in `<sample>/stageout-error.json` and the physics logs in
+`<sample>/logs/`. Chunks go to
+`key4hep-chunks/clic-380-1m/<sample>/<run-id>/` on the Tallinn WebDAV instance.
+Keep the Grid proxy valid throughout the campaign.
+
+When every primary chunk is verified, run `submit` once more. The final job
+generates reserve seeds until the sample has at least 1M accepted events, then
+uploads `completed.json` with the plan, event IDs and checksums.
+
+### Build the TFDS datasets on Tallinn
+
+`scripts/tallinn/clic_380_1m_campaign.json` holds the WebDAV run URLs of the
+existing datasets. For a new run, pass its `campaign.json` with `--campaign`.
+Check the completed inventories, then submit one build job per sample.
+
+```bash
+export X509_USER_PROXY="$HOME/x509-cms-2048"
+for sample in ttbar ww_fullhad qq; do
+    PYTHONPATH="$PWD" .venv/bin/python scripts/tallinn/clic_380_tfds.py "$sample" --check
+done
+mkdir -p logs_slurm
+sbatch scripts/tallinn/key4hep_clic_380_tfds.sh
+```
+
+Array tasks 0, 1 and 2 build `ttbar`, `ww_fullhad` and `qq`. Use `--array=0`,
+for example, to build one sample. The job uses the checkout's `.venv`, or the
+interpreter in `KEY4HEP_TFDS_PYTHON`.
+
+The builder writes `clic_edm_<sample>_pf` 3.5.0 and `clic_edm_<sample>_full`
+1.2.0 to `/local/joosep/mlpf/clic/v1.4.0/events_1000000/tfds`, with ten
+configurations and exactly 1M events in each view. Set `--output-root`,
+`--work-root` and `--scratch-root` to use other paths.
+
+### Resources
+
+| Sample | PF and full datasets |
+| --- | ---: |
+| `ttbar` | 360 GB |
+| `ww_fullhad` | 351 GB |
+| `qq` | 234 GB |
+
+The chunks on WebDAV need about the same space again. A 100-event chunk takes
+40–50 minutes on a dedicated core. A build job takes 4–8 hours.

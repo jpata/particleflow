@@ -21,7 +21,7 @@ FULL_EVENTS_PER_BUILD=${FULL_EVENTS_PER_BUILD:-1000}
 declare -A PF_VERSION=([cld]=3.5.0 [clic]=3.5.0 [ild]=0.4.0 [idea]=0.6.0)
 declare -A TFDS=(
     [cld]=${CLD_TFDS:-$STORAGE_ROOT/cld/v1.4.0/events_1000000/tfds}
-    [clic]=${CLIC_TFDS:-$STORAGE_ROOT/clic/v1.4.0/events_1000000_ecm365/tfds}
+    [clic]=${CLIC_TFDS:-$STORAGE_ROOT/clic/v1.4.0/events_1000000/tfds}
     [ild]=${ILD_TFDS:-$STORAGE_ROOT/ild/v1.4.0/events_1000000/tfds}
     [idea]=${IDEA_TFDS:-$STORAGE_ROOT/idea/v1.4.0/events_200000/tfds}
 )

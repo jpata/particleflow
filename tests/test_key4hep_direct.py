@@ -206,7 +206,7 @@ def direct_plan_args(detector, sample, **options):
 @pytest.mark.parametrize("detector", ["cld", "clic", "ild", "idea"])
 def test_saved_full_chunk_schema_is_reused_on_resume(tmp_path, monkeypatch, detector):
     spec = workflow.load_spec(workflow.REPO / "particleflow_spec.yaml")
-    plan = workflow.make_plan(direct_plan_args(detector, "ttbar", clic_365=detector == "clic"), spec)
+    plan = workflow.make_plan(direct_plan_args(detector, "ttbar"), spec)
     assert plan["datasets"]["full"]["version"] == "1.2.0"
     saved = {
         **plan,
@@ -229,7 +229,6 @@ def test_fresh_campaign_allocates_disjoint_seeds_per_detector_and_sample(tmp_pat
     spec = workflow.load_spec(workflow.REPO / "particleflow_spec.yaml")
     allocations = []
     campaigns = [direct_plan_args(d, s) for d in workflow.DETECTORS for s in workflow.SAMPLES]
-    campaigns += [direct_plan_args("clic", s, clic_365=True) for s in workflow.CLIC_365_SAMPLES]
     for args in campaigns:
         plan = workflow.make_plan(args, spec)
         assert plan["datasets"]["full"]["version"] == "1.2.0"
@@ -238,7 +237,7 @@ def test_fresh_campaign_allocates_disjoint_seeds_per_detector_and_sample(tmp_pat
         if args.detector == "ild":
             assert plan["datasets"]["pf"]["version"] == "0.4.0"
             assert plan["datasets"]["pf"]["config_ids"] == plan["datasets"]["full"]["config_ids"] == list(range(1, 11))
-        start = workflow.seed_start(args.detector, args.sample, plan.get("cms_energy_gev"))
+        start = workflow.seed_start(args.detector, args.sample)
         assert plan["seed_range"] == [start, start]
         assert plan["legacy_post"] == {}
         assert plan["seed_scheme"] == workflow.INDEPENDENT_SEED_SCHEME
@@ -256,25 +255,6 @@ def test_fresh_campaign_allocates_disjoint_seeds_per_detector_and_sample(tmp_pat
             workflow.check_chunk_seeds(plan, start + workflow.SEEDS_PER_BLOCK - 1, start + workflow.SEEDS_PER_BLOCK + 1)
     allocations.sort()
     assert all(left[1] <= right[0] for left, right in zip(allocations, allocations[1:]))
-
-
-@pytest.mark.parametrize("sample,seed", [("ttbar", 20_500_000), ("ww_fullhad", 20_600_000), ("qq", 20_700_000)])
-def test_clic_365_plan_uses_shared_365_cards_and_energy_qualified_builders(tmp_path, sample, seed):
-    spec = workflow.load_spec(workflow.REPO / "particleflow_spec.yaml")
-    plan = workflow.make_plan(direct_plan_args("clic", sample, clic_365=True), spec)
-    old = workflow.make_plan(direct_plan_args("clic", sample), spec)
-    assert plan["events"] == 1_000_000 and plan["events_per_seed"] == 10
-    assert plan["process"] == spec["productions"]["cld"]["samples"][sample]["process_name"]
-    assert plan["seed_range"] == [seed, seed]
-    assert old["process"].endswith("_ecm380")
-    assert plan["output_root"].endswith("events_1000000_ecm365/tfds")
-    for view, version in (("pf", "3.5.0"), ("full", "1.2.0")):
-        builder = direct.builder_for(plan["datasets"][view], 1, tmp_path)
-        old_builder = direct.builder_for(old["datasets"][view], 1, tmp_path)
-        assert builder.name.endswith(f"365_{view}") and builder.name != old_builder.name
-        assert str(builder.version) == version and builder.info.metadata["cms_energy_gev"] == 365
-        assert "365 GeV" in builder.info.description
-        assert builder.info.features.get_serialized_info() == old_builder.info.features.get_serialized_info()
 
 
 def test_old_campaign_requires_explicit_legacy_mode_to_resume(tmp_path, monkeypatch):
@@ -531,6 +511,49 @@ def test_failed_upload_stops_new_generation_and_preserves_pending_chunk(tmp_path
     assert generated == [400000]
     assert list(output.iterdir()) == [output / "receipt.json"]
     assert json.loads((output / "receipt.json").read_text())["webdav_records"] == records
+
+
+def test_buffered_generation_continues_through_failed_stageout(tmp_path, monkeypatch):
+    plan = tmp_path / "plan.json"
+    plan.write_text(json.dumps({"webdav": {}}))
+    generated = []
+    records = {view: {"size": 6} for view in key4hep_webdav.RECORD_VIEWS}
+
+    def generate(_, plan_path, start, stop, output):
+        generated.append(start)
+        output.mkdir(parents=True)
+        (output / "receipt.json").write_text(json.dumps({"events": [[start, 0]], "failed": []}))
+        for view in records:
+            (output / f"{view}.array_record").write_bytes(b"record")
+
+    def failing_upload(*args, ignore_pause=False):
+        assert ignore_pause
+        raise WebDAVError("endpoint unavailable")
+
+    monkeypatch.setattr(workflow, "generate_chunk", generate)
+    monkeypatch.setattr(key4hep_webdav, "upload_chunk", failing_upload)
+    key4hep_webdav.upload_failure(tmp_path)
+    first = tmp_path / "chunks" / "400000"
+    second = first.with_name("400001")
+    workflow.run_chunk(plan, 400000, 400001, first, mode="buffer")
+    with pytest.raises(WebDAVError, match="unavailable"):
+        workflow.run_chunk(plan, 400000, 400001, first, mode="stageout")
+    workflow.run_chunk(plan, 400001, 400002, second, mode="buffer")
+    assert generated == [400000, 400001]
+    assert not first.exists()
+    assert len(list((tmp_path / "webdav-pending").glob("*/*.array_record"))) == 4
+
+    def successful_upload(*args, ignore_pause=False):
+        assert ignore_pause
+        return records
+
+    monkeypatch.setattr(key4hep_webdav, "upload_chunk", successful_upload)
+    workflow.run_chunk(plan, 400000, 400001, first, mode="stageout")
+    workflow.run_chunk(plan, 400001, 400002, second, mode="stageout")
+    assert generated == [400000, 400001]
+    assert not list((tmp_path / "webdav-pending").glob("*/*.array_record"))
+    assert json.loads((first / "receipt.json").read_text())["webdav_records"] == records
+    assert json.loads((second / "receipt.json").read_text())["webdav_records"] == records
 
 
 def test_readback_verifies_sha256_and_cleans_local_cache(tmp_path):

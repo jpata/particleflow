@@ -1307,36 +1307,36 @@ models:
       physical:
         batch_size: 1
         samples:
-          - name: "clic_edm_ttbar365_full"
+          - name: "clic_edm_ttbar_full"
             version: "1.2.0"
             splits: ["1", "2", "3", "4", "5", "6", "7", "8", "9", "10"]
-          - name: "clic_edm_ww_fullhad365_full"
+          - name: "clic_edm_ww_fullhad_full"
             version: "1.2.0"
             splits: ["1", "2", "3", "4", "5", "6", "7", "8", "9", "10"]
-          - name: "clic_edm_qq365_full"
+          - name: "clic_edm_qq_full"
             version: "1.2.0"
             splits: ["1", "2", "3", "4", "5", "6", "7", "8", "9", "10"]
     validation_datasets:
       physical:
         batch_size: 1
         samples:
-          - name: "clic_edm_ttbar365_full"
+          - name: "clic_edm_ttbar_full"
             version: "1.2.0"
             splits: ["1", "2", "3", "4", "5", "6", "7", "8", "9", "10"]
-          - name: "clic_edm_ww_fullhad365_full"
+          - name: "clic_edm_ww_fullhad_full"
             version: "1.2.0"
             splits: ["1", "2", "3", "4", "5", "6", "7", "8", "9", "10"]
-          - name: "clic_edm_qq365_full"
+          - name: "clic_edm_qq_full"
             version: "1.2.0"
             splits: ["1", "2", "3", "4", "5", "6", "7", "8", "9", "10"]
     test_datasets:
-      - name: "clic_edm_ttbar365_full"
+      - name: "clic_edm_ttbar_full"
         version: "1.2.0"
         splits: ["1", "2", "3", "4", "5", "6", "7", "8", "9", "10"]
-      - name: "clic_edm_ww_fullhad365_full"
+      - name: "clic_edm_ww_fullhad_full"
         version: "1.2.0"
         splits: ["1", "2", "3", "4", "5", "6", "7", "8", "9", "10"]
-      - name: "clic_edm_qq365_full"
+      - name: "clic_edm_qq_full"
         version: "1.2.0"
         splits: ["1", "2", "3", "4", "5", "6", "7", "8", "9", "10"]
 
