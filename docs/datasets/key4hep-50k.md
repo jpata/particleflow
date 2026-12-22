@@ -118,7 +118,7 @@ Each detector writes to its `workspace_dir` in `particleflow_spec.yaml`
 (`<storage root>/<detector>/v1.4.0/50k/`), with `gen/`, `post/` and `tfds/`
 subdirectories. The `*_pf` and `*_full` datasets
 share `tfds/`. The published v1.4.0 general datasets are in a second workspace,
-`50k_full/`, because they were [postprocessed later](full.md#produce) from the
+`50k_full/`, because they were postprocessed later from the
 same ROOT files. Completion markers are kept under
 `snakemake_jobs/key4hep_v1.4.0_50k/`, separate from earlier productions; keep
 that directory when resuming. Plan storage for the simulation intermediates,
