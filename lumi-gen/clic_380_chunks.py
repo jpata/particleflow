@@ -50,7 +50,7 @@ def read(path):
 def snapshot(source):
     source.mkdir()
     tracked = subprocess.check_output(["git", "ls-files", "-z"], cwd=REPO).decode().split("\0")
-    tracked.extend(("lumi-gen/clic_380_chunks.py", "scripts/lumi/clic_chunks.sh", "scripts/lumi/clic_group.sh"))
+    tracked.extend(("lumi-gen/clic_380_chunks.py", "scripts/lumi/clic_chunks.sh"))
     for name in sorted(set(filter(None, tracked))):
         original = REPO / name
         if original.is_file() or original.is_symlink():
@@ -173,7 +173,7 @@ def scheduler(*args):
 
 
 def active_jobs(manifest, names=None):
-    command = ["squeue", "-h", "-r", "-u", getpass.getuser(), "-A", manifest["account"], "-p", "small,largemem" if names else "small", "-o", "%i"]
+    command = ["squeue", "-h", "-r", "-u", getpass.getuser(), "-A", manifest["account"], "-p", "small", "-o", "%i"]
     if names:
         command.extend(("-n", ",".join(names)))
     return scheduler(*command).splitlines()
@@ -233,8 +233,7 @@ def submit(args):
             batches = read(work / "batches.json")
             verified = ready_seeds(work)
             all_verified = all(seed in verified for batch in batches for seed, _ in batch)
-            combined_stageout = f"clic380-{manifest['campaign_id']}-stageout-all"
-            if buffered and not args.pilot and not all_verified and slots and not active_jobs(manifest, [names["stageout"], combined_stageout]):
+            if buffered and not args.pilot and not all_verified and slots and not active_jobs(manifest, [names["stageout"]]):
                 stageout_args = SimpleNamespace(driver=args.driver, execute=args.execute, time="24:00:00")
                 submit_job(stageout_args, manifest, work, "stageout", None, 2, cores=plan["webdav"]["upload_slots"])
                 slots -= 1
@@ -286,13 +285,10 @@ def submit(args):
                 print(f"{sample}: {len(missing)} unfinished packs, {slots} submission slots available")
 
 
-def peak_memory(*, step=False):
+def peak_memory():
     group = next(line.split(":", 2)[2] for line in Path("/proc/self/cgroup").read_text().splitlines() if line.startswith("0::"))
     path = Path("/sys/fs/cgroup") / group.lstrip("/")
-    if step:
-        root = next(parent for parent in (path, *path.parents) if parent.name.startswith("step_"))
-    else:
-        root = next(parent for parent in (path, *path.parents) if parent.name == f"job_{os.environ['SLURM_JOB_ID']}")
+    root = next(parent for parent in (path, *path.parents) if parent.name == f"job_{os.environ['SLURM_JOB_ID']}")
     return int((root / "memory.peak").read_text())
 
 
@@ -316,12 +312,12 @@ def receipts_for(work, batch, *, buffered=False):
     return receipts
 
 
-def drain_pending(work, required, *, error_path=None):
+def drain_pending(work, required):
     """Keep attempting closed local chunks while generation proceeds independently."""
     plan = read(work / "plan.json")
     slots = plan["webdav"]["upload_slots"]
     delay = 15
-    error_path = error_path or work / "stageout-error.json"
+    error_path = work / "stageout-error.json"
     required = set(required)
     with ThreadPoolExecutor(max_workers=slots) as pool:
         while not required.issubset(ready_seeds(work)):
@@ -400,15 +396,7 @@ def worker(args):
     work = args.work
     plan = read(work / "plan.json")
     if args.action == "stageout":
-        batches = read(work / "batches.json")
-        if args.packs is None:
-            drain_pending(work, (seed for batch in batches for seed, _ in batch))
-        else:
-            drain_pending(
-                work,
-                (seed for index in args.packs for seed, _ in batches[index]),
-                error_path=work / f"stageout-error-{os.environ['SLURM_JOB_ID']}.json",
-            )
+        drain_pending(work, (seed for batch in read(work / "batches.json") for seed, _ in batch))
         return
     check_image(read(work.parent / "campaign.json"))
     if int(os.environ.get("SLURM_CPUS_PER_TASK", "0")) != WORKERS:
@@ -416,7 +404,7 @@ def worker(args):
     if args.action == "finish":
         finish(work, plan)
         return
-    index = args.pack if args.pack is not None else int(os.environ["SLURM_ARRAY_TASK_ID"])
+    index = int(os.environ["SLURM_ARRAY_TASK_ID"])
     batch = read(work / "batches.json")[index]
     if args.action == "pilot" and (len(batch) != CHUNKS_PER_PACK or any(receipt_path(work, seed).exists() for seed, _ in batch)):
         raise ValueError("The pilot needs a full untouched pack")
@@ -428,8 +416,7 @@ def worker(args):
         "job_id": os.environ["SLURM_JOB_ID"],
         "pack": index,
         "workers": WORKERS,
-        "peak_bytes": peak_memory(step=args.pack is not None),
-        "memory_scope": "step" if args.pack is not None else "job",
+        "peak_bytes": peak_memory(),
         "elapsed_seconds": monotonic() - began,
         "paired_events": sum(len(receipt["events"]) for receipt in receipts.values()),
         "staged_bytes": sum(record["size"] for receipt in receipts.values() for record in receipt.get("webdav_records", {}).values()),
@@ -457,18 +444,6 @@ def status(args):
             f"{pending} buffered chunks, pilot-derived RAM {pilot} GiB, inventory {'written' if (work / 'completed.json').is_file() else 'pending'}",
             flush=True,
         )
-
-
-def stageout_all(args):
-    """Drain closed chunks after the grouped production allocations have exited."""
-    with ThreadPoolExecutor(max_workers=len(SAMPLES)) as pool:
-        futures = []
-        for sample in SAMPLES:
-            work = args.run / sample
-            ready = ready_seeds(work, buffered=True)
-            futures.append(pool.submit(drain_pending, work, ready))
-        for future in futures:
-            future.result()
 
 
 def positive(value):
@@ -508,15 +483,11 @@ def main():
     command.add_argument("--concurrent-packs", type=positive, default=16)
     command = commands.add_parser("status")
     command.add_argument("run", type=Path)
-    command = commands.add_parser("stageout-all")
-    command.add_argument("run", type=Path)
     command = commands.add_parser("worker")
     command.add_argument("work", type=Path)
     command.add_argument("action", choices=("pilot", "production", "finish", "stageout"))
-    command.add_argument("--pack", type=int)
-    command.add_argument("--packs", nargs="+", type=int)
     args = parser.parse_args()
-    {"plan": prepare, "submit": submit, "status": status, "worker": worker, "stageout-all": stageout_all}[args.command](args)
+    {"plan": prepare, "submit": submit, "status": status, "worker": worker}[args.command](args)
 
 
 if __name__ == "__main__":

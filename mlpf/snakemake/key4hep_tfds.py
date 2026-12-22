@@ -197,7 +197,7 @@ def lumi_container(action, cwd, binds, *extra_env):
         "TF_NUM_INTEROP_THREADS=1",
     ]
     return [
-        os.environ.get("KEY4HEP_CONTAINER_RUNTIME", "singularity"),
+        "singularity",
         action,
         "--cleanenv",
         "--containall",

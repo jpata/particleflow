@@ -52,7 +52,7 @@ def campaign_sample(campaign, sample):
     return settings, remote, run_id
 
 
-def validate_inventory(inventory, campaign, sample, *, require_complete=True):
+def validate_inventory(inventory, campaign, sample):
     settings, remote, run_id = campaign_sample(campaign, sample)
     plan = inventory["plan"]
     primary, stop = settings["seed_range"]
@@ -87,7 +87,7 @@ def validate_inventory(inventory, campaign, sample, *, require_complete=True):
 
     receipts = inventory["receipts"]
     primary_chunks = {str(seed) for seed in range(primary, stop, width)}
-    if require_complete and primary_chunks - receipts.keys():
+    if primary_chunks - receipts.keys():
         raise ValueError(f"{sample}: missing primary chunk receipts")
     seen = set()
     for chunk, receipt in receipts.items():
@@ -111,7 +111,7 @@ def validate_inventory(inventory, campaign, sample, *, require_complete=True):
                 raise ValueError(f"{sample}: invalid or duplicate event key {event} in {chunk}")
             seen.add(event)
     count = len(seen)
-    if count != inventory["available_events"] or (require_complete and count < TARGET):
+    if count != inventory["available_events"] or count < TARGET:
         raise ValueError(f"{sample}: {count:,} accepted paired events, need {TARGET:,}")
     return plan, receipts, count
 
