@@ -187,12 +187,6 @@ mixed-origin legacy targets at `>= 0.5`.
 
 ## Version history
 
-TFDS **2.0.0** identifies the NERSC v23 ttbar PU0 inputs in both the clustered
-and full views. Only the previously built `*_v23` 1.1.0 datasets contain the
-same inputs and targets and can be migrated without rebuilding.
-
-The following table covers the clustered views of Release 1.
-
 | Version | Change |
 |---|---|
 | 1.6.0 | Deposit-greedy cluster assignment, same-origin merging, release event IDs as example keys |
