@@ -122,9 +122,9 @@ names as `--data-dir`. On Tallinn, the platform profiles `tallinn_l40_key4hep_1m
 `tallinn_rtx_key4hep_1m` point at them.
 
 The track/cluster recipes (`pyg-cld-v1`, `pyg-clic-v1` and the others) still
-select the 50,000-event datasets of the
-[Key4hep v1.4.0 Snakemake campaign](key4hep-50k.md), which also has the
-91 GeV Z samples. To train them on the datasets of this page instead:
+select the earlier, smaller datasets, which also have the 91 GeV Z samples
+and whose configuration 1 is on the
+[Hub](catalog.md#published-availability). To train them on the datasets of this page instead:
 
 1. Set the names and versions in the `train_datasets`,
    `validation_datasets` and `test_datasets` entries of the recipe.
@@ -177,9 +177,20 @@ so do not combine the two. For CLD the runner starts at seed
 
 ### Prepare
 
-Follow the [Tallinn setup](key4hep-50k.md#running-on-tallinn): the Pixi
-environment, the simulation software build and the pinned `key4hep-dev.sif`
-generation image. Check that the active site in `particleflow_spec.yaml` is
+Build the `mlpf/data/key4hep/gen/.local/key4hep-dev.sif` generation image and
+the simulation software once, following the
+[simulation build instructions](../../mlpf/data/key4hep/gen/README.md) with
+this image path and the pinned submodule's `idea/AlmaLinux9.def` recipe. Then
+set up the Pixi environment from the repository root:
+
+```bash
+git submodule update --init --recursive
+ln -sfn configs/tallinn/pixi.toml pixi.toml
+pixi run init
+bash scripts/check_ild_runtime.sh
+```
+
+Check that the active site in `particleflow_spec.yaml` is
 `tallinn` and that its analysis container, shared storage and scratch paths
 are available on the compute nodes. If the generation image is not at the
 configured path, pass `--generation-image /path/to/key4hep-dev.sif` to every

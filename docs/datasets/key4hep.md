@@ -1,6 +1,6 @@
 # Shared Key4HEP data production
 
-CLD and CLICdet share the Key4HEP/EDM4hep production and postprocessing path for both the [track/cluster](track-cluster.md) and the [general](full.md) datasets. This page records the common workflow; use [Generate a dataset](generate.md) for the full execution procedure. IDEA, ILD@FCC-ee, MAIA, and the CLD granularity scans use the same postprocessor with detector-specific options; see their dataset pages. The [Key4hep v1.4.0 Snakemake campaign](key4hep-50k.md) runs CLD, CLICdet, IDEA and ILD together on Tallinn, and the [1M-event datasets](key4hep-1m.md) are produced one sample at a time.
+CLD and CLICdet share the Key4HEP/EDM4hep production and postprocessing path for both the [track/cluster](track-cluster.md) and the [general](full.md) datasets. This page records the common workflow; use [Generate a dataset](generate.md) for the full execution procedure. IDEA, ILD@FCC-ee, MAIA, and the CLD granularity scans use the same postprocessor with detector-specific options; see their dataset pages. The [1M-event datasets](key4hep-1m.md) have their own production workflow.
 
 ## Requirements
 

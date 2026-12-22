@@ -124,9 +124,7 @@ training pool), with a checkpoint halfway through
 and validation only at the end. Stage configurations 1–10, version 1.0.0,
 for all three samples. Configuration 1 is from the
 [Arrhenius Hugging Face revision](https://huggingface.co/datasets/jpata/particleflow/tree/199a0e38fcf51bb364b9e8c6f161536a1173208e/tensorflow_datasets/cld);
-configurations 2–10 are produced with the
-[Key4hep v1.4.0 Snakemake campaign](../datasets/key4hep-50k.md); they are not
-on the Grid.
+configurations 2–10 are not published.
 Set `MLPF_CLD_DATA_DIR` to the local TFDS root containing the three sample
 directories. Training reads only the `train` shards (134,990 available events).
 Final validation reads all 15,000 held-out `test` events. See

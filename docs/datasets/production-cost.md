@@ -2,10 +2,11 @@
 
 Use this page to estimate the compute time, storage and funding needed for a
 Key4hep dataset production before requesting an allocation. The reference
-figures come from the Slurm accounting and output directories of the
-[Key4hep v1.4.0 Snakemake campaign](key4hep-50k.md) on Tallinn; re-measure them after
-any change to the detector geometry, reconstruction, events per job or
-hardware.
+figures come from the Slurm accounting and output directories of a
+key4hep-sim v1.4.0 production on Tallinn that kept its ROOT and Parquet
+files. The [1M-event workflow](key4hep-1m.md) does not keep them. Re-measure
+the figures after any change to the detector geometry, reconstruction, events
+per job or hardware.
 
 ## Reference cost per event
 
@@ -44,13 +45,12 @@ the TFDS datasets.
 1. Multiply the number of events per detector by the per-event figures above
    to obtain core-hours and storage.
 2. Add 5% to the core-hours for failed and cancelled jobs, and the cost of a
-   [smoke test](key4hep-50k.md#smoke-test) per detector.
+   [canary](key4hep-1m.md#launch) per detector and sample.
 3. Decide which outputs are kept, and for how long: everything, or only the
    Parquet and TFDS files with the ROOT files deleted or moved to tape.
 4. Divide the core-hours by the number of cores you expect to hold on average
    to obtain the elapsed time. Memory limits this for IDEA: its jobs request
-   about ten times the memory of the other detectors (see the
-   [memory requests](key4hep-50k.md#running-on-tallinn)).
+   36,000 MiB, more than ten times the memory of the other detectors.
 
 For example, 10 million events divided equally between the four detectors
 need about 400,000 core-hours (46 core-years) and 87 TB, of which 75 TB are
@@ -128,6 +128,5 @@ core fully, so the allocated time is also what a provider bills.
 Measure storage per stage with:
 
 ```bash
-du -sh <storage root>/<detector>/v1.4.0/50k/{gen,post,tfds}
-du -sh <storage root>/<detector>/v1.4.0/50k_full/{post,tfds}
+du -sh <workspace_dir>/{gen,post,tfds}
 ```

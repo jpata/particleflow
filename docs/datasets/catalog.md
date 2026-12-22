@@ -64,20 +64,20 @@ Configuration 1 only, at [revision `a985f51c`](https://huggingface.co/datasets/j
 | ColliderML | `colliderml_ttbar_full` | | 1.0.0 |
 | MAIA | `maia_edm_ttbar_{pf,full}` | 1.3.0 | 1.0.0 |
 
-Versions 3.4.0, 0.5.0, 0.2.0 and general 1.0.0 are the datasets of the
-[Key4hep v1.4.0 Snakemake campaign](key4hep-50k.md), which the track/cluster
-recipes train on. Versions 3.5.0 and general 1.2.0 are configuration 1 of the
+Versions 3.5.0 and general 1.2.0 are configuration 1 of the
 [1M-event Key4hep datasets](key4hep-1m.md); the hit recipes train on general
-1.2.0. The Hub also keeps older versions
+1.2.0. Versions 3.4.0, 0.5.0, 0.2.0 and general 1.0.0 are earlier, smaller
+datasets with 50,000 events per sample (IDEA: 10,000). The track/cluster
+recipes still select them, and only they have the 91 GeV Z samples. The Hub also keeps older versions
 that no current recipe uses. CMS datasets are not on the Hub.
 
 One configuration holds a tenth of a dataset:
 
 | Dataset family | Events in configuration 1 (train / test) |
 |---|---|
-| Snakemake campaign: CLD and CLICdet, and ILD general | about 4,500 / 500 per sample |
-| Snakemake campaign: IDEA | tracks and clusters about 8,000 / 2,000 per sample; general about 900 / 100 |
-| Snakemake campaign: ILD tracks and clusters | about 45,000 / 5,000 per sample |
+| Earlier datasets: CLD and CLICdet, and ILD general | about 4,500 / 500 per sample |
+| Earlier datasets: IDEA | tracks and clusters about 8,000 / 2,000 per sample; general about 900 / 100 |
+| Earlier datasets: ILD tracks and clusters | about 45,000 / 5,000 per sample |
 | 1M-event datasets | about 90,000 / 10,000 per sample (IDEA general: about 18,000 / 2,000) |
 | ColliderML | about 90,000 / 10,000 per sample; `pileup_only` 553,876 / 61,425 |
 
@@ -110,7 +110,7 @@ recipes name:
 
 | Selection | Version | How to get it |
 |---|---|---|
-| Configurations 2–10 of the Snakemake-campaign datasets; the CLD and CLICdet track/cluster recipes use them | 3.4.0, general 1.0.0 | Run the [Snakemake campaign](key4hep-50k.md), or train with `--data_config 1` on the Hub data |
+| Configurations 2–10 of the 50,000-event CLD and CLICdet datasets, which the track/cluster recipes use | 3.4.0 | Train with `--data_config 1` on the Hub data, or [switch the recipe](key4hep-1m.md#train) to the 1M-event datasets |
 | ColliderML pileup-200 tracks and clusters | 1.5.0 | [Convert the release](colliderml.md#production); the Hub has 1.4.0 |
 | CMS Run 3 at the production version | 3.2.0 | [CMS production](cms.md) |
 

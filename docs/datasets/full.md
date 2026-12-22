@@ -73,9 +73,9 @@ files, which are read with `as_data_source()`.
   CLD, CLICdet and ILD store the Pandora candidates; IDEA stores an oracle
   built from truth. The hit recipes in `particleflow_spec.yaml` train on its
   ttbar, WW and qq samples.
-- **Version 1.0.0** of the Key4hep detectors is the
-  [Snakemake campaign](key4hep-50k.md). It has no `ycand`, and it is the
-  only version with the 91 GeV Z samples.
+- **Version 1.0.0** of the Key4hep detectors is an earlier, smaller
+  production. It has no `ycand`, and it is the only version with the 91 GeV Z
+  samples.
 - **ColliderML.** Version 1.1.0 has the same inputs and labels as 1.0.0 and
   corrects the targets: the truth particles of 1.0.0 have no azimuth, and the
   truth jets are reclustered. Only `colliderml_ttbar_full` exists at 1.0.0;

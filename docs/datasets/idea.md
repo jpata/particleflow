@@ -20,7 +20,7 @@ Two releases exist:
 | Release | Samples | Events per sample | Version | Configurations | Where |
 |---|---|---:|---|---|---|
 | [1M-event campaign](key4hep-1m.md) | ttbar, WW, qq | about 200,000 | **0.6.0** | 1 (about 160,000 train / 40,000 test) | Grid, campaign `v1.4.0_200k` |
-| [Snakemake campaign](key4hep-50k.md) | all five | 10,000 | **0.5.0** | 1 (8,000 train / 2,000 test) | [Hub](catalog.md#published-availability) |
+| Earlier production | all five | 10,000 | **0.5.0** | 1 (8,000 train / 2,000 test) | [Hub](catalog.md#published-availability) |
 
 The inputs and targets are the same in both. The `pyg-idea-pipeline-v1`
 recipe trains on ttbar, WW and qq, and `pyg-idea-key4hep-v140` on all five

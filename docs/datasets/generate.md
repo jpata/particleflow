@@ -4,14 +4,10 @@ Use this workflow to create a custom or unpublished dataset. New users should no
 
 This guide covers the shared Pixi/Snakemake procedure. Read [CMS data production](cms.md) or [CLD and CLIC production](key4hep.md) before launching a detector-specific campaign. For a two-file software check, use the [quickstart](../getting-started/quickstart.md).
 
-For the CLD, CLICdet, IDEA and ILD datasets of key4hep-sim v1.4.0 there are
-two dedicated workflows:
-
-- The [1M-event datasets](key4hep-1m.md#produce-paired-tfds-directly-on-tallinn)
-  are produced one detector and sample at a time, keeping only the final
-  track/cluster and general TFDS datasets.
-- The [Snakemake campaign](key4hep-50k.md) builds five samples per detector
-  in one Slurm workflow and keeps the ROOT and Parquet files.
+The [1M-event datasets](key4hep-1m.md#produce-paired-tfds-directly-on-tallinn)
+of CLD, CLICdet, IDEA and ILD have a dedicated workflow. It produces one
+detector and sample at a time and keeps only the final track/cluster and
+general TFDS datasets.
 
 To budget a production, see [Estimate production cost](production-cost.md)
 for the compute time and storage per event and how to convert them into a
