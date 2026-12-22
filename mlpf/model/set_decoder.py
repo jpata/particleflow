@@ -604,7 +604,10 @@ class ParticleSetDecoder(nn.Module):
         references = reference
         return slots, references, reference_mask, scale_anchors, scale_anchor_mask
 
-    def _predict(self, slots, references=None, scale_anchors=None, scale_anchor_mask=None, tracker_fit=None, tracker_summary=None):
+    def _predict(
+        self, slots, references=None, scale_anchors=None, scale_anchor_mask=None, tracker_fit=None, tracker_summary=None, tracker_correction=None
+    ):
+        """``tracker_correction``: ``tracker_momentum_head(tracker_summary)`` if the caller already has it (same values)."""
         normalized_slots = self.output_norm(slots)
         presence = self.presence_head(normalized_slots)
         pid = self.pid_head(normalized_slots)
@@ -647,11 +650,12 @@ class ParticleSetDecoder(nn.Module):
                 ],
                 dim=-1,
             )
-        if tracker_summary is not None:
+        if tracker_correction is None and tracker_summary is not None:
+            tracker_correction = self.tracker_momentum_head(tracker_summary)
+        if tracker_correction is not None:
             physical_pid = pid[..., 1:].argmax(-1) + 1
             charged = (physical_pid == 1) | (physical_pid == 4) | (physical_pid == 5)
-            correction = self.tracker_momentum_head(tracker_summary)
-            pt = momentum[..., 0].float() + charged.float() * correction
+            pt = momentum[..., 0].float() + charged.float() * tracker_correction
             momentum = torch.cat((pt[..., None], momentum[..., 1:].float()), -1)
         pileup = torch.zeros_like(presence)
         return presence, pid, momentum, pileup
@@ -788,6 +792,9 @@ class ParticleSetDecoder(nn.Module):
             slots = self.queries.expand(memory.shape[0], -1, -1)
             grouping = None
 
+        # The tracker momentum readout depends only on tracker_summary, which is the same for every decoder layer:
+        # compute it once instead of in each layer's readout.
+        tracker_correction = self.tracker_momentum_head(tracker_summary) if tracker_summary is not None else None
         outputs = []
         for layer_index, layer in enumerate(self.layers):
             if self.attention_mode == "sectorized":
@@ -812,7 +819,7 @@ class ParticleSetDecoder(nn.Module):
                 references = torch.stack([eta, torch.atan2(torch.sin(phi), torch.cos(phi))], dim=-1)
             is_final_layer = layer_index == len(self.layers) - 1
             if self.use_auxiliary_losses or is_final_layer:
-                outputs.append(self._predict(slots, references, scale_anchors, scale_anchor_mask, tracker_fit, tracker_summary))
+                outputs.append(self._predict(slots, references, scale_anchors, scale_anchor_mask, tracker_fit, tracker_correction=tracker_correction))
 
         auxiliary_predictions = tuple(outputs[:-1]) if self.use_auxiliary_losses else ()
         return ParticleSetDecoderOutput(
