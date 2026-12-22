@@ -342,7 +342,6 @@ SPEC_FILE = Path(__file__).resolve().parents[1] / "particleflow_spec.yaml"
         ("pyg-cld-v1", "cld", True),
         ("pyg-idea-pipeline-v1", "idea", False),
         ("pyg-colliderml-v1", "colliderml", False),
-        ("pyg-colliderml-pu200-v1", "colliderml", False),
         ("pyg-colliderml-pu0pu200-groups-v1", "colliderml", False),
     ],
 )

@@ -8,7 +8,7 @@ export PF_SITE=local
 export RAY_TRAIN_ENABLE_V2_MIGRATION_WARNINGS=0
 
 # Determine the data directory from the spec file
-DATA_DIR=$(python3 scripts/get_param.py particleflow_spec.yaml productions.cld.workspace_dir)/tfds/
+DATA_DIR=$(python3 scripts/get_param.py particleflow_spec.yaml productions.cld.tfds_dir)/
 
 # Launch training using Ray Train
 # --ray-local runs Ray on the local node without needing a pre-existing cluster

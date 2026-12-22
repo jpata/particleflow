@@ -1,6 +1,6 @@
 # Key4hep v1.4.0 offline image
 
-`key4hep-v1.4.0-offline.sif` is an x86-64 Apptainer image for the CLD, CLIC, ILD and IDEA v1.4.0 campaign. It includes the pinned Key4hep 2026-04-08 stack, the production generator and local overlays, detector and Geant4 data, and the Python environment for ROOT postprocessing and track/cluster TFDS exports. The `/cvmfs` paths inside the image are regular files supplied by the image.
+`key4hep-v1.4.0-offline.sif` is an x86-64 Apptainer image for the CLD, CLIC, ILD and IDEA v1.4.0 production. It includes the pinned Key4hep 2026-04-08 stack, the production generator and local overlays, detector and Geant4 data, and the Python environment for ROOT postprocessing and track/cluster TFDS exports. The `/cvmfs` paths inside the image are regular files supplied by the image.
 
 Verify the transfer in the directory containing the image and its checksum.
 
@@ -10,7 +10,7 @@ sha256sum -c key4hep-v1.4.0-offline.sif.sha256
 
 Use a writable directory for data and temporary simulation files. The example generates two small CLD shards, postprocesses them and builds a test dataset.
 
-The bundled `/opt/particleflow` analysis directory has root-only permissions in this SIF. The `check`, `post`, and `tfds` examples depend on that directory. The LUMI ROOT staging workflow below uses the separate `/opt/key4hep-sim` generator.
+The bundled `/opt/particleflow` analysis directory has root-only permissions in this SIF. The `check`, `post`, and `tfds` examples depend on that directory. The LUMI workflows below use the separate `/opt/key4hep-sim` generator.
 
 ```bash
 image=$PWD/key4hep-v1.4.0-offline.sif
@@ -38,36 +38,6 @@ run tfds cld z_qq 10 /job/post /job/tfds
 ```
 
 The detector and process list is bundled at `/opt/key4hep-offline/campaign.tsv` inside the SIF. The postprocessing and TFDS sources are pinned to the production branch before its rebase (`3e4e041d`). Provenance for both exported catalogs, the Git revisions, model checksum and installed Python packages is stored under `/opt/key4hep-offline/`.
-
-## Generate and stage ROOT files on LUMI
-
-From the repository root, use Python 3.11 with PyYAML and Requests for planning and staging. The transfer host also needs `curl`, which handles the storage redirect before sending each upload. The Slurm worker uses the system `python3.11` and `singularity` with the offline image. Verify the image against its SHA-256 sidecar before planning.
-
-```bash
-python3.11 -m venv "$HOME/.venvs/key4hep-lumi"
-source "$HOME/.venvs/key4hep-lumi/bin/activate"
-python -m pip install pyyaml requests
-(cd lumi-gen && sha256sum -c key4hep-v1.4.0-offline.sif.sha256)
-
-run_dir="/scratch/project_465001293/$USER/key4hep-runs/cld-smoke-$(date -u +%Y%m%dT%H%M%SZ)"
-python lumi-gen/lumi_key4hep.py plan "$run_dir" --mode smoke
-python lumi-gen/lumi_key4hep.py submit "$run_dir" cld-0000 --partition debug --time 00:20:00 --dry-run
-job_id=$(python lumi-gen/lumi_key4hep.py submit "$run_dir" cld-0000 --partition debug --time 00:20:00)
-sacct -j "$job_id" --format=JobID,State,Elapsed,MaxRSS,ExitCode
-```
-
-After the job succeeds, stage the shard using the CMS VOMS X.509 proxy described in the [Grid WebDAV guide](../docs/datasets/webdav.md). The uploader reads `$X509_USER_PROXY` or `~/x509-cms-2048`. Use `--proxy`, `--capath`, or `--redirect-host` if needed for the transfer host.
-
-```bash
-python lumi-gen/lumi_key4hep.py stage "$run_dir" cld-0000
-```
-
-- The default destination is `https://xrootd.hep.kbfi.ee:1094/store/user/jpata/mlpf/root/key4hep/v1.4.0/<run-id>/`. Set `--remote-url` when planning to use a different collection. Give each workspace its own remote collection.
-- Ready files and software provenance are under `shards/<detector>/<process>/<seed>/`. Slurm logs are in `slurm/`, and separate physics-stage logs are in `logs/`. The worker runs `generate`, which opens the output ROOT file and checks the event count before the worker publishes it to `shards/`.
-- Staging sends ROOT files to `<detector>/<process>/`. It publishes `manifests/<wave>.json` after every shard in that wave is verified. The manifest records the ROOT URLs, event counts, sizes, SHA-256 checksums, and software provenance.
-- Keep the workspace and its `staging/` receipts when retrying. `submit` selects unfinished shards. `stage` selects ready shards and reuses verified receipts. An interrupted upload can resume from its local receipt. A conflicting file already present before the upload stops staging. The default verification streams a SHA-256 readback. Use `--verify-mode md5-server` after confirming that the endpoint returns the expected digest and size.
-
-Use a new workspace for `--mode pilot` (one 10-event shard per detector and sample) or `--mode production` (the 80,000-shard campaign). See `manifest.json` for the available waves. Submit each wave by name on `small`, the default CPU partition. `--concurrency` caps running tasks within each wave. Use `--time` and `--memory-mib` to apply pilot measurements. Staging runs independently and can be retried from a Grid-connected host with access to the checkout and workspace.
 
 ## Direct CLD WW TFDS on LUMI
 

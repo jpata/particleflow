@@ -1,6 +1,7 @@
 import base64
 import hashlib
 import json
+import subprocess
 import xml.etree.ElementTree as ET
 from pathlib import Path, PurePosixPath
 from urllib.parse import quote, urlsplit
@@ -236,3 +237,36 @@ def test_listing_rejects_paths_outside_requested_directory(webdav):
 
     with pytest.raises(WebDAVError, match="unexpected child"):
         parse_listing(b'<multistatus xmlns="DAV:"><response><href>/data/%2e%2e</href></response></multistatus>', "https://example.org/data/")
+
+
+def test_curl_put_waits_for_and_checks_redirect(monkeypatch, tmp_path):
+    from scripts.tfds_webdav_client import WebDAV, WebDAVError, put_with_curl
+
+    proxy = tmp_path / "proxy.pem"
+    proxy.touch()
+    source = tmp_path / "sample.root"
+    source.write_bytes(b"root")
+    root = "https://xrootd.hep.kbfi.ee:1094/test"
+    url = f"{root}/{source.name}"
+    storage_url = "https://xrootd4.hep.kbfi.ee:1094/test/sample.root"
+    commands = []
+
+    def redirects(target):
+        def curl(command, check, capture_output, text):
+            assert not check and capture_output and text
+            commands.append(command)
+            reply = f"307\n{target}\n" if command[-1] == url else "201\n\n"
+            return subprocess.CompletedProcess(command, 0, reply, "")
+
+        return curl
+
+    with WebDAV(root, proxy=proxy) as client:
+        monkeypatch.setattr(subprocess, "run", redirects(storage_url))
+        put_with_curl(client, url, source)
+        assert [command[-1] for command in commands] == [url, storage_url]
+        assert all("Expect: 100-continue" in command and str(source) in command for command in commands)
+        commands.clear()
+        monkeypatch.setattr(subprocess, "run", redirects("https://untrusted.example/sample.root"))
+        with pytest.raises(WebDAVError, match="untrusted"):
+            put_with_curl(client, url, source)
+        assert [command[-1] for command in commands] == [url]

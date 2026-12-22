@@ -21,7 +21,7 @@ CLD uses the detector configuration under `mlpf/data/key4hep/gen/cld/CLDConfig`.
 
 CLD also configures particle-gun and additional 91/240/365 GeV samples for detector studies. The `tfds_mapping` and `tfds_full_mapping` entries restrict training-data production to the samples in the table.
 
-In the productions of `particleflow_spec.yaml`, track/cluster datasets have version 3.4.0 and the [general datasets](full.md) version 1.0.0, both with configuration partitions 1--10. The [1M-event datasets](key4hep-1m.md) of `ttbar`, `WW` and `qq` have versions 3.5.0 and 1.2.0. The model recipes train on the 1M-event datasets. CLD also has a `ZZ` builder, which is not produced by default.
+In the productions of `particleflow_spec.yaml`, track/cluster datasets have version 3.5.0 and the [general datasets](full.md) version 1.2.0, both with configuration partitions 1--10. These are the versions of the [1M-event datasets](key4hep-1m.md) of `ttbar`, `WW` and `qq`, which the model recipes train on and which each production's `tfds_dir` points to. CLD also has a `ZZ` builder, which is not produced by default.
 
 ## Detector commands and paths
 

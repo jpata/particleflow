@@ -130,7 +130,7 @@ The command shape is the same; the production, model recipe, data root, and data
 | CMS | `cms_run3` | `pyg-cms-v1` | 3.2.0 (scenarios use 2.8.0) |
 | CLD | `cld` | `pyg-cld-v1` | 3.5.0 |
 | CLIC | `clic` | `pyg-clic-v1` | 3.5.0 |
-| ColliderML | `colliderml` | `pyg-colliderml-v1`, `pyg-colliderml-pu200-v1` | 1.5.0 |
+| ColliderML | `colliderml` | `pyg-colliderml-v1` | 1.5.0 |
 | IDEA | `idea` | `pyg-idea-pipeline-v1` | 0.6.0 |
 | ILD@FCC-ee | `ild` | `pyg-ild-v1` | 0.4.0 |
 | MAIA | `maia` | `pyg-maia-v1` | 1.2.0 |

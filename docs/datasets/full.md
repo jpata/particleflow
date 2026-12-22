@@ -321,9 +321,8 @@ PROD=cld pixi run tfds_full
 ```
 
 `pixi run tfds_full` builds the version named in the production's
-`tfds_full_mapping`, which is 1.0.0 for the Key4hep detectors. Set it to
-1.2.0 to include `ycand`; a manual `tfds build` of a CLD, CLICdet, ILD or
-IDEA builder writes 1.2.0 by default. For a large sample, the
+`tfds_full_mapping`, which is 1.2.0 for CLD, CLICdet, ILD and IDEA. For a large
+sample, the
 [direct runner](key4hep-1m.md#produce-paired-tfds-directly-on-tallinn)
 produces both views at once without keeping ROOT or Parquet files.
 

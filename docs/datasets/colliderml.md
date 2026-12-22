@@ -9,7 +9,7 @@
 | Top-quark pairs | None | `colliderml_ttbar_nopu_pf` | `pyg-colliderml-v1` and the joint multi-detector recipes |
 | Di-Higgs, gluon-fusion Higgs, Z′, hidden valley, Higgs portal | None | `colliderml_{dihiggs,ggf,zprime,hidden_valley,higgs_portal}_nopu_pf` | Test samples of the joint multi-detector recipes |
 | Pileup only | None | `colliderml_pileup_only_nopu_pf` | No recipe |
-| Top-quark pairs | Approximately 200 interactions | `colliderml_ttbar_pu200_pf` | `pyg-colliderml-pu200-v1` |
+| Top-quark pairs | Approximately 200 interactions | `colliderml_ttbar_pu200_pf` | `pyg-colliderml-pu0pu200-groups-v1` |
 
 `pyg-colliderml-pu0pu200-groups-v1` combines the two ttbar samples in separate groups with independent batch sizes and step weights; see [dataset mixing](../training/data-mixing.md).
 

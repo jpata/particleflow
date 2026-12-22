@@ -33,7 +33,8 @@ Versions below 0.4.0 use truth-seeded proxy tracks.
 class IdeaEdmQqPf(tfds.core.GeneratorBasedBuilder):
     DESCRIPTION = _DESCRIPTION
     PROCESS_NAME = "p8_ee_qq_ecm365"
-    VERSION = tfds.core.Version(os.environ.get("TFDS_VERSION", "0.5.0"))
+    VERSION = tfds.core.Version(os.environ.get("TFDS_VERSION", "0.6.0"))
+    SUPPORTED_VERSIONS = [tfds.core.Version("0.5.0")]
     RELEASE_NOTES = {
         "0.6.0": "Expanded Key4hep v1.4.0 sample with detector-disjoint seeds and paired direct TFDS output.",
         "0.5.0": "Regenerated with key4hep-sim v1.4.0 and stable Key4hep 2026-04-08 for the 10k-event IDEA samples.",

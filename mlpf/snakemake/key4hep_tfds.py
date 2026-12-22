@@ -77,7 +77,7 @@ def make_plan(args, spec):
     datasets = {}
     for view, key in (("pf", "tfds_mapping"), ("full", "tfds_full_mapping")):
         mapping = production[key][args.sample]
-        configs = production["tfds_full_mapping"][args.sample]["config_ids"] if args.detector == "ild" else mapping["config_ids"]
+        configs = mapping["config_ids"]
         datasets[view] = {
             **mapping,
             "version": VERSIONS[args.detector] if view == "pf" else CANDIDATE_FULL_VERSION,
@@ -757,9 +757,9 @@ def main(argv=None):
     parser.add_argument("--output-root", type=Path)
     parser.add_argument("--scratch-dir", type=Path)
     parser.add_argument("--generation-image", type=Path)
-    parser.add_argument("--legacy-dir", type=Path, help="Override the original ROOT directory")
+    parser.add_argument("--legacy-dir", type=Path, help="Existing ROOT directory (default: the production's own gen/<process>/root)")
     parser.add_argument("--legacy-only", action="store_true", help="Use only existing ROOT files")
-    parser.add_argument("--reuse-legacy-seeds", action="store_true", help="Opt in to the historical shared seed ranges and reuse original ROOT")
+    parser.add_argument("--reuse-legacy-seeds", action="store_true", help="Use the production's own seed range and reuse its existing ROOT files")
     parser.add_argument("--local-python", help="Run the TFDS worker in this Python environment instead of Apptainer")
     parser.add_argument("--executor", choices=("slurm", "local"), default="slurm")
     parser.add_argument("--snakemake", default="snakemake")

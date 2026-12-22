@@ -9,9 +9,11 @@ simulated and reconstructed with key4hep-sim v1.4.0. Every event is stored in tw
 - `*_full`: the [general view](full.md) with tracks, clusters, tracker hits
   and calorimeter hits.
 
-Both views of a sample hold the same events with the same configuration and
-`train`/`test` assignment, so a model trained on one view can be compared
-event by event with a model trained on the other.
+Both views of a sample hold the same events. For CLD, CLICdet and ILD they also
+have the same configuration and `train`/`test` assignment, so a model trained on
+one view can be compared event by event with a model trained on the other. The
+two IDEA views are split differently: a test event of one can be a training
+event of the other.
 
 ## Datasets
 

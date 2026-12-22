@@ -1561,8 +1561,8 @@ class _PipelineDatasetOverride:
 
 _PIPELINE_DATASETS = {
     "cms": _PipelineDatasetOverride("physical_pu", "cms_pf_ttbar", "3.2.0"),
-    "cld": _PipelineDatasetOverride("physical", "cld_edm_ttbar_pf", "3.4.0", gpu_batch_multiplier=8),
-    "clic": _PipelineDatasetOverride("physical", "clic_edm_ttbar_pf", "3.4.0"),
+    "cld": _PipelineDatasetOverride("physical", "cld_edm_ttbar_pf", "3.5.0", gpu_batch_multiplier=8),
+    "clic": _PipelineDatasetOverride("physical", "clic_edm_ttbar_pf", "3.5.0"),
     "colliderml": _PipelineDatasetOverride("physical", "colliderml_ttbar_nopu_pf", "1.6.0", gpu_batch_multiplier=8),
     "maia": _PipelineDatasetOverride("physical", "maia_edm_ttbar_pf", "1.4.0", gpu_batch_multiplier=1),
     "colliderml_hits": _PipelineDatasetOverride("physical", "colliderml_ttbar_full", "1.0.0"),
@@ -1571,6 +1571,9 @@ _PIPELINE_DATASETS = {
 
 
 def _tfds_dir(spec, production_config):
+    """Datasets that training reads by default: tfds_dir, or the production's own output."""
+    if "tfds_dir" in production_config:
+        return resolve_path(production_config["tfds_dir"], spec)
     return os.path.join(resolve_path(production_config["workspace_dir"], spec), "tfds")
 
 

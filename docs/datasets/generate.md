@@ -33,6 +33,10 @@ The resolved `productions.<name>.workspace_dir` contains:
 └── tfds/   # dataset-name/configuration/version directories
 ```
 
+Training reads `productions.<name>.tfds_dir` by default, which for the Key4hep
+detectors is the [1M-event release](key4hep-1m.md). To train on your own
+production, pass `--data-dir <workspace>/tfds`.
+
 Workflow definitions, job scripts, logs, and `.done` markers are written under `snakemake_jobs/<production>/` in the repository. They are generated from `particleflow_spec.yaml` by `pixi run snakefile`, which every production task runs first, and are not tracked in git.
 
 ## Select and review a site
@@ -146,7 +150,7 @@ Publishing changes a shared external repository. Authenticate with a Hugging Fac
 ```bash
 # One TFDS configuration and version
 uv run python scripts/upload_hf.py tfds clic 1 \
-  --version 3.4.0 \
+  --version 3.5.0 \
   --dry-run
 
 # At most two ROOT files from each configured CLIC sample

@@ -13,15 +13,24 @@ def set_ttbar_only(model_config, dataset_key, sample_name, version, splits):
     model_config["dataset"] = dataset_key
 
 
+def recipe_version(model_config, sample_name):
+    """Version of the sample in the recipe's training datasets."""
+    for group in model_config["train_datasets"].values():
+        for sample in group["samples"]:
+            if sample["name"] == sample_name:
+                return sample["version"]
+    raise ValueError(f"The recipe does not train on {sample_name}; pass its version explicitly")
+
+
 def main():
     parser = argparse.ArgumentParser(description="Restrict CLD/CLIC/IDEA models to locally available ttbar datasets.")
     parser.add_argument("input_spec", type=Path)
     parser.add_argument("output_spec", type=Path)
-    parser.add_argument("--hit-version", default="1.0.0")
+    parser.add_argument("--hit-version", help="Default: the version in each recipe")
     parser.add_argument("--hit-splits", nargs="+", default=["1"])
-    parser.add_argument("--pf-version", default="3.4.0")
+    parser.add_argument("--pf-version", help="CLD and CLIC; default: the version in each recipe")
     parser.add_argument("--pf-splits", nargs="+", default=[str(i) for i in range(1, 11)])
-    parser.add_argument("--idea-version", default="0.5.0")
+    parser.add_argument("--idea-version", help="Default: the version in the recipe")
     parser.add_argument("--idea-splits", nargs="+", default=["1"])
     args = parser.parse_args()
 
@@ -44,7 +53,8 @@ def main():
     }
     for model_name, (dataset_key, sample_name, version, splits) in local_datasets.items():
         if model_name in spec["models"]:
-            set_ttbar_only(spec["models"][model_name], dataset_key, sample_name, version, splits)
+            model_config = spec["models"][model_name]
+            set_ttbar_only(model_config, dataset_key, sample_name, version or recipe_version(model_config, sample_name), splits)
 
     output_spec.parent.mkdir(parents=True, exist_ok=True)
     with output_spec.open("w") as f:

@@ -23,8 +23,10 @@ Zenodo. https://doi.org/10.5281/zenodo.8260741
 class ClicEdmQqPf(tfds.core.GeneratorBasedBuilder):
     DESCRIPTION = _DESCRIPTION
     PROCESS_NAME = "p8_ee_qq_ecm380"
-    VERSION = tfds.core.Version(os.environ.get("TFDS_VERSION", "3.4.0"))
+    VERSION = tfds.core.Version(os.environ.get("TFDS_VERSION", "3.5.0"))
+    SUPPORTED_VERSIONS = [tfds.core.Version("3.4.0")]
     RELEASE_NOTES = {
+        "3.5.0": "Key4hep v1.4.0 release with 1M events per sample; same schema as 3.4.0.",
         "3.4.0": "Regenerated with key4hep-sim v1.4.0 and stable Key4hep 2026-04-08 for the 50k-event campaign.",
         "1.0.0": "Initial release.",
         "1.1.0": "update stats, move to 380 GeV",

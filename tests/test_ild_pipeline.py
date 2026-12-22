@@ -196,16 +196,17 @@ def test_tfds_array_record_roundtrip(tmp_path):
     manual = tmp_path / "manual"
     process = manual / "p8_ee_qq_ecm365"
     process.mkdir(parents=True)
-    write_event(process / "seed1.parquet")
-    write_event(process / "seed2.parquet", 20.0)
+    # 90 train and 10 test jobs: each of the ten configurations gets nine and one.
+    for index in range(100):
+        write_event(process / f"seed{index:03d}.parquet", 10.0 + index)
     builder = IldEdmQqPf(config="1", data_dir=tmp_path / "tfds")
     builder.download_and_prepare(download_config=tfds.download.DownloadConfig(manual_dir=manual))
-    assert builder.info.splits["train"].num_examples == 1
+    assert builder.info.splits["train"].num_examples == 9
     assert builder.info.splits["test"].num_examples == 1
     example = builder.as_data_source(split="test")[0]
     assert example["X"].shape == (1, 19)
     assert example["ytarget"].shape == (1, 14)
-    assert example["ytarget"][0, 2] == 20.0
+    assert example["ytarget"][0, 2] == 100.0
 
 
 def test_real_spec_and_detector_contract():
@@ -247,9 +248,6 @@ def test_snakemake_routes_ild_generation_postprocessing_and_builders(tmp_path, m
     assert "export LD_PRELOAD=/usr/lib64/libffi.so.8" in (jobs / "gen/gen_qq.sh").read_text()
     assert "export KEY4HEP_RELEASE=2026-04-08" in (jobs / "gen/gen_qq.sh").read_text()
     assert set(spec["productions"]["ild"]["samples"]) == {"ttbar", "qq", "ww_fullhad", "z_qq", "z_tautau"}
-    for sample in spec["productions"]["ild"]["samples"].values():
-        begin, end = sample["seed_range"]
-        assert (end - begin) * sample["events_per_job"] == 50000
     graph = (jobs / "Snakefile").read_text()
     assert "glob_wildcards" not in graph  # ILD forbids partial datasets, including with --allow-partial.
     assert all(f"rule {stage}" in graph for stage in ("gen_task", "post_task", "tfds_task"))
@@ -261,7 +259,8 @@ def test_snakemake_routes_ild_generation_postprocessing_and_builders(tmp_path, m
     import sys
     import re
 
-    (jobs / "gen/gen_qq_500000.done").touch()
+    first, stop = spec["productions"]["ild"]["samples"]["qq"]["seed_range"]
+    (jobs / f"gen/gen_qq_{first}.done").touch()
     target = (jobs / "tfds/tfds_qq_tfds_1.done").relative_to(tmp_path)
     run = subprocess.run(
         [
@@ -286,5 +285,5 @@ def test_snakemake_routes_ild_generation_postprocessing_and_builders(tmp_path, m
         check=True,
     )
     output = run.stdout + run.stderr
-    for rule, count in (("gen_task", 4999), ("post_task", 5000), ("tfds_task", 1)):
+    for rule, count in (("gen_task", stop - first - 1), ("post_task", stop - first), ("tfds_task", 1)):
         assert re.search(rf"^\s*{rule}\s+{count}\s*$", output, re.MULTILINE), output[-5000:]
