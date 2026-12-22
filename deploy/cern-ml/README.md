@@ -4,9 +4,9 @@ This two-task Kubeflow pipeline exercises download, decoding, and training on CL
 track-and-cluster TFDS data. It does not rerun detector simulation, convert ROOT
 files, or build TFDS.
 
-The CPU task downloads only partition `1`, version `3.4.0`, of the `ttbar`,
-`ww_fullhad`, and `qq` samples from a [pinned Hugging Face revision](https://huggingface.co/datasets/jpata/particleflow/tree/b024304b5dd9e47e9d71d7e51ad77029e5002d8d/tensorflow_datasets/cld)
-(about 150 MB). It decodes a record from each train and test split and writes
+The CPU task downloads only partition `1`, version `3.5.0`, of the `ttbar`,
+`ww_fullhad`, and `qq` samples from a [pinned Hugging Face revision](https://huggingface.co/datasets/jpata/particleflow/tree/a985f51c2e207ded5b85ab42698b8cb2ca0c7778/tensorflow_datasets/cld)
+(about 3 GB). It decodes a record from each train and test split and writes
 `dataset.json`. The GPU task uses a small attention model and
 `--data_config 1` with the standard three-sample CLD recipe. It checks for finite
 training and validation losses and reloads the final checkpoint.

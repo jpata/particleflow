@@ -25,8 +25,7 @@ Two releases exist, both in ArrayRecord format:
 | Earlier production | all five | 50,000 | **0.2.0** | 1 (45,000 train / 5,000 test) | [Hub](catalog.md#published-availability) |
 
 The inputs and targets are the same in both. The `pyg-ild-v1` recipe trains
-on qq and `pyg-ild-key4hep-v140` on all five samples; both select version
-0.2.0.
+on qq of version 0.4.0.
 The runner can also produce particle guns (`gun_e_*`, `gun_mu_*`, `gun_pi_*`,
 `gun_gamma_*`, `gun_kaon0L_*`) for calibration checks; they have no TFDS
 datasets.

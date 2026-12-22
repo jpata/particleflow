@@ -1,4 +1,4 @@
-# Short matched comparison on CLD 3.4.0 with one local GPU.
+# Short matched comparison on CLD tracks and clusters with one local GPU.
 name: cld_quantization_smoke
 spec_file: particleflow_spec.yaml
 production_name: cld
