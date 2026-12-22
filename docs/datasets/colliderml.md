@@ -38,6 +38,97 @@ The standard Flatiron conversion writes version 1.6.0 inputs under `mlpf_parquet
 
 For a local check, `scripts/local_test_colliderml.sh` converts an offline synthetic fixture and trains two CPU steps, and `scripts/local_test_colliderml_real.sh` converts and trains on 1,000 real events; see the [detector-comparison runbook](../validation/detector-comparison.md). The [general ColliderML datasets](full.md#colliderml) store the same events in four element kinds: tracks, clusters, tracker hits and calorimeter hits, with per-element truth labels.
 
+### Flatiron v23 ttbar without pileup
+
+`scripts/flatiron/colliderml_v23.sh` builds `colliderml_ttbar_nopu_pf` and
+`colliderml_ttbar_full` (TFDS 2.0.0) from the
+[NERSC v23 Parquet](https://portal.nersc.gov/cfs/m4958/ColliderML/hard_scatter/ttbar/v23/parquet/).
+Both views use one converted shard per range and carry the same event-level `ycand` from
+`reco/pfos` alongside the MLPF training targets. The baseline particle list is independent of the
+selected input elements. The converter uses the native digitized cell energies for the
+reconstructed hits and CLUE PU0 clustering. The ODD sampling factors apply to Geant4 truth
+deposits. It uses `majority_deposit` assignment and `same_origin` merging, and assigns tracker hit truth when the
+contributing IDs agree and leaves shared hits unassigned. Tracker-hit time is set to zero
+because the upstream reconstructed tracker-hit table has no time field.
+
+The shared TFDS root is `/mnt/ceph/users/ewulff/shared/mlpf/colliderml/tfds`.
+Pin `colliderml_ttbar_full/1:2.0.0` or `colliderml_ttbar_nopu_pf/1:2.0.0` for
+configuration 1. Across configurations 1–10 each view contains 1,152,000 train
+and 128,000 test events. The two views describe the same events. The source
+release and manifest digest are in each configuration's `metadata.json`.
+
+For normalized training, use `colliderml_full_2.0.0.yaml` with the full
+view and `colliderml_2.0.0.yaml` with the clustered view. Each statistics
+file uses 1,000 evenly spaced training events per configuration. To reproduce
+them with `scripts/compute_input_normalization_stats.py`, run `map` with
+`--max-events-per-build 1000` and then `reduce`. Select `colliderml_full 2.0.0`
+with `--samples ttbar` or `colliderml 2.0.0` with `--samples ttbar_nopu`
+during the map step.
+
+To publish an existing production workspace containing the original
+`*_v23/<config>/1.1.0` views, use the migration script on a compute node.
+The destination must already have the standard sample and configuration
+directories. The script refuses existing 2.0.0 destinations.
+
+```bash
+PYTHONPATH=. .venv/bin/python scripts/flatiron/migrate_colliderml_v23.py \
+  "/mnt/ceph/users/$USER/colliderml/ttbar_pu0_v23" \
+  /mnt/ceph/users/ewulff/shared/mlpf/colliderml/tfds --workers 8
+```
+
+The script checks the v23 manifest and build receipts, copies the ArrayRecords
+under their canonical names and updates `dataset_info.json`. It verifies each
+shard's SHA-256 and record count and compares decoded examples from each split
+before publishing each version directory by rename. It leaves the source
+and older shared versions in place.
+
+#### Building from the NERSC inputs
+
+Run from the repository root with its `.venv` installed. Pick a dedicated workspace on Ceph.
+
+```bash
+workspace="/mnt/ceph/users/$USER/colliderml/ttbar_pu0_v23"
+mkdir -p logs_slurm
+bash scripts/flatiron/colliderml_v23.sh "$workspace" 1 --pilot --dry-run
+sbatch --cpus-per-task=4 --mem=24G --time=02:00:00 \
+  scripts/flatiron/colliderml_v23.sh "$workspace" 1 --pilot --batch-ranges 3
+```
+
+The pilot samples two train ranges and one test range and converts the first 20 events in each.
+It stages complete source files for those ranges and writes both TFDS views under `pilot/tfds/`.
+Review its Parquet validation before launching the first production config.
+
+```bash
+.venv/bin/python tests/validate_parquet.py \
+  --input "$workspace/pilot/build-2.0.0/parquet/1" --detector colliderml \
+  --plots-dir "$workspace/pilot/build-2.0.0/validation"
+sbatch --tmp=600G --array=1-10%2 scripts/flatiron/colliderml_v23.sh "$workspace" \
+  --batch-ranges 16 --tfds-scratch /tmp --prune-parquet
+```
+
+Each production job builds one config, with up to two configs running at once. For a dependent
+run, submit the pilot with `--validate-pilot`, then add `--dependency=afterok:<pilot-job-id>`
+to the array submission. The wrapper requests one `genx` node with 16 CPUs, 96 GB RAM and a
+60-hour limit. The array requests nodes with at least 600 GB of local scratch. The first
+non-dry-run invocation saves the manifest for all 1,280 ranges and derives the same file-level
+90/10 train/test split for both views. Each job keeps one download in flight at up to 110 MiB/s.
+Sixteen active ranges are about 23 GB of raw input per config. With `--tfds-scratch /tmp`,
+the `_full` shuffle runs on the compute node and the verified TFDS config is copied to Ceph.
+Allow Ceph space for both final views, the active configs' converted Parquet and staged inputs.
+
+Raw files are released as their converted shards pass validation, unless `--keep-raw` is set.
+`--prune-parquet` removes the config's converted files after both TFDS builds pass and the
+`config-N.json` receipt is written. Converted shards, receipts, and validation reports are stored
+under `build-2.0.0/` within the production or pilot workspace. The pilot retains its Parquet
+with the command above. To resume after a failed job, submit the failed config in the same
+workspace. Partial downloads, validated converted shards, and completed TFDS views are reused.
+A per-config lock prevents duplicate jobs from writing the same outputs.
+
+The downloader retries temporary HTTP errors such as 504 and interrupted transfers within the
+Slurm job. It makes up to 12 attempts per file, backs off from 5 seconds to at most 2 minutes,
+and resumes from the saved byte offset. Partial downloads are retained if the retry budget
+runs out.
+
 ## Target assignment
 
 ColliderML assigns at most one track or calorimeter cluster per particle and at
@@ -94,6 +185,12 @@ mixed-origin legacy targets at `>= 0.5`.
 
 ## Version history
 
+TFDS **2.0.0** identifies the NERSC v23 ttbar PU0 inputs in both the clustered
+and full views. Only the previously built `*_v23` 1.1.0 datasets contain the
+same inputs and targets and can be migrated without rebuilding.
+
+The following table covers Release 1 and its legacy hits view.
+
 | Clustered | Hits | Change |
 |---|---|---|
 | 1.6.0 | | Deposit-greedy cluster assignment, same-origin merging, release event IDs as example keys |
@@ -103,7 +200,7 @@ mixed-origin legacy targets at `>= 0.5`.
 | 1.2.0 | | Surrogate ancestors in the truth, as for Key4HEP |
 | 1.1.0 | | CLUE clustering |
 
-Versions change the targets, not just the metadata: regenerate rather than relabel.
+Regenerate the targets when changing between Release 1 versions.
 
 ## Comparing assignment rules
 

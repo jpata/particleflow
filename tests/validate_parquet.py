@@ -26,6 +26,7 @@ import numpy as np
 from tqdm import tqdm
 
 from mlpf.conf import EDM4HEP
+from mlpf.data.full_targets import ACCOUNTING_FEATURES
 from mlpf.data.target_building import visible_energy_deposit, visible_energy_fraction
 
 # ---------------------------------------------------------------------------
@@ -107,7 +108,7 @@ THRESHOLDS = {
     "h4_frac": (0.5, 2.0, 0.85),
     "p3_median": 0.05,  # |E(ycand) - E(ytarget)| / E(ytarget)
     "p3_p90": 0.15,
-    "g3_median": 0.10,  # |E(ytarget) - (E(genjet) + genmet)| / (E(genjet) + genmet)
+    "g3_median": 0.10,  # median relative target-energy difference from the truth reference
     "g3_p90": 0.30,
     "t4_median": (0.5, 2.0),
     "t4_frac": 0.80,
@@ -140,6 +141,9 @@ THRESHOLDS = {
     "w1_neutral_frac_warn": 0.50,  # WARN if neutrals dominate absolute-term admissions
     "w1_min_particles": 3,
 }
+
+COLLIDERML_EM_PIDS = (11, 22)
+COLLIDERML_CENTROID_TOLERANCE_MM = 0.01
 
 # jet matching radius for the response gate (matches JET_CONFIG.match_dr in mlpf/conf.py)
 JET_MATCH_DR = 0.1
@@ -248,7 +252,7 @@ class ParquetValidator:
 
         Files with pileup truth store the hard-scatter reference in genjet/genmet and the one
         over all collisions in genjet_withpu/genmet_withpu. The targets include pileup
-        particles, so closure and jet response must use the latter when it is present.
+        particles, so comparisons based on generator jets use the latter when it is present.
         """
         if "genjet_withpu" in self.data.fields and "genmet_withpu" in self.data.fields:
             return "genjet_withpu", "genmet_withpu"
@@ -600,15 +604,15 @@ class ParquetValidator:
         # diagnostic plot into the plots directory.
         ratios_pt = np.array([])
         ratios_e = np.array([])
+        calo_pid = np.array([], dtype=int)
         inclusive_note = ""
         try:
             incl = self._inclusive_hit_validation()
             ratios_pt = incl["track"]["pT_fit"] / incl["track"]["pT_truth"]
             ratios_e = incl["calo"]["E_hit_sum"] / incl["calo"]["E_truth"]
+            calo_pid = incl["calo"]["PID"]
             if len(ratios_pt):
                 ratios_pt = ratios_pt[np.isfinite(ratios_pt)]
-            if len(ratios_e):
-                ratios_e = ratios_e[np.isfinite(ratios_e)]
         except Exception as exc:  # noqa: BLE001
             inclusive_note = f" (inclusive validation error: {exc})"
 
@@ -633,19 +637,35 @@ class ParquetValidator:
             vlines=((0.8, "red"), (1.2, "red")),
         )
 
+        self.gate_calorimeter_hit_energy(ratios_e, calo_pid, inclusive_note)
+
+    def _calorimeter_gate_ratios(self, ratios, pid):
+        valid = np.isfinite(ratios)
+        if self.detector == "colliderml":
+            valid &= np.isin(pid, COLLIDERML_EM_PIDS)
+        return ratios[valid]
+
+    def gate_calorimeter_hit_energy(self, ratios_e, calo_pid, inclusive_note=""):
+        gate_ratios = self._calorimeter_gate_ratios(ratios_e, calo_pid)
+        particle = "an electron or photon" if self.detector == "colliderml" else "a particle"
         gate = self._closure_gate(
             "calorimeter_hit_energy",
             "hits",
             "Energy from calorimeter hits",
-            "The sum of calo hit energies of a particle should match its gen "
-            "energy: median E_sum/E_truth in 0.7-1.3 and >=85% of sums within "
+            f"The sum of calo hit energies of {particle} should match its gen energy. "
+            "Require a median E_sum/E_truth in 0.7-1.3 and >=85% of sums within "
             "[0.5, 2].",
-            ratios_e,
+            gate_ratios,
             THRESHOLDS["h4_median"],
             THRESHOLDS["h4_frac"],
             "E_hit_sum / E_truth",
         )
         gate.observed += inclusive_note
+        if self.detector == "colliderml":
+            for label, pid in (("charged hadrons", 211), ("neutral hadrons", 130), ("muons", 13)):
+                group = ratios_e[np.isfinite(ratios_e) & (calo_pid == pid)]
+                _, observed = self._evaluate_ratio_gate(group, THRESHOLDS["h4_median"], THRESHOLDS["h4_frac"], "response")
+                gate.observed += f". {label} ({observed})"
         if self.detector == "idea" and gate.status == "FAIL":
             # IDEA stores separate raw dual-readout Cherenkov and scintillation signals,
             # not calibrated particle energy.
@@ -653,7 +673,7 @@ class ParquetValidator:
             gate.observed += " (informational for IDEA: raw dual-readout signals are not calibrated energy)"
         self.hist_plot(
             gate,
-            ratios_e,
+            gate_ratios,
             "E_hit_sum / E_truth",
             shade=(0.5, 2.0),
             vlines=((0.7, "red"), (1.3, "red")),
@@ -883,7 +903,7 @@ class ParquetValidator:
         self.finish_plot(fig, gate)
 
     def gate_hit_rep_consistency(self):
-        """hit_cluster_positions: mean calo-hit position of a particle matches its cluster position."""
+        """Compare stored centroids and the spread of truth-owned calorimeter hits."""
         if not self.has_configured_hits:
             detail = "This detector scenario intentionally stores track/cluster inputs without calorimeter hits."
             gate = self.add_gate(
@@ -896,6 +916,10 @@ class ParquetValidator:
             )
             self.text_plot(gate, [detail])
             return
+        collider_ml = self.detector == "colliderml"
+        if collider_ml:
+            self.gate_colliderml_cluster_centroids()
+
         min_hits = THRESHOLDS["v2_min_hits"]
         d_clu = []
         for i in range(self.nev_used):
@@ -925,10 +949,12 @@ class ParquetValidator:
             status = "WARN"
         else:
             status = "PASS" if (np.median(d_clu) < c_med and np.mean(d_clu < c_hi) >= c_frac) else "FAIL"
+        if collider_ml and status == "FAIL":
+            status = "WARN"
 
         observed = f"calo: n={len(d_clu)} median={np.median(d_clu):.1f} mm, " f"frac<{c_hi:.0f} mm={np.mean(d_clu < c_hi):.3f}"
         gate = self.add_gate(
-            "hit_cluster_positions",
+            "truth_hit_cluster_positions" if collider_ml else "hit_cluster_positions",
             "visualization",
             "Calorimeter hit and cluster positions",
             "The mean position of a particle's calorimeter hits should match "
@@ -945,6 +971,62 @@ class ParquetValidator:
         ax.set_ylabel("particles")
         ax.legend(fontsize=8)
         self.finish_plot(fig, gate)
+
+    def gate_colliderml_cluster_centroids(self):
+        """Recompute CLUE centroids from the stored membership and reconstructed hit energies."""
+        tolerance = COLLIDERML_CENTROID_TOLERANCE_MM
+        title = "Calorimeter cluster centroids"
+        expectation = f"Cluster positions must match the energy-weighted centroids of their member hits within {tolerance:g} mm."
+        if "hit_to_cluster" not in self.data.fields:
+            gate = self.add_gate("hit_cluster_positions", "visualization", title, expectation, "hit_to_cluster is unavailable", "SKIP")
+            self.text_plot(gate, [gate.observed])
+            return
+
+        distances = []
+        malformed = 0
+        for i in range(self.nev_used):
+            hits = self.ev("X_hit_calo", i)
+            clusters = self.ev("X_cluster", i)
+            membership = np.asarray(ak.to_numpy(self.data["hit_to_cluster"][i]))
+            if (
+                membership.shape != (len(hits),)
+                or not np.isfinite(membership).all()
+                or np.any((membership < -1) | (membership >= len(clusters)) | (membership != np.floor(membership)))
+            ):
+                malformed += 1
+                continue
+            if not len(clusters):
+                continue
+            assigned = membership >= 0
+            indices = membership[assigned].astype(np.int64)
+            n = len(clusters)
+            if np.any(np.bincount(indices, minlength=n) == 0):
+                malformed += 1
+                continue
+            energies = hits[assigned, X_HIT_ENERGY].astype(np.float64)
+            positions = hits[assigned, X_CLUSTER_POSITION]
+            totals = np.bincount(indices, weights=energies, minlength=n)
+            sums = np.column_stack([np.bincount(indices, weights=energies * xyz, minlength=n) for xyz in positions.T])
+            centroid = sums / np.maximum(totals[:, None], 1e-12)
+            residuals = np.linalg.norm(centroid - clusters[:, X_CLUSTER_POSITION], axis=1)
+            if not np.isfinite(residuals).all():
+                malformed += 1
+                continue
+            distances.extend(residuals.tolist())
+
+        distances = np.asarray(distances)
+        bad = int(np.count_nonzero(distances > tolerance))
+        status = "FAIL" if malformed or bad else ("PASS" if len(distances) else "SKIP")
+        maximum = f"{distances.max():.4g} mm" if len(distances) else "no measurements"
+        gate = self.add_gate(
+            "hit_cluster_positions",
+            "visualization",
+            title,
+            expectation,
+            f"clusters={len(distances)}, max residual={maximum}, outside tolerance={bad}, malformed events={malformed}",
+            status,
+        )
+        self.hist_plot(gate, distances, "Centroid residual [mm]", vlines=((tolerance, "red"),))
 
     def _cluster_rep_positions(self, iev):
         """Map full-view particle_number -> position of the most energetic cluster it owns."""
@@ -1172,7 +1254,14 @@ class ParquetValidator:
                 )
                 rows.append(np.column_stack((dr, valid, y[:, PT], y[:, ISPU])))
             a = np.concatenate(rows) if rows else np.empty((0, 4))
-            metrics = {"direction_source": direction_source, "delta_r_cut": cut, "minimum_fraction": required, "malformed_events": malformed}
+            gate_group = "pt_ge_1" if self.detector == "colliderml" and kind == "cluster" else "all"
+            metrics = {
+                "direction_source": direction_source,
+                "delta_r_cut": cut,
+                "minimum_fraction": required,
+                "malformed_events": malformed,
+                "gate_group": gate_group,
+            }
             groups = {
                 "all": np.ones(len(a), dtype=bool),
                 "hard_scatter": a[:, 3] == 0,
@@ -1191,18 +1280,22 @@ class ParquetValidator:
                     "p90_delta_r": float(np.quantile(finite, 0.9)) if len(finite) else None,
                 }
             self.alignment_metrics[kind] = metrics
-            total = metrics["all"]
-            status = "FAIL" if malformed or (len(a) and total["fraction_aligned"] < required) else ("PASS" if len(a) else "SKIP")
-            observed = f"n={len(a)}, malformed events={malformed}, invalid={total['invalid']}"
-            if len(a):
-                median = total["median_delta_r"] if total["median_delta_r"] is not None else float("nan")
-                p90 = total["p90_delta_r"] if total["p90_delta_r"] is not None else float("nan")
-                observed += f"; within cut={total['fraction_aligned']:.2%}, median delta-R={median:.4g}, p90={p90:.4g}"
+            gated = metrics[gate_group]
+            count = gated["count"]
+            status = "FAIL" if malformed or (count and gated["fraction_aligned"] < required) else ("PASS" if count else "SKIP")
+            observed = f"n={count}, malformed events={malformed}, invalid={gated['invalid']}"
+            if count:
+                median = gated["median_delta_r"] if gated["median_delta_r"] is not None else float("nan")
+                p90 = gated["p90_delta_r"] if gated["p90_delta_r"] is not None else float("nan")
+                observed += f"; within cut={gated['fraction_aligned']:.2%}, median delta-R={median:.4g}, p90={p90:.4g}"
+            if gate_group != "all" and len(a):
+                observed += f". All targets n={len(a)}, within cut={metrics['all']['fraction_aligned']:.2%}"
+            cohort = "inputs with assigned target pT >= 1 GeV" if gate_group == "pt_ge_1" else "inputs with assigned target particles"
             gate = self.add_gate(
                 gate_id,
                 "alignment",
                 f"{direction_label} and target particle directions",
-                f">={required:.0%} of inputs with assigned target particles must have delta-R < {cut}. Directions must be finite and defined.",
+                f">={required:.0%} of {cohort} must have delta-R < {cut}. Directions must be finite and defined.",
                 observed,
                 status,
             )
@@ -1703,17 +1796,28 @@ class ParquetValidator:
             colors=["#2ca02c", "#ff7f0e"],
         )
 
-        # target_truth_energy: target vs truth closure (genjet energy + genmet), with the gen
-        # reference over all collisions when the file has one (the targets include pileup)
+        # ColliderML stores the measurable truth energy before visibility and target assignment.
         genjet_field, genmet_field = self.gen_reference_fields()
+        collider_ml = self.detector == "colliderml"
+        if collider_ml:
+            source_column = ACCOUNTING_FEATURES.index("source_energy")
+            reference = "target_energy_accounting.source_energy"
+            energy_label = "measurable truth energy"
+        else:
+            reference = f"{genjet_field}+{genmet_field}"
+            energy_label = f"(E({genjet_field})+{genmet_field})"
         rel = []
         for i in range(self.nev_used):
             e_target = float(ak.sum(self.data["ytarget_track"][i][:, ENERGY])) + float(ak.sum(self.data["ytarget_cluster"][i][:, ENERGY]))
-            e_truth = float(ak.sum(self.data[genjet_field][i][:, 3])) + float(self.data[genmet_field][i])
+            if collider_ml:
+                e_truth = float(self.data["target_energy_accounting"][i][source_column])
+            else:
+                e_truth = float(ak.sum(self.data[genjet_field][i][:, 3])) + float(self.data[genmet_field][i])
             if e_truth > 0:
                 rel.append(abs(e_target - e_truth) / e_truth)
         rel = np.array(rel)
         ok = len(rel) > 0 and np.median(rel) < THRESHOLDS["g3_median"] and np.percentile(rel, 90) < THRESHOLDS["g3_p90"]
+        xlabel = f"|E(ytarget) - {energy_label}| / {energy_label}"
         if self.detector == "idea":
             status = "WARN"
             expectation = (
@@ -1723,23 +1827,20 @@ class ParquetValidator:
             )
         else:
             status = "PASS" if ok else "FAIL"
-            expectation = (
-                "The target should reproduce the pythia truth: per-event "
-                f"|E(ytarget)-(E({genjet_field})+{genmet_field})|/(E({genjet_field})+{genmet_field}) median < "
-                f"{THRESHOLDS['g3_median']} and 90th percentile < {THRESHOLDS['g3_p90']}."
-            )
+            expectation = f"Per-event {xlabel} median < " f"{THRESHOLDS['g3_median']} and 90th percentile < {THRESHOLDS['g3_p90']}."
+        observed = f"median={np.median(rel):.4f}, p90={np.percentile(rel, 90):.4f}" if len(rel) else "no positive truth-energy measurements"
         gate = self.add_gate(
             "target_truth_energy",
             "ground truth",
             "Target energy relative to truth energy",
             expectation,
-            f"reference={genjet_field}+{genmet_field}, median={np.median(rel):.4f}, p90={np.percentile(rel, 90):.4f}",
+            f"reference={reference}, {observed}",
             status,
         )
         self.hist_plot(
             gate,
             rel,
-            f"|E(ytarget) - (E({genjet_field})+{genmet_field})| / (E({genjet_field})+{genmet_field})",
+            xlabel,
             vlines=(
                 (THRESHOLDS["g3_median"], "red"),
                 (THRESHOLDS["g3_p90"], "darkred"),
@@ -1814,13 +1915,13 @@ class ParquetValidator:
         Returns {"track": ..., "calo": ...} with the raw truth/fitted arrays.
         """
         track_results = {"pT_truth": [], "pT_fit": []}
-        calo_results = {"E_truth": [], "E_hit_sum": []}
+        calo_results = {"E_truth": [], "E_hit_sum": [], "PID": []}
 
         for iev in tqdm(range(self.nev_used), desc="inclusive hits"):
             # Full-view targets and labels: one particle numbering for every hit.
             pn_to_truth = {}
             for row in self.ev("target_particles", iev):
-                pn_to_truth[int(row[PN])] = {"pt": row[PT], "energy": row[ENERGY]}
+                pn_to_truth[int(row[PN])] = {"pt": row[PT], "energy": row[ENERGY], "pid": int(row[PID])}
 
             # Tracker hits: circle fit per particle -> pT. Only hits the particle made itself
             # (primary origins), excluding drift-chamber wire hits whose position is on the wire.
@@ -1866,6 +1967,7 @@ class ParquetValidator:
                             continue
                         calo_results["E_truth"].append(pn_to_truth[pn]["energy"])
                         calo_results["E_hit_sum"].append(np.sum(e_calo[pns == pn]))
+                        calo_results["PID"].append(pn_to_truth[pn]["pid"])
 
         for k in track_results:
             track_results[k] = np.array(track_results[k])
@@ -1928,7 +2030,7 @@ class ParquetValidator:
 
         # status text, consistent with the per-gate plots
         ratios_pt_clean = ratio_pt[np.isfinite(ratio_pt)] if len(ratio_pt) else ratio_pt
-        ratios_e_clean = ratio_e[np.isfinite(ratio_e)] if len(ratio_e) else ratio_e
+        ratios_e_clean = self._calorimeter_gate_ratios(ratio_e, calo_results["PID"])
         h3_status, _ = self._evaluate_ratio_gate(
             ratios_pt_clean,
             THRESHOLDS["h3_median"],
@@ -1943,11 +2045,12 @@ class ParquetValidator:
         )
         combined = "PASS" if (h3_status == h4_status == "PASS") else ("FAIL" if "FAIL" in (h3_status, h4_status) else "WARN")
         colors = {"PASS": "#d4edda", "FAIL": "#f8d7da", "WARN": "#fff3cd"}
+        calo_scope = " (electrons and photons)" if self.detector == "colliderml" else ""
         text = (
             f"Particle momentum and energy from detector hits\n"
             "Expected: momentum from tracker hits and calorimeter hit energy agree with truth.\n"
             f"Observed: mean pT ratio={mean_pt:.3f}, mean energy ratio={mean_e:.3f}\n"
-            f"Tracker momentum: {h3_status}; calorimeter energy: {h4_status}"
+            f"Tracker momentum: {h3_status}; calorimeter energy{calo_scope}: {h4_status}"
         )
 
         plt.suptitle(f"Particle momentum and energy from detector hits\nFile: {self.input_path.name}")

@@ -15,7 +15,7 @@
 # Pileup: a target's ispu is the pileup share of its energy (0 or 1 unless the allocator merged
 # particles from the hard scatter and from pileup into it); see _element_pu_fraction for the
 # per-element fractions.
-# (ycand is zero-filled by the TFDS builder because ColliderML has no PF-candidate baseline.)
+# Release 1 has no PF-candidate baseline. The NERSC v23 reader adds an event-level ycand.
 #
 # The converter runs the shared allocator (mlpf.data.target_building) over one EventData built
 # from the raw ColliderML tables, so truth merge/drop accounting and class forcing are exactly
@@ -26,7 +26,7 @@ import json
 import os
 import resource
 from pathlib import Path
-from typing import Any, Dict, List
+from typing import Any, Dict, Iterator, List
 
 import awkward as ak
 import fastjet
@@ -187,6 +187,7 @@ def _event_record_one(
     shard_label: str = "",
     all_pileup: bool = False,
     merge_policy: str = DEFAULT_MERGE_POLICY,
+    use_digitized_calo_energy: bool = False,
 ) -> Dict[str, Any]:
     """Convert one ColliderML event into the MLPF record fields.
 
@@ -199,7 +200,8 @@ def _event_record_one(
     hit_x = ak.to_numpy(calo_ev["x"]).astype(np.float32)
     hit_y = ak.to_numpy(calo_ev["y"]).astype(np.float32)
     hit_z = ak.to_numpy(calo_ev["z"]).astype(np.float32)
-    hit_e = ak.to_numpy(calo_ev["total_energy"]).astype(np.float32)
+    cell_energy_field = "energy" if use_digitized_calo_energy else "total_energy"
+    hit_e = ak.to_numpy(calo_ev[cell_energy_field]).astype(np.float32)
     hit_det = ak.to_numpy(calo_ev["detector"]).astype(np.int64)
     n_hit = len(hit_x)
     n_track = len(ak.to_numpy(tracks_ev["d0"]))
@@ -228,7 +230,8 @@ def _event_record_one(
     tfeat = track_features_cml(tracks_ev, tracker_ev)
 
     # -- clusters via the truth-blind spatial clusterer ------------------------
-    hit_e_calibrated = hit_e * calibration_factors(hit_det, DEFAULT_CALIBRATION)
+    # Release 1 stores sampling deposits. The v23 digitized cells already carry reconstructed energy.
+    hit_e_calibrated = hit_e if use_digitized_calo_energy else hit_e * calibration_factors(hit_det, DEFAULT_CALIBRATION)
     cluster_of, cl_feats, hit_to_cluster, cluster_region = cluster_event(
         hit_x,
         hit_y,
@@ -399,7 +402,7 @@ def _event_record_one(
 
     # -- calo-hit view -----------------------------------------------------------
     # X_hit_calo rows follow EDM4hep hit layout:
-    #   [ elemtype(2), et, eta, sin_phi, cos_phi, energy(=calibrated total_energy), x, y, z, time(0),
+    #   [ elemtype(2), et, eta, sin_phi, cos_phi, energy (reconstructed GeV), x, y, z, time(0),
     #     subdetector(=region), type(0), system(0), side(0), layer(0) ]
     # Their targets and labels are in the general view built by colliderml_full_targets.
     X_hit_calo = np.zeros((n_hit, len(_hit_feature_order)), dtype=np.float32)
@@ -621,9 +624,13 @@ def process_one_file(
     assignment: str = DEFAULT_ASSIGNMENT,
     all_pileup: bool = False,
     merge_policy: str = DEFAULT_MERGE_POLICY,
+    *,
+    source_events: tuple[Iterator[Dict[str, Any]], int] | None = None,
+    source_metadata: dict[bytes, bytes] | None = None,
+    use_digitized_calo_energy: bool = False,
 ) -> None:
     source_fns = [particles_fn, tracks_fn, calo_fn, tracker_fn]
-    if num_events == -1 and _shard_done(ofn, source_fns, assignment, merge_policy):
+    if source_events is None and num_events == -1 and _shard_done(ofn, source_fns, assignment, merge_policy):
         print(f"[shard {shard_index + 1}/{job_total_shards}] {Path(ofn).name} already exists, skipping")
         return
     if os.path.isfile(ofn) and num_events == -1:
@@ -635,9 +642,12 @@ def process_one_file(
 
     # events per shard from the parquet metadata (1000 for pu0, 100 for pu200); tqdm uses it
     # for the ETA. num_events (debug cap) overrides.
-    total = num_events if num_events != -1 else n_shard_events(source_fns)
+    if source_events is None:
+        iter_events = iter_event_records(particles_fn, tracks_fn, calo_fn, tracker_fn)
+        total = num_events if num_events != -1 else n_shard_events(source_fns)
+    else:
+        iter_events, total = source_events
     desc = f"[shard {shard_index + 1}/{job_total_shards}] {Path(ofn).name}"
-    iter_events = iter_event_records(particles_fn, tracks_fn, calo_fn, tracker_fn)
     os.makedirs(os.path.dirname(ofn), exist_ok=True)
     # streaming write: one row group per BATCH events via ParquetWriter, then rename. Peak
     # memory is bounded by one buffered batch + Arrow's encode buffers, so BATCH must stay
@@ -665,6 +675,7 @@ def process_one_file(
             table = table.replace_schema_metadata(
                 {
                     **(table.schema.metadata or {}),
+                    **(source_metadata or {}),
                     b"mlpf.target_assignment": _assignment_tag(assignment, merge_policy),
                     b"mlpf.pileup_truth": b"energy-fraction-v1",
                     b"mlpf.forward_truth": _forward_truth_tag(),
@@ -706,7 +717,10 @@ def process_one_file(
                 event_index=i,
                 shard_label=Path(ofn).name,
                 all_pileup=all_pileup,
+                use_digitized_calo_energy=use_digitized_calo_energy,
             )
+            if "ycand" in ev:
+                event["ycand"] = ev["ycand"]
             out.append(event)
             del event
             if len(out) >= BATCH:
@@ -714,6 +728,8 @@ def process_one_file(
             if num_events != -1 and n_written + len(out) >= num_events:
                 break
         n_written += _flush_batch()
+        if source_events is not None and n_written != total:
+            raise ValueError(f"{desc}: wrote {n_written} events, expected {total}")
 
         # drop the generator + its captured shard inputs before the footer write — the same
         # iterators-carry-tables pattern that the previous code released at the same point
