@@ -12,7 +12,7 @@ from mlpf.data.target_building import map_pdgid_to_candid
 
 SOURCE_URL = "https://portal.nersc.gov/cfs/m4958/ColliderML/hard_scatter/ttbar/v23/parquet/"
 SOURCE_SCHEMA = b"colliderml-release2-v23.1"
-TFDS_VERSION = "1.1.0"
+TFDS_VERSION = "2.0.0"
 CALO_CELL_ENERGY = "digitized-gev"
 TABLES = {
     "particles": "truth/particles",

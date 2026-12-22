@@ -2,6 +2,7 @@ import fcntl
 import subprocess
 import sys
 from http.server import BaseHTTPRequestHandler, HTTPServer
+from pathlib import Path
 from threading import Thread
 from types import SimpleNamespace
 
@@ -212,8 +213,11 @@ def test_v23_conversion_builds_identical_event_baselines_in_both_views(tmp_path,
         assert not list(scratch.iterdir())
         assert build_views(tmp_path, output_dir, 1, keys, 2, metadata, scratch) == receipt
     assert receipt["events"] == {"train": 2, "test": 2}
+    assert TFDS_VERSION == "2.0.0"
+    assert set(receipt["outputs"]) == {"colliderml_ttbar_full", "colliderml_ttbar_nopu_pf"}
     examples = []
     for name in receipt["outputs"]:
+        assert Path(receipt["outputs"][name]) == tmp_path / "tfds" / name / "1" / TFDS_VERSION
         dataset = PFDataset(tmp_path / "tfds", f"{name}/1:{TFDS_VERSION}", "test", sort=True, pad_to_multiple=32)
         samples = sorted((dataset.ds[index] for index in range(len(dataset))), key=lambda sample: sample["event_id"])
         assert [len(sample["ycand"]) for sample in samples] == [0, 2]
@@ -250,9 +254,53 @@ def test_v23_inference_keeps_more_pfos_than_inputs(tmp_path):
         genmet=torch.zeros(1),
         genjets=torch.zeros(1, 0, 4),
     )
-    name = "colliderml_ttbar_full_v23"
+    name = "colliderml_ttbar_full"
     output = tmp_path / "preds" / name
     output.mkdir(parents=True)
     predict_one_batch(None, model, 0, batch, "cpu", *get_jet_config(Dataset.COLLIDERML), tmp_path, "", name)
     result = ak.from_parquet(next(output.glob("*.parquet")))
     assert ak.to_list(result["particles"]["cand"]["pt"]) == [[10.0, 20.0]]
+
+
+def test_migrate_v23_preserves_shards_and_existing_versions(tmp_path, monkeypatch):
+    import tensorflow_datasets as tfds
+
+    from mlpf.data.colliderml.release_v23 import SOURCE_URL
+    from scripts.flatiron import migrate_colliderml_v23 as migration
+
+    # One two-event range per split exercises the production manifest and receipt checks.
+    for module in (colliderml_v23, migration):
+        monkeypatch.setattr(module, "CONFIGS", 1)
+        monkeypatch.setattr(module, "EVENTS_PER_RANGE", 2)
+    monkeypatch.setattr(colliderml_v23, "N_RANGES", 2)
+    manifest = {"source": SOURCE_URL, "ranges": {range_name(i): dict(TABLES) for i in range(2)}}
+    colliderml_v23.write_json(tmp_path / "manifest.json", manifest)
+
+    def make_inputs(args, root, selected, manifest, output_dir, event_limit, metadata):
+        for split, keys in selected.items():
+            first = int(keys[0].split("-")[0])
+            convert(keys[0], make_v23_shard(root / split, first), converted_path(output_dir, keys[0]), event_limit, metadata)
+
+    destination = tmp_path / "shared"
+    with monkeypatch.context() as legacy:
+        legacy.setattr(colliderml_v23, "TFDS_VERSION", "1.1.0")
+        legacy.setattr(colliderml_v23, "run_batches", make_inputs)
+        for builder in migration.BUILDERS:
+            (destination / builder.name / "1" / "1.1.0").mkdir(parents=True)
+            legacy.setattr(builder, "name", builder.name + "_v23")
+            legacy.setattr(builder, "VERSION", tfds.core.Version("1.1.0"))
+        legacy.setattr(sys, "argv", ["v23", str(tmp_path), "1", "--pilot-events", "2"])
+        colliderml_v23.main()
+
+    migration.migrate(tmp_path, destination, workers=2)
+    for builder in migration.BUILDERS:
+        source = tmp_path / "tfds" / (builder.name + "_v23") / "1" / "1.1.0"
+        target = destination / builder.name / "1" / "2.0.0"
+        assert (target.parent / "1.1.0").is_dir()
+        assert (source / "metadata.json").read_bytes() == (target / "metadata.json").read_bytes()
+        for shard in source.glob("*.array_record-*"):
+            copy = target / shard.name.replace("_v23-", "-")
+            assert not shard.samefile(copy)
+            assert shard.read_bytes() == copy.read_bytes()
+    with pytest.raises(FileExistsError):
+        migration.migrate(tmp_path, destination, workers=2)

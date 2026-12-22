@@ -12,10 +12,7 @@ from mlpf.heptfds.colliderml_pf.ttbar import CollidermlTtbarNopuPf
 from .utils import generate_examples
 
 SPLIT_MANIFEST = "tfds_inputs.json"
-V23_RELEASE_NOTES = {
-    "1.0.0": "ColliderML v23 with the upstream PFO baseline.",
-    "1.1.0": "Use native digitized cell energies for calorimeter hits and CLUE clustering.",
-}
+V23_RELEASE_NOTE = "ColliderML v23 ttbar PU0 with digitized calorimeter cell energies and event-level NERSC PFOs."
 
 
 class V23Inputs:
@@ -50,17 +47,21 @@ class V23Inputs:
         return {split: self._generate_examples(files) for split, files in paths.items()}
 
 
-class CollidermlTtbarNopuPfV23(V23Inputs, CollidermlTtbarNopuPf):
+# The Release 1 builders own the TFDS registry entries. The v23 pipeline selects these
+# builders explicitly, and readers can load the prepared 2.0.0 directories by version.
+class CollidermlTtbarNopuPfV23(V23Inputs, CollidermlTtbarNopuPf, skip_registration=True):
+    name = CollidermlTtbarNopuPf.name
     VERSION = tfds.core.Version(TFDS_VERSION)
-    RELEASE_NOTES = V23_RELEASE_NOTES
+    RELEASE_NOTES = {**CollidermlTtbarNopuPf.RELEASE_NOTES, TFDS_VERSION: V23_RELEASE_NOTE}
     DESCRIPTION = "ColliderML v23 ttbar with no pileup. Reconstructed tracks, CLUE clusters and the NERSC PFO baseline."
 
     def _generate_examples(self, files):
         yield from generate_examples(files, stable_event_keys=True, event_candidates=True)
 
 
-class CollidermlTtbarFullV23(V23Inputs, CollidermlTtbarFull):
+class CollidermlTtbarFullV23(V23Inputs, CollidermlTtbarFull, skip_registration=True):
+    name = CollidermlTtbarFull.name
     VERSION = tfds.core.Version(TFDS_VERSION)
-    RELEASE_NOTES = V23_RELEASE_NOTES
+    RELEASE_NOTES = {**CollidermlTtbarFull.RELEASE_NOTES, TFDS_VERSION: V23_RELEASE_NOTE}
     DESCRIPTION = "ColliderML v23 ttbar with no pileup. Tracks, CLUE clusters, raw hits, per-element truth labels and the NERSC PFO baseline."
     EVENT_CANDIDATES = True
