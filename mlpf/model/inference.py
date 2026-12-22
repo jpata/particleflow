@@ -104,7 +104,13 @@ def predict_one_batch(conv_type, model, i, batch, rank, jetdef, jet_ptcut, jet_m
         target_mask = batch.mask.bool()
         prediction_mask = batch.mask.bool()
 
-    collection_masks = {"target": target_mask, "cand": batch.mask.bool(), "pred": prediction_mask}
+    candidate_mask = batch.mask.bool()
+    if batch.ycand_event_particles is not None:
+        candidate_width = batch.ycand.shape[1]
+        extra_padding = max(0, candidate_width - candidate_mask.shape[1])
+        candidate_mask = torch.nn.functional.pad(candidate_mask, (0, extra_padding))[:, :candidate_width]
+        candidate_mask = torch.where(batch.ycand_event_particles[:, None], ycand["cls_id"] != 0, candidate_mask)
+    collection_masks = {"target": target_mask, "cand": candidate_mask, "pred": prediction_mask}
     awkvals = {}
     for flat_arr, typ in [(ytarget, "target"), (ycand, "cand"), (ypred, "pred")]:
         collection_mask = collection_masks[typ]

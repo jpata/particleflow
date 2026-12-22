@@ -108,7 +108,8 @@ def dataset_source_id(dataset_name: str) -> int:
 
 def dataset_input_type_id(dataset_name: str) -> int:
     # General datasets: the loader reports "hits" instead when only hit kinds are selected.
-    if dataset_name.endswith("_full") or "_full:" in dataset_name or "_full/" in dataset_name:
+    name = dataset_name.split("/", 1)[0].split(":", 1)[0]
+    if name.endswith(("_full", "_full_v23")):
         return INPUT_TYPE_IDS["full"]
     return INPUT_TYPE_IDS["pf"]
 
@@ -1971,7 +1972,7 @@ class MLPFConfig(BaseModel):
 
     def uses_full_datasets(self):
         """True if any train/validation/test sample is a general *_full dataset."""
-        return any(name.endswith("_full") for name, _ in self._samples())
+        return any(dataset_input_type_id(name) == INPUT_TYPE_IDS["full"] for name, _ in self._samples())
 
     def hit_element_codes(self) -> dict[int, int]:
         """Map legacy tracker/calo hit codes to the selected input layout."""
