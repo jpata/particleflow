@@ -43,7 +43,7 @@ can still be generated manually but are not part of the campaign.
 | IDEA tracks and clusters | 0.5.0 | 1 | 8,000 / 2,000 |
 | ILD tracks and clusters | 0.2.0 | 1 | 45,000 / 5,000 |
 
-Configuration 1 of every dataset is [published](catalog.md#published-availability) on the Hub. Of the other configurations, only ILD is on the Grid ([WebDAV](webdav.md), campaigns `v1.4.0_50k` and `v1.4.0_50k_full`); for CLD, CLICdet and IDEA, run the campaign. The [event sizes](full.md#event-sizes) of the general datasets are listed with the element kinds. All datasets are written in ArrayRecord format. CLD, CLICdet and ILD split
+Configuration 1 of every dataset is [published](catalog.md#published-availability) on the Hub. For the other configurations, run the campaign. The [event sizes](full.md#event-sizes) of the general datasets are listed with the element kinds. All datasets are written in ArrayRecord format. CLD, CLICdet and ILD split
 train and test by ROOT file; IDEA uses a deterministic per-event split.
 Detector-specific inputs and targets are described on the [IDEA](idea.md) and
 [ILD](ild.md) pages and in [CLD and CLIC production](key4hep.md).

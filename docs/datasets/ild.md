@@ -22,7 +22,7 @@ Two releases exist, both in ArrayRecord format:
 | Release | Samples | Events per sample | Version | Configurations | Where |
 |---|---|---:|---|---|---|
 | [1M-event campaign](key4hep-1m.md) | ttbar, WW, qq | 1,000,000 | **0.4.0** | 1–10 (about 90,000 train / 10,000 test each) | Grid, campaign `v1.4.0_1m` |
-| [Snakemake campaign](key4hep-50k.md) | all five | 50,000 | **0.2.0** | 1 (45,000 train / 5,000 test) | [Hub](catalog.md#published-availability); Grid, campaign `v1.4.0_50k` |
+| [Snakemake campaign](key4hep-50k.md) | all five | 50,000 | **0.2.0** | 1 (45,000 train / 5,000 test) | [Hub](catalog.md#published-availability) |
 
 The inputs and targets are the same in both. The `pyg-ild-v1` recipe trains
 on qq and `pyg-ild-key4hep-v140` on all five samples; both select version

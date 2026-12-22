@@ -92,8 +92,8 @@ CLD has further builders that are not produced by default: `zz`, the 240 and
 The [catalog](catalog.md#published-availability) lists what is on the Hub. All
 configurations of version 1.2.0 and of ColliderML are on the Grid
 ([WebDAV](webdav.md)), under `<detector>/v1.4.0_1m/` (IDEA:
-`idea/v1.4.0_200k/`) and `colliderml/`. Of version 1.0.0, the Grid has only
-ILD (`ild/v1.4.0_50k_full/`); the Hub has configuration 1 of every detector.
+`idea/v1.4.0_200k/`) and `colliderml/`. Of version 1.0.0 of the Key4hep
+detectors, only configuration 1 is published, on the Hub.
 
 The track/cluster datasets (`*_pf`, [tracks and clusters](track-cluster.md))
 remain the input of the standard MLPF recipes. The general datasets are the only
@@ -337,11 +337,6 @@ uses the same deterministic file split as the track/cluster datasets: a sorted
 PYTHONPATH=. tfds build mlpf/heptfds/cld_full/ttbar.py --config 10 \
   --manual_dir /path/to/manual --data_dir /path/to/tensorflow_datasets
 ```
-
-The v1.4.0 general datasets were built in a second workspace,
-`<detector>/v1.4.0/50k_full/`, by postprocessing the ROOT files of the existing
-`50k/` production again. The Grid campaign `v1.4.0_50k_full` has that layout.
-A new production needs only one workspace.
 
 The builder validates:
 - input/label alignment;

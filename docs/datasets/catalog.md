@@ -110,7 +110,7 @@ recipes name:
 
 | Selection | Version | How to get it |
 |---|---|---|
-| Configurations 2–10 of the CLD, CLICdet and IDEA Snakemake-campaign datasets, which the track/cluster recipes use | 3.4.0, general 1.0.0 | Run the [Snakemake campaign](key4hep-50k.md), or train with `--data_config 1` on the Hub data |
+| Configurations 2–10 of the Snakemake-campaign datasets; the CLD and CLICdet track/cluster recipes use them | 3.4.0, general 1.0.0 | Run the [Snakemake campaign](key4hep-50k.md), or train with `--data_config 1` on the Hub data |
 | ColliderML pileup-200 tracks and clusters | 1.5.0 | [Convert the release](colliderml.md#production); the Hub has 1.4.0 |
 | CMS Run 3 at the production version | 3.2.0 | [CMS production](cms.md) |
 
