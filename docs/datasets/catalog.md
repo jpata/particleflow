@@ -94,7 +94,6 @@ All configurations, under the Grid TFDS root:
 | CLICdet | `clic_edm_{ttbar,ww_fullhad,qq}_{pf,full}` | 3.5.0 / 1.2.0 | 1,000,000 | `clic/v1.4.0_1m` |
 | ILD@FCC-ee | `ild_edm_{ttbar,ww_fullhad,qq}_{pf,full}` | 0.4.0 / 1.2.0 | 1,000,000 | `ild/v1.4.0_1m` |
 | IDEA | `idea_edm_{ttbar,ww_fullhad,qq}_{pf,full}` | 0.6.0 / 1.2.0 | about 200,000 | `idea/v1.4.0_200k` |
-| ILD@FCC-ee | `ild_edm_{ttbar,ww_fullhad,qq,z_qq,z_tautau}_{pf,full}` | 0.2.0 / 1.0.0 | 50,000 | `ild/v1.4.0_50k`, `ild/v1.4.0_50k_full` |
 | ColliderML | `colliderml_{ttbar,dihiggs,ggf,hidden_valley,higgs_portal,zprime}_full` | 1.1.0 | about 1,000,000 | `colliderml` |
 | ColliderML | `colliderml_{ttbar,dihiggs,ggf,hidden_valley,higgs_portal,zprime,pileup_only}_nopu_pf` | 1.5.0 | about 1,000,000 | `colliderml` |
 | CMS | `cms_pf_{ttbar,qcd,ztt}` and their `_nopu` versions | 2.8.0 | | `cms` |
